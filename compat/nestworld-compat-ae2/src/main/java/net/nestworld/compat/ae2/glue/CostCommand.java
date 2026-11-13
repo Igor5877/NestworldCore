@@ -5,7 +5,7 @@ public final class CostCommand {
     private CostCommand() { }
 
     public static String render() {
-        return SophExtractIndex.summary() + "\nnesting: " + CostMixinPlugin.nestingDetail() + "\n" + MachinesMemo.summary();
+        return SophExtractIndex.summary() + "\nnesting: " + CostMixinPlugin.nestingDetail() + "\n" + MachinesMemo.summary() + "\n" + BeLoopService.summary();
     }
 
     public static String reset() {

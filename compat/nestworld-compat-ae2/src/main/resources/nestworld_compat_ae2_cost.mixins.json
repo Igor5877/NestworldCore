@@ -7,7 +7,8 @@
   "refmap": "nestworld_compat_ae2.refmap.json",
   "mixins": [
     "ItemHandlerFacadeIndexMixin",
-    "GridMachinesMemoMixin"
+    "GridMachinesMemoMixin",
+    "BeLoopServiceMixin"
   ],
   "injectors": { "defaultRequire": 1 },
   "mixinextras": { "minVersion": "0.4.1" }
