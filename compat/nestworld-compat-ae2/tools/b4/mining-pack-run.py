@@ -16,28 +16,48 @@ parser.add_argument('--extra-jvm', action='append', default=[], help='extra -D f
 parser.add_argument('--pre-cmd', action='append', default=[], help='server command run after chunk load, before warmup (test copy only)')
 parser.add_argument('--before-cmd', action='append', default=[], help='extra read-only query right before the window')
 parser.add_argument('--after-cmd', action='append', default=[], help='extra read-only query right after the window')
+parser.add_argument('--extra-load-dim', help='dimension whose --extra-load-chunks must be loaded before the window (pre-cmd re-sent on retry)')
+parser.add_argument('--extra-load-chunks', type=Path, help='JSON [[cx,cz],...] chunk list for --extra-load-dim')
 parser.add_argument('--census', action='store_true', help='run AE2 grid + ingress census over the measured window')
 parser.add_argument('--status', action='store_true', help='clean benchmark: read-only status queries after the window (no census)')
 parser.add_argument('--load-retries', type=int, default=13, help='5 s retries for the claim-chunk load check')
 parser.add_argument('--no-jfr', action='store_true', help='clean benchmark: no JFR recording during the window')
 parser.add_argument('--extra-mod', action='append', default=[], type=Path,
                     help='additional addon jar copied into the test copy mods/ for the run (removed afterwards)')
+parser.add_argument('--world-snapshot', type=Path, default=Path('/root/airis-2026-10-25/wp3b-mining-snapshot-20261111-1330/world'),
+                    help='frozen test-world source, restored separately before every mode; never the live world')
 parser.add_argument('--seconds', type=int, default=120)
 parser.add_argument('--warmup', type=int, default=90)
-parser.add_argument('--modes', nargs='+', choices=['none', 'off', 'on', 'typed', 'verify', 'cursorverify', 'transitfx', 'emptycfg', 'chestguard'], default=['none', 'off', 'on'])
+parser.add_argument('--modes', nargs='+', choices=['none', 'off', 'on', 'typed', 'verify', 'cursorverify', 'transitfx', 'emptycfg', 'chestguard', 'ownerfx'], default=['none', 'off', 'on'])
 parser.add_argument('--core-overlay', type=Path)
 parser.add_argument('--server-overlay', type=Path, help='test-only replacement for the installed forge-*-server.jar (restored afterwards)')
 parser.add_argument('--import-cursor', action='store_true')
+parser.add_argument('--owner-main-scope-checks', action='store_true', help='ownerfx local checks: compound MAIN actor turn with real item/fluid/world effects')
+parser.add_argument('--owner-local-checks', action='store_true', help='ownerfx only: native DOMAIN resources and synchronous world effects')
+parser.add_argument('--owner-local-control', action='store_true', help='ownerfx local checks only: deliberately restore same-owner message path')
+parser.add_argument('--owner-phase-checks', action='store_true', help='ownerfx only: isolated real Grid same-count mutation and count-only negative control')
+parser.add_argument('--java-home', type=Path, default=Path('/usr/lib/jvm/java-17-openjdk-amd64'),
+                    help='test runtime; use the same JVM for baseline and candidate')
 args = parser.parse_args()
+assert not args.owner_local_control or args.owner_local_checks
+assert not args.owner_main_scope_checks or (args.owner_local_checks and not args.owner_local_control)
+assert not (args.owner_local_checks or args.owner_phase_checks) or args.modes == ['ownerfx']
 P = Path('/root/airis-2026-10-25/WP3B-MINING-20261111')
-S = Path('/root/airis-2026-10-25/wp3b-mining-snapshot-20261111-1330/world')
+S = args.world_snapshot.resolve()
+assert (S / 'level.dat').is_file(), 'Frozen snapshot must contain level.dat'
+assert not S.is_relative_to(P.resolve()), 'Snapshot must be outside the writable test server'
+assert not S.is_relative_to(Path('/root/project-infinity')), 'Never use a live world as a benchmark source'
 E = P / ('comparison-' + time.strftime('%Y%m%d-%H%M%S'))
-JAVA = '/usr/lib/jvm/java-17-openjdk-amd64/bin/java'
-JCMD = '/usr/lib/jvm/java-17-openjdk-amd64/bin/jcmd'
+JAVA = str(args.java_home / 'bin/java')
+JCMD = str(args.java_home / 'bin/jcmd')
+if not Path(JCMD).is_file(): JCMD = shutil.which('jcmd') or JCMD # JRE21 can use the installed attach diagnostic client.
+assert Path(JAVA).is_file() and Path(JCMD).is_file()
 RCON = '/root/airis-2026-10-25/rcon.py'
 candidate = Path(args.candidate).resolve()
 assert candidate.is_file() and S.is_dir() and P.is_dir()
 E.mkdir(mode=0o700)
+(E / 'world-snapshot.json').write_text(json.dumps({'source': str(S),
+    'levelDatSHA256': hashlib.sha256((S / 'level.dat').read_bytes()).hexdigest()}, indent=2) + '\n')
 (P / 'logs').mkdir(exist_ok=True)  # the copied JVM GC logger opens this before Minecraft creates directories
 frozen = E / 'candidate.jar'
 shutil.copy2(candidate, frozen)
@@ -155,15 +175,22 @@ try:
             shutil.copy2(frozen, P / 'mods/nestworld-compat-ae2-candidate.jar')
         flags = (P / 'base-jvm-args.txt').read_text()
         flags += '-Djava.rmi.server.hostname=127.0.0.1\n'
-        flags += '-Dnestworld.compatAe2.busTransit=' + ('true' if mode in ['on', 'typed', 'cursorverify', 'transitfx', 'emptycfg', 'chestguard'] else 'false') + '\n'
-        flags += '-Dnestworld.compatAe2.busImportCursor=' + ('true' if args.import_cursor or mode in ['cursorverify', 'transitfx', 'emptycfg', 'chestguard'] else 'false') + '\n'
+        if args.owner_local_control:
+            flags += '-Dnestworld.compatAe2.ownerLocalControl=true\n'
+        flags += '-Dnestworld.compatAe2.busTransit=' + ('true' if mode in ['on', 'typed', 'cursorverify', 'transitfx', 'emptycfg', 'chestguard', 'ownerfx'] else 'false') + '\n'
+        flags += '-Dnestworld.compatAe2.busImportCursor=' + ('true' if args.import_cursor or mode in ['cursorverify', 'transitfx', 'emptycfg', 'chestguard', 'ownerfx'] else 'false') + '\n'
         flags += '-Dnestworld.compatAe2.appliedEnhInline=' + ('true' if mode == 'typed' else 'false') + '\n'
         if mode == 'verify':
             flags += '-Dnestworld.compatAe2.appliedEnhFixtures=true\n'
-        if mode in ['cursorverify', 'transitfx', 'emptycfg', 'chestguard']:
+        if mode in ['cursorverify', 'transitfx', 'emptycfg', 'chestguard', 'ownerfx']:
             flags += '-Dnestworld.compatAe2.fixtures=true\n'
         for extra in args.extra_jvm:
-            assert extra.startswith('-D') and '\n' not in extra
+            assert (extra.startswith('-D') or extra in {
+                '--add-opens=java.base/java.util=ALL-UNNAMED',
+                '-XX:FlightRecorderOptions=stackdepth=64',
+                '-XX:FlightRecorderOptions=stackdepth=128',
+                '-XX:FlightRecorderOptions=stackdepth=256',
+            }) and '\n' not in extra
             flags += extra + '\n'
         (P / 'user_jvm_args.txt').write_text(flags)
         pins = {name: hashlib.sha256((P / 'world/data' / name).read_bytes()).hexdigest()
@@ -193,7 +220,14 @@ try:
         load_commands = [f'execute in jamd:mining run forceload add {x * 16} {z * 16}' for x, z in chunks]
         (phase / 'claim-load.txt').write_text(rcon(*load_commands, timeout=90))
         if args.pre_cmd:
-            (phase / 'pre-cmd.txt').write_text(rcon(*args.pre_cmd, timeout=60))
+            for pre_attempt in range(10):   # forceload etc. are idempotent: resend only a lost ([closed]) RCON reply
+                pre_out = rcon(*args.pre_cmd, timeout=60)
+                if '[closed]' not in pre_out:
+                    break
+                checked_wait(3)
+            (phase / 'pre-cmd.txt').write_text(f'attempts={pre_attempt + 1}\n' + pre_out)
+            if '[closed]' in pre_out:
+                raise RuntimeError('pre-cmd never acknowledged; window rejected')
         checked_wait(args.warmup)
         # Verify that forceload requests became actually loaded chunks before any performance collection.
         for attempt in range(args.load_retries):   # forceload can lag the warmup: retry, never measure partially loaded
@@ -210,6 +244,18 @@ try:
         (phase / 'loaded-chunks.txt').write_text(f'attempts={attempt + 1}\n' + loaded)
         if loaded.count('Test passed') != len(chunks):
             raise RuntimeError('Not every mining claim chunk is loaded; performance window rejected')
+        if args.extra_load_dim:
+            extra = [tuple(c) for c in json.loads(args.extra_load_chunks.read_text())]
+            for extra_attempt in range(args.load_retries):
+                xl = rcon(*[f'execute in {args.extra_load_dim} if loaded {x * 16} 100 {z * 16}' for x, z in extra], timeout=90)
+                if xl.count('Test passed') == len(extra):
+                    break
+                if args.pre_cmd and extra_attempt % 5 == 4:
+                    rcon(*args.pre_cmd, timeout=60)   # idempotent forceload re-request
+                checked_wait(5)
+            (phase / 'extra-loaded-chunks.txt').write_text(f'attempts={extra_attempt + 1}\n' + xl)
+            if xl.count('Test passed') != len(extra):
+                raise RuntimeError('Not every extra-load chunk is loaded; performance window rejected')
         if mode == 'cursorverify':
             (phase / 'cursor-before.txt').write_text(rcon('nwcompatae2 bustransit'))
             (phase / 'cursor-setup.txt').write_text(rcon(
@@ -280,6 +326,77 @@ try:
                      'nwcompatae2 bustransit records', wait=5 if snap == 1 else 0)
             step('final-status', 'nwcompatae2 bustransit', 'nwcompatae2 bustransit grids', 'nwcompatae2 gridcensus worker', 'forge tps')
             (phase / 'transitfx.txt').write_text('\n'.join(log_lines))
+            stop()
+            continue
+        if mode == 'ownerfx':
+            # Correctness only: actual native resources, exact result/state/event/ledger oracles, no timing claim.
+            owner_lines = []
+            if args.owner_phase_checks:
+                def phase_domain_failures(label):
+                    responses = []
+                    for attempt in range(3):
+                        text = rcon('nwcompatae2 gridcensus worker')
+                        responses.append(text)
+                        (phase / ('ownerphase-status-' + label + '.txt')).write_text('\n'.join(responses))
+                        # The domain line also contains worldOps failures: match the actual domain counter explicitly.
+                        match = re.search(r"domain 'ae2' jobs=\d+ owned=\d+ failures=(\d+)", text)
+                        if match: return int(match[1])
+                        checked_wait(1) # Retry only a read-only missing/closed response; never repeat fixture mutations.
+                    raise RuntimeError('missing domain status during ' + label)
+                if phase_domain_failures('before') != 0:
+                    raise RuntimeError('base domain already failed before the topology control')
+                for command, expected in [('nwcompatae2 ownerphasefx', 'ownerphasefx PASS'),
+                                          ('nwcompatae2 ownerphasefx negative', 'ownerphasefx NEGATIVE DETECTED')]:
+                    response = rcon(command)
+                    owner_lines.append(command + '\n' + response)
+                    (phase / 'ownerphasefx.txt').write_text('\n'.join(owner_lines))
+                    if expected not in response:
+                        raise RuntimeError('isolated native Grid phase correctness gate failed: ' + response)
+                if phase_domain_failures('after') != 1:
+                    raise RuntimeError('expected exactly one controlled failing phase')
+            for dimension in ['minecraft:overworld', 'jamd:mining']:
+                prefix = f'execute in {dimension} run '
+                owner_lines.append(rcon(prefix + 'forceload add -208 -112 ' + ('-32' if args.owner_main_scope_checks else '-64' if args.owner_local_checks else '-144') + ' -64'))
+                checked_wait(5)
+                scenarios = [('ownerfx', -200, '', 'ownerfx PASS'), ('ownerfx', -184, ' negative', 'ownerfx NEGATIVE DETECTED'),
+                             ('ownerfx', -168, ' fluid', 'ownerfx PASS'), ('ownerfx', -152, ' main', 'ownerfx PASS'),
+                             ('ownerfx', -136, ' fluid main', 'ownerfx PASS')]
+                if args.owner_local_checks:
+                    world_expected = 'ownerfx LOCAL NEGATIVE DETECTED' if args.owner_local_control else 'ownerfx PASS'
+                    scenarios += [('ownerfxdomain', -120, '', 'ownerfx PASS'), ('ownerfxdomain', -104, ' fluid', 'ownerfx PASS'),
+                                  ('ownerfxdomain', -88, ' world', world_expected), ('ownerfxdomain', -72, ' fluidworld', world_expected)]
+                if args.owner_main_scope_checks:
+                    scenarios += [('ownerfxscope', -56, '', 'ownerfx PASS'), ('ownerfxscope', -40, ' fluid', 'ownerfx PASS')]
+                for fixture, x, variant, expected in scenarios:
+                    command = prefix + f'nwcompatae2 {fixture} {x} 310 -96' + variant
+                    owner_lines.append(command + '\n' + rcon(command))
+                    deadline = time.monotonic() + 120
+                    while True:
+                        state = rcon('nwcompatae2 ownerfx status')
+                        # Status queries are read-only: retry a closed RCON response, never repeat a native mutation.
+                        identity = f'scenario={dimension} {x} 310 -96'
+                        if identity in state and 'ownerfx running' not in state: break
+                        if time.monotonic() > deadline: raise RuntimeError('ownerfx did not complete')
+                        checked_wait(1)
+                    owner_lines.append(state)
+                    (phase / 'ownerfx.txt').write_text('\n'.join(owner_lines))
+                    if expected not in state: raise RuntimeError('ownerfx native correctness gate failed: ' + state)
+            final_owners = rcon('nwcompatae2 gridcensus worker', 'nwcompatae2 cost', 'forge tps')
+            owner_lines.append(final_owners)
+            (phase / 'ownerfx.txt').write_text('\n'.join(owner_lines))
+            counted = re.search(r'ownerStorage[^\n]*owners=\{([^}]*)\}', final_owners)
+            if not counted or any(not re.search(owner + r'=[1-9]\d*', counted.group(1)) for owner in ['MAIN', 'REGION']):
+                raise RuntimeError('ownerfx did not exercise both actual MAIN and REGION operations')
+            if args.owner_local_checks:
+                if not re.search(r'DOMAIN=[1-9]\d*', counted.group(1)):
+                    raise RuntimeError('local fixture never executed native DOMAIN work')
+                native_failures = re.search(r'ownerStorage[^\n]*? failures=(\d+)', final_owners)
+                expected_failures = 4 if args.owner_local_control else 0
+                if not native_failures or int(native_failures[1]) != expected_failures:
+                    raise RuntimeError('unexpected native storage failures in local fixture')
+            if args.owner_main_scope_checks and not re.search(r'MAIN_BORROW=[1-9]\d*', counted.group(1)):
+                raise RuntimeError('MAIN scope fixture never executed native actor work')
+            print('VERDICT native owner fixtures PASS (item/fluid, MAIN/mining owner, negative result controls)', flush=True)
             stop()
             continue
         if mode == 'chestguard':

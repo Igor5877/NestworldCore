@@ -22,6 +22,7 @@ public final class CostMixinPlugin implements IMixinConfigPlugin {
             String m = System.getProperty("nestworld.compatAe2.sophExtractIndex", "off");
             return m.equals("on") || m.equals("census");
         }
+        if (mixinClassName.endsWith(".NetworkStorageThreadCensusMixin")) return Boolean.getBoolean("nestworld.compatAe2.networkStorageThreadCensus");
         if (mixinClassName.endsWith(".BeLoopServiceMixin")) return Boolean.getBoolean("nestworld.compatAe2.beLoopService");
         if (mixinClassName.endsWith(".GridMachinesMemoMixin")) return Boolean.getBoolean("nestworld.compatAe2.machinesMemo");
         return false;
