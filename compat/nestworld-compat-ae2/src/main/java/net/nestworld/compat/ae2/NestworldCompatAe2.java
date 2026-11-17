@@ -70,6 +70,7 @@ public final class NestworldCompatAe2 {
                 }))
                 .then(Commands.literal("status").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.CompatStatus.render())))
                 .then(Commands.literal("cost").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.CostCommand.render()))
+                        .then(Commands.literal("mounts").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.MountCensus.render())))
                         .then(Commands.literal("mmledger").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.MmLedger.render(c.getSource().getServer()))))
                         .then(Commands.literal("mmsetfx").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.MmRecipeSetCache.fixture(c.getSource().getServer().getRecipeManager()))))
                         .then(Commands.literal("reset").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.CostCommand.reset()))))

@@ -21,7 +21,7 @@ public final class NetworkStorageThreadCensus {
                 .limit(14).collect(java.util.stream.Collectors.joining(" < ")));
         String t = Thread.currentThread().getName();
         String kind = t.contains("Region") ? "REGION" : t.contains("Worker") ? "worker" : t;
-        BY.computeIfAbsent(op + " " + kind + " " + caller, k -> new LongAdder()).increment();
+        BY.computeIfAbsent(op + " " + kind + " heldP=" + PLocks.holdsAny() + " " + caller, k -> new LongAdder()).increment();
     }
 
     public static String summary() {
