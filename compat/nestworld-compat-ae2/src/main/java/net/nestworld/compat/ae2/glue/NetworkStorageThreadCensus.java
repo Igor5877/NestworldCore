@@ -16,9 +16,9 @@ public final class NetworkStorageThreadCensus {
         if (Ae2Compat.onMainThread()) { main.increment(); return; }
         off.increment();
         String caller = StackWalker.getInstance().walk(s -> s.skip(2)
-                .map(f -> f.getClassName() + "#" + f.getMethodName())
-                .filter(n -> !n.startsWith("appeng.") && !n.startsWith("net.nestworld.compat.ae2.cost") && !n.startsWith("java."))
-                .findFirst().orElse("?"));
+                .map(f -> f.getClassName().replaceAll(".*\\.", "") + "#" + f.getMethodName() + ":" + f.getLineNumber())
+                .filter(n -> !n.startsWith("NetworkStorageThreadCensus") && !n.contains("mixinextras") && !n.contains("$$Lambda"))
+                .limit(14).collect(java.util.stream.Collectors.joining(" < ")));
         String t = Thread.currentThread().getName();
         String kind = t.contains("Region") ? "REGION" : t.contains("Worker") ? "worker" : t;
         BY.computeIfAbsent(op + " " + kind + " " + caller, k -> new LongAdder()).increment();
