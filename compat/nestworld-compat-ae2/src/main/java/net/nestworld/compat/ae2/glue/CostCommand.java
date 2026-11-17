@@ -5,11 +5,12 @@ public final class CostCommand {
     private CostCommand() { }
 
     public static String render() {
-        return (Boolean.getBoolean("nestworld.compatAe2.mmRecipeSetCache") ? MmRecipeSetCache.summary()+"\n" : "") + SophExtractIndex.summary() + "\nnesting: " + CostMixinPlugin.nestingDetail() + "\n" + MachinesMemo.summary() + "\n" + BeLoopService.summary() + "\n" + NetworkStorageThreadCensus.summary();
+        return (Boolean.getBoolean("nestworld.compatAe2.mmRecipeSetCache") ? MmRecipeSetCache.summary()+"\n" : "") + (ListMemo.ON ? ListMemo.summary() + "\n" : "") + SophExtractIndex.summary() + "\nnesting: " + CostMixinPlugin.nestingDetail() + "\n" + MachinesMemo.summary() + "\n" + BeLoopService.summary() + "\n" + NetworkStorageThreadCensus.summary();
     }
 
     public static String reset() {
         SophExtractIndex.reset();
+        if (ListMemo.ON) ListMemo.reset();
         MachinesMemo.reset();
         return "cost counters reset";
     }

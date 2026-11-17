@@ -10,7 +10,11 @@
     "GridMachinesMemoMixin",
     "BeLoopServiceMixin",
     "NetworkStorageThreadCensusMixin",
-    "MmRecipeSetCacheMixin"
+    "MmRecipeSetCacheMixin",
+    "CompositeStorageListMemoMixin",
+    "BasicCellInventoryListMemoMixin",
+    "MEInventoryHandlerListMemoAccessor",
+    "DelegatingMEInventoryListMemoAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

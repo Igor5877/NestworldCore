@@ -57,6 +57,7 @@ public final class AppliedEnhMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.endsWith(".NetworkStorageListMemoMixin")) return present && Boolean.getBoolean("nestworld.compatAe2.listMemo");
         return present;
     }
 

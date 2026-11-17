@@ -44,6 +44,7 @@ public final class NestworldCompatAe2 {
                     QueueFixtures.onServerTickEnd(e.getServer().getTickCount());
                     IntegrationFixtures.onServerTickEnd(e.getServer().getTickCount());
                     GridPhaseFixtures.onServerTickEnd(e.getServer().getTickCount());
+                    net.nestworld.compat.ae2.glue.E2eFixture.onServerTickEnd();
                     P2PFixtures.onServerTickEnd(e.getServer().getTickCount());
                     net.nestworld.compat.ae2.glue.TopologyFixtures.onServerTickEnd(e.getServer().getTickCount());
                     net.nestworld.compat.ae2.glue.TopologyLifecycleFixtures.onServerTickEnd(e.getServer().getTickCount());
@@ -70,6 +71,15 @@ public final class NestworldCompatAe2 {
                 }))
                 .then(Commands.literal("status").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.CompatStatus.render())))
                 .then(Commands.literal("cost").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.CostCommand.render()))
+                        .then(Commands.literal("e2e")
+                                .then(Commands.literal("build").then(Commands.argument("pos", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos()).then(Commands.argument("lanes", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 16))
+                                        .executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.E2eFixture.build(c.getSource().getLevel(), net.minecraft.commands.arguments.coordinates.BlockPosArgument.getBlockPos(c, "pos"), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "lanes")))))))
+                                .then(Commands.literal("attach").then(Commands.argument("pos", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos()).then(Commands.argument("lanes", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 16))
+                                        .executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.E2eFixture.attach(c.getSource().getLevel(), net.minecraft.commands.arguments.coordinates.BlockPosArgument.getBlockPos(c, "pos"), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "lanes")))))))
+                                .then(Commands.literal("gen").then(Commands.argument("v", com.mojang.brigadier.arguments.StringArgumentType.word()).executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.E2eFixture.gen("on".equals(com.mojang.brigadier.arguments.StringArgumentType.getString(c, "v")))))))
+                                .then(Commands.literal("prefill").then(Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 2000000000)).executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.E2eFixture.prefill(com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "n"))))))
+                                .then(Commands.literal("order").then(Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 2000000000)).executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.E2eFixture.order(com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "n"))))))
+                                .then(Commands.literal("ledger").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.E2eFixture.ledger()))))
                         .then(Commands.literal("mounts").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.MountCensus.render())))
                         .then(Commands.literal("mmledger").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.MmLedger.render(c.getSource().getServer()))))
                         .then(Commands.literal("mmsetfx").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.MmRecipeSetCache.fixture(c.getSource().getServer().getRecipeManager()))))

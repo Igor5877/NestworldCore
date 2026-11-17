@@ -26,6 +26,8 @@ parser.add_argument('--extra-mod', action='append', default=[], type=Path,
                     help='additional addon jar copied into the test copy mods/ for the run (removed afterwards)')
 parser.add_argument('--world-snapshot', type=Path, default=Path('/root/airis-2026-10-25/wp3b-mining-snapshot-20261111-1330/world'),
                     help='frozen test-world source, restored separately before every mode; never the live world')
+parser.add_argument('--no-mining', action='store_true', help='e2e fixture worlds: no jamd:mining claim chunks')
+parser.add_argument('--allow-fresh-world', action='store_true', help='snapshot without level.dat: the server generates a new world (fixture world creation only)')
 parser.add_argument('--seconds', type=int, default=120)
 parser.add_argument('--warmup', type=int, default=90)
 parser.add_argument('--modes', nargs='+', choices=['none', 'off', 'on', 'typed', 'verify', 'cursorverify', 'transitfx', 'emptycfg', 'chestguard', 'ownerfx'], default=['none', 'off', 'on'])
@@ -44,7 +46,7 @@ assert not args.owner_main_scope_checks or (args.owner_local_checks and not args
 assert not (args.owner_local_checks or args.owner_phase_checks) or args.modes == ['ownerfx']
 P = Path('/root/airis-2026-10-25/WP3B-MINING-20261111')
 S = args.world_snapshot.resolve()
-assert (S / 'level.dat').is_file(), 'Frozen snapshot must contain level.dat'
+assert args.allow_fresh_world or (S / 'level.dat').is_file(), 'Frozen snapshot must contain level.dat'
 assert not S.is_relative_to(P.resolve()), 'Snapshot must be outside the writable test server'
 assert not S.is_relative_to(Path('/root/project-infinity')), 'Never use a live world as a benchmark source'
 E = P / ('comparison-' + time.strftime('%Y%m%d-%H%M%S'))
@@ -57,12 +59,12 @@ candidate = Path(args.candidate).resolve()
 assert candidate.is_file() and S.is_dir() and P.is_dir()
 E.mkdir(mode=0o700)
 (E / 'world-snapshot.json').write_text(json.dumps({'source': str(S),
-    'levelDatSHA256': hashlib.sha256((S / 'level.dat').read_bytes()).hexdigest()}, indent=2) + '\n')
+    'levelDatSHA256': hashlib.sha256((S / 'level.dat').read_bytes()).hexdigest() if (S / 'level.dat').exists() else 'fresh'}, indent=2) + '\n')
 (P / 'logs').mkdir(exist_ok=True)  # the copied JVM GC logger opens this before Minecraft creates directories
 frozen = E / 'candidate.jar'
 shutil.copy2(candidate, frozen)
 (E / 'candidate.sha256').write_text(hashlib.sha256(frozen.read_bytes()).hexdigest() + '\n')
-chunks = sorted({tuple(row) for row in json.loads((P / 'mining-chunks.json').read_text())})
+chunks = [] if args.no_mining else sorted({tuple(row) for row in json.loads((P / 'mining-chunks.json').read_text())})
 properties = (P / 'server.properties').read_text()
 port = int(re.search(r'^rcon.port=(\d+)$', properties, re.M)[1])
 forge_args = re.search(r'@(\S*unix_args.txt)', (P / 'run.sh').read_text())[1]
@@ -218,7 +220,7 @@ try:
         (phase / 'pid.txt').write_text(str(test_pid()))
         print(f'PHASE {mode}: ready, force-loading {len(chunks)} mining claim chunks', flush=True)
         load_commands = [f'execute in jamd:mining run forceload add {x * 16} {z * 16}' for x, z in chunks]
-        (phase / 'claim-load.txt').write_text(rcon(*load_commands, timeout=90))
+        if load_commands: (phase / 'claim-load.txt').write_text(rcon(*load_commands, timeout=90))
         if args.pre_cmd:
             for pre_attempt in range(10):   # forceload etc. are idempotent: resend only a lost ([closed]) RCON reply
                 pre_out = rcon(*args.pre_cmd, timeout=60)
@@ -230,7 +232,8 @@ try:
                 raise RuntimeError('pre-cmd never acknowledged; window rejected')
         checked_wait(args.warmup)
         # Verify that forceload requests became actually loaded chunks before any performance collection.
-        for attempt in range(args.load_retries):   # forceload can lag the warmup: retry, never measure partially loaded
+        loaded, attempt = '', 0
+        for attempt in range(args.load_retries if chunks else 0):   # forceload can lag the warmup: retry, never measure partially loaded
             loaded = rcon(*[f'execute in jamd:mining if loaded {x * 16} 80 {z * 16}' for x, z in chunks], timeout=90)
             if loaded.count('Test passed') == len(chunks):
                 break
