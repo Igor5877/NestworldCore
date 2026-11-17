@@ -9,8 +9,13 @@
     "ItemHandlerFacadeIndexMixin",
     "GridMachinesMemoMixin",
     "BeLoopServiceMixin",
-    "NetworkStorageThreadCensusMixin"
+    "NetworkStorageThreadCensusMixin",
+    "MmRecipeSetCacheMixin"
   ],
-  "injectors": { "defaultRequire": 1 },
-  "mixinextras": { "minVersion": "0.4.1" }
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "mixinextras": {
+    "minVersion": "0.4.1"
+  }
 }

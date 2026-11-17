@@ -14,10 +14,11 @@ public final class CostMixinPlugin implements IMixinConfigPlugin {
     private static volatile int nesting; // 0 unknown, 1 ok, -1 wrong nesting (fail closed)
     private static volatile String nestingDetail = "not evaluated";
 
-    @Override public void onLoad(String mixinPackage) {}
+    @Override public void onLoad(String mixinPackage) {if(Boolean.getBoolean("nestworld.compatAe2.mmRecipeSetCache"))RecipeReplayFinalGuard.install();}
     @Override public String getRefMapperConfig() { return null; }
     @Override public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (Boolean.getBoolean("nestworld.compatAe2.disable")) return false;
+        if(mixinClassName.endsWith(".MmRecipeSetCacheMixin")) return Boolean.getBoolean("nestworld.compatAe2.mmRecipeSetCache")&&MolecularTokenContract.knownRaw();
         if (mixinClassName.endsWith(".ItemHandlerFacadeIndexMixin")) {   // read the flag here: never load glue/AE2 classes from the transformer
             String m = System.getProperty("nestworld.compatAe2.sophExtractIndex", "off");
             return m.equals("on") || m.equals("census");
