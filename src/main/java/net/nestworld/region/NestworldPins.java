@@ -54,7 +54,41 @@ public final class NestworldPins {
     /** Pinned block-entity type ids (e.g. {@code minecraft:hopper}). The BE
      *  phase compares against {@code TickingBlockEntity.getType()}, which is the
      *  registry id string, so these are stored as strings directly. */
-    private final Set<String> pinnedBeIds = ConcurrentHashMap.newKeySet();
+    /**
+     * BEPOLICY-001: version of everything {@code NestworldDimensionRegion.blockEntityPolicy} reads (pinnedBeIds,
+     * pinnedMods, pinModExceptions, cascadeSafeBeIds, pinnedBePositions). Bumped AFTER every mutation by the
+     * sets themselves ({@link VersionedKeySet} — so no mutator, present or future, can forget it) and by the
+     * position pin/unpin methods. Readers sample it BEFORE computing a policy, so a decision cached with version v
+     * is reused only while nothing changed since v was read.
+     */
+    private final java.util.concurrent.atomic.AtomicLong policyVersion = new java.util.concurrent.atomic.AtomicLong();
+
+    public long bePolicyVersion() { return policyVersion.get(); }
+
+    private void bumpPolicyVersion() {
+        if (!NestworldTuning.BE_POLICY_CACHE_TEST_SUPPRESS_BUMP) policyVersion.incrementAndGet();
+    }
+
+    /** ConcurrentHashMap key set whose every mutation (add/remove/clear/bulk/iterator.remove) bumps {@link #policyVersion}. */
+    private final class VersionedKeySet extends java.util.AbstractSet<String> {
+        private final Set<String> d = ConcurrentHashMap.newKeySet();
+        @Override public boolean contains(Object o) { return d.contains(o); }
+        @Override public int size() { return d.size(); }
+        @Override public boolean isEmpty() { return d.isEmpty(); }
+        @Override public boolean add(String e) { boolean r = d.add(e); if (r) bumpPolicyVersion(); return r; }
+        @Override public boolean remove(Object o) { boolean r = d.remove(o); if (r) bumpPolicyVersion(); return r; }
+        @Override public void clear() { d.clear(); bumpPolicyVersion(); }
+        @Override public java.util.Iterator<String> iterator() {
+            java.util.Iterator<String> it = d.iterator();
+            return new java.util.Iterator<>() {
+                @Override public boolean hasNext() { return it.hasNext(); }
+                @Override public String next() { return it.next(); }
+                @Override public void remove() { it.remove(); bumpPolicyVersion(); }
+            };
+        }
+    }
+
+    private final Set<String> pinnedBeIds = new VersionedKeySet(); // BEPOLICY-001: every mutation bumps policyVersion
     private Path beFile;
 
     /**
@@ -73,16 +107,16 @@ public final class NestworldPins {
      * {@link RegionSplitManager} — letting a dense, otherwise-inseparable
      * cluster of known-safe machines actually split. Default is empty: zero
      * behaviour change until an operator opts a type in. */
-    private final Set<String> cascadeSafeBeIds = ConcurrentHashMap.newKeySet();
+    private final Set<String> cascadeSafeBeIds = new VersionedKeySet(); // BEPOLICY-001: every mutation bumps policyVersion
     private Path cascadeSafeBeFile;
 
     /** Pinned mod namespaces: tick pinning applied to every entity AND block-entity type
      *  attributed to these mods. Not a guarantee that all code belonging to the mod executes on
      *  the server thread (see the class javadoc). */
-    private final Set<String> pinnedMods = ConcurrentHashMap.newKeySet();
+    private final Set<String> pinnedMods = new VersionedKeySet(); // BEPOLICY-001: every mutation bumps policyVersion
     /** AE2-DEMAIN-001 B8 (generic): block-entity types excluded from their mod's pin ("pin this mod except these types").
      *  An explicit per-type BE pin still wins. Persisted in nestworld-pinmod-exceptions.txt. */
-    private final Set<String> pinModExceptions = ConcurrentHashMap.newKeySet();
+    private final Set<String> pinModExceptions = new VersionedKeySet(); // BEPOLICY-001: every mutation bumps policyVersion
     private Path pinModExceptionsFile;
     private Path modFile;
     private Path errorCountsFile;
@@ -252,6 +286,7 @@ public final class NestworldPins {
             if (v == null) pinnedBePositionCount.incrementAndGet();
             return v == null ? 1 : v + 1;
         });
+        bumpPolicyVersion(); // BEPOLICY-001
     }
 
     /** Releases one reference; the position is unpinned when the last reference is released. Safe from any thread. */
@@ -263,6 +298,7 @@ public final class NestworldPins {
             pinnedBePositionCount.decrementAndGet();
             return null;
         });
+        bumpPolicyVersion(); // BEPOLICY-001
     }
 
     /** True when no position pin exists anywhere — lets the BE phase skip the per-position lookup. */

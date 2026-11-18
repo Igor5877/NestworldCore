@@ -1,0 +1,14 @@
+--- a/net/minecraft/world/level/block/entity/TickingBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/TickingBlockEntity.java
+@@ -10,4 +_,11 @@
+    BlockPos m_142689_();
+ 
+    String m_142280_();
++
++   /** NestWorld BEPOLICY-001: identity of the underlying BlockEntityType (or null when unknown), used to validate
++    *  cached per-ticker decisions without building the type string. Implementations that wrap or rebind tickers
++    *  must return the CURRENT target's type. */
++   default Object nestworldTypeKey() {
++      return null;
++   }
+ }

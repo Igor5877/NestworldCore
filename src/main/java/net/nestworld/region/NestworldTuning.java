@@ -1417,6 +1417,22 @@ public final class NestworldTuning {
      * a worker. Only the ORDER of chunk tasks changes; every chunk still gets the same tasks and
      * the same content. See {@link MainWaitChunkPriority}. Default on; {@code false} = vanilla order.
      */
+    /**
+     * BEPOLICY-001 (live JFR 2026-11-18 04:12, player at base): the per-BE pin/cascade-safe policy decision in
+     * NestworldDimensionRegion.runBlockEntityPhase cost ~7-8 % of MAIN (ResourceLocation.toString per BE per tick,
+     * substring + set lookups, Long boxing for position pins). The decision is cached per dimension (MAIN only) by
+     * ticker identity and validated by the underlying BlockEntityType identity, the position and the
+     * NestworldPins policy version; any pin/cascade-safe/position-pin change bumps the version. Same policy, same
+     * thread routing. {@code false} = compute every BE every tick as before.
+     */
+    public static final boolean BE_POLICY_CACHE =
+            !"false".equalsIgnoreCase(System.getProperty("nestworld.bePolicyCache", "true"));
+    /** BEPOLICY-001: every Nth cached decision is also computed the stock way; a mismatch disables the cache for the
+     *  rest of the run and logs ERROR. 0 = off. */
+    public static final int BE_POLICY_CACHE_VERIFY = Integer.getInteger("nestworld.bePolicyCacheVerify", 0);
+    /** BEPOLICY-001 negative control ONLY: pins changes do NOT bump the policy version (verify must catch it). Never on live. */
+    public static final boolean BE_POLICY_CACHE_TEST_SUPPRESS_BUMP = Boolean.getBoolean("nestworld.bePolicyCacheTestSuppressBump");
+
     public static final boolean MAIN_WAIT_CHUNK_PRIORITY =
             !"false".equalsIgnoreCase(System.getProperty("nestworld.mainWaitChunkPriority", "true"));
 

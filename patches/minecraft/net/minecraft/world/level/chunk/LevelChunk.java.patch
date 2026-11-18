@@ -185,6 +185,18 @@
                    throw new ReportedException(crashreport);
                 }
              }
+@@ -671,6 +_,11 @@
+          return BlockEntityType.m_58954_(this.f_156428_.m_58903_()).toString();
+       }
+ 
++      // NestWorld BEPOLICY-001: see TickingBlockEntity#nestworldTypeKey.
++      public Object nestworldTypeKey() {
++         return this.f_156428_.m_58903_();
++      }
++
+       public String toString() {
+          return "Level ticker for " + this.m_142280_() + "@" + this.m_142689_();
+       }
 @@ -682,6 +_,34 @@
        CHECK;
     }
@@ -220,8 +232,15 @@
     @FunctionalInterface
     public interface PostLoadProcessor {
        void m_196866_(LevelChunk p_196867_);
-@@ -716,6 +_,121 @@
+@@ -714,8 +_,128 @@
+          return this.f_156444_.m_142280_();
+       }
  
++      // NestWorld BEPOLICY-001: follows rebind() — always the current target's type.
++      public Object nestworldTypeKey() {
++         return this.f_156444_.nestworldTypeKey();
++      }
++
        public String toString() {
           return this.f_156444_.toString() + " <wrapped>";
 +      }

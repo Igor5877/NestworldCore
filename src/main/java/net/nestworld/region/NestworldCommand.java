@@ -490,6 +490,22 @@ public final class NestworldCommand {
                         .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
                                 .executes(ctx -> unpinMod(ctx.getSource(),
                                         com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "namespace")))))
+                // BEPOLICY-001: status of the per-BE policy cache + runtime fixtures (cascade-safe, position pins).
+                .then(Commands.literal("bepolicy")
+                        .executes(ctx -> bePolicyStatus(ctx.getSource()))
+                        .then(Commands.literal("cascadesafe")
+                                .then(Commands.literal("add").then(Commands.argument("type", net.minecraft.commands.arguments.ResourceLocationArgument.id())
+                                        .executes(ctx -> bePolicyCascadeSafe(ctx.getSource(),
+                                                net.minecraft.commands.arguments.ResourceLocationArgument.getId(ctx, "type").toString(), true))))
+                                .then(Commands.literal("remove").then(Commands.argument("type", net.minecraft.commands.arguments.ResourceLocationArgument.id())
+                                        .executes(ctx -> bePolicyCascadeSafe(ctx.getSource(),
+                                                net.minecraft.commands.arguments.ResourceLocationArgument.getId(ctx, "type").toString(), false)))))
+                        .then(Commands.literal("pinpos").then(Commands.argument("pos", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos())
+                                .executes(ctx -> bePolicyPinPos(ctx.getSource(),
+                                        net.minecraft.commands.arguments.coordinates.BlockPosArgument.getLoadedBlockPos(ctx, "pos"), true))))
+                        .then(Commands.literal("unpinpos").then(Commands.argument("pos", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos())
+                                .executes(ctx -> bePolicyPinPos(ctx.getSource(),
+                                        net.minecraft.commands.arguments.coordinates.BlockPosArgument.getLoadedBlockPos(ctx, "pos"), false)))))
                 .then(Commands.literal("debugcrashtest")
                         .then(Commands.argument("count", IntegerArgumentType.integer(1, 20))
                                 .executes(ctx -> debugCrashTest(ctx.getSource(),
@@ -3776,6 +3792,35 @@ public final class NestworldCommand {
         src.sendSuccess(() -> Component.literal(
                 "Pinned mod '" + ns.trim() + "' — all its entities and block entities tick "
                 + "on main (takes effect next tick)."), true);
+        return 1;
+    }
+
+    private static int bePolicyStatus(CommandSourceStack src) {
+        NestworldPins pins = NestworldRegionSystem.get().getPins();
+        String line = NestworldDimensionRegion.bePolicyCacheStatus() + " pinsVersion=" + pins.bePolicyVersion()
+                + " posPins=" + pins.bePositionPinCount();
+        src.sendSuccess(() -> Component.literal(line), false);
+        return 1;
+    }
+
+    private static int bePolicyCascadeSafe(CommandSourceStack src, String type, boolean add) {
+        NestworldPins pins = NestworldRegionSystem.get().getPins();
+        if (add) {
+            String err = pins.markCascadeSafe(type);
+            src.sendSuccess(() -> Component.literal(err == null ? "cascade-safe +" + type : "error: " + err), false);
+        } else {
+            boolean r = pins.unmarkCascadeSafe(type);
+            src.sendSuccess(() -> Component.literal("cascade-safe -" + type + " removed=" + r), false);
+        }
+        return 1;
+    }
+
+    private static int bePolicyPinPos(CommandSourceStack src, net.minecraft.core.BlockPos pos, boolean pin) {
+        NestworldPins pins = NestworldRegionSystem.get().getPins();
+        if (pin) pins.pinBlockEntityPosition(src.getLevel().dimension(), pos.asLong());
+        else pins.unpinBlockEntityPosition(src.getLevel().dimension(), pos.asLong());
+        src.sendSuccess(() -> Component.literal((pin ? "pinned " : "unpinned ") + pos.toShortString()
+                + " in " + src.getLevel().dimension().location() + " posPins=" + pins.bePositionPinCount()), false);
         return 1;
     }
 

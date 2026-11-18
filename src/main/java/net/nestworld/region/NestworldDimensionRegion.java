@@ -344,6 +344,112 @@ public final class NestworldDimensionRegion {
         return policy;
     }
 
+    // -----------------------------------------------------------------------
+    // BEPOLICY-001: MAIN-only cache of blockEntityPolicy() per ticker (see NestworldTuning.BE_POLICY_CACHE).
+    // An entry is reused only while (a) the ticker's CURRENT underlying BlockEntityType is the same object
+    // (RebindableTickingBlockEntityWrapper may rebind to another type at the same position), (b) the position is
+    // the same, (c) NestworldPins.bePolicyVersion() is unchanged and (d) the pins instance is the same. The
+    // routing step (blockEntityRegionFor) is NOT cached: the grid can change on split/merge.
+    // -----------------------------------------------------------------------
+    private static final class BePolicyEntry {
+        Object typeKey;
+        long pos;
+        long version;
+        int policy;
+        int seenPhase;
+    }
+
+    private final it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap<net.minecraft.world.level.block.entity.TickingBlockEntity, BePolicyEntry>
+            bePolicyCache = new it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap<>();
+    private NestworldPins bePolicyCachePins;
+    private int bePolicyPhase;
+    private long bePolicyVerifyCounter;
+    /** Set when verify found a mismatch: the cache stays off for the rest of the run (all dimensions). */
+    static volatile boolean bePolicyCacheDisabled;
+    static final java.util.concurrent.atomic.AtomicLong BE_POLICY_HITS = new java.util.concurrent.atomic.AtomicLong();
+    static final java.util.concurrent.atomic.AtomicLong BE_POLICY_MISSES = new java.util.concurrent.atomic.AtomicLong();
+    static final java.util.concurrent.atomic.AtomicLong BE_POLICY_VERIFIED = new java.util.concurrent.atomic.AtomicLong();
+    static final java.util.concurrent.atomic.AtomicLong BE_POLICY_MISMATCHES = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Same result as {@code blockEntityPolicy(pins, ticker.getType(), ticker.getPos())}; MAIN thread only. */
+    private int cachedBlockEntityPolicy(NestworldPins pins,
+                                        net.minecraft.world.level.block.entity.TickingBlockEntity ticker, BlockPos pos) {
+        Object typeKey;
+        if (!NestworldTuning.BE_POLICY_CACHE || bePolicyCacheDisabled || (typeKey = ticker.nestworldTypeKey()) == null) {
+            return blockEntityPolicy(pins, ticker.getType(), pos);
+        }
+        if (pins != bePolicyCachePins) {
+            bePolicyCache.clear();
+            bePolicyCachePins = pins;
+        }
+        long posLong = pos.asLong();
+        BePolicyEntry e = bePolicyCache.get(ticker);
+        long version = pins.bePolicyVersion();   // sampled BEFORE any recompute (writers bump after mutating)
+        if (e != null && e.typeKey == typeKey && e.pos == posLong && e.version == version) {
+            e.seenPhase = bePolicyPhase;
+            BE_POLICY_HITS.incrementAndGet();
+            if (NestworldTuning.BE_POLICY_CACHE_VERIFY > 0 && ++bePolicyVerifyCounter % NestworldTuning.BE_POLICY_CACHE_VERIFY == 0) {
+                String typeId = ticker.getType();
+                int stock = blockEntityPolicy(pins, typeId, pos);
+                BE_POLICY_VERIFIED.incrementAndGet();
+                if (stock != e.policy) {
+                    BE_POLICY_MISMATCHES.incrementAndGet();
+                    bePolicyCacheDisabled = true;
+                    LOGGER.error("BEPOLICY-001 verify MISMATCH in {} at {} type {}: cached policy {} (version {}) != stock {} "
+                                    + "(version now {}) -- policy cache DISABLED for this run",
+                            key.location(), pos, typeId, e.policy, e.version, stock, pins.bePolicyVersion());
+                    return stock;
+                }
+            }
+            return e.policy;
+        }
+        BE_POLICY_MISSES.incrementAndGet();
+        int policy = blockEntityPolicy(pins, ticker.getType(), pos);
+        if (e == null) {
+            e = new BePolicyEntry();
+            bePolicyCache.put(ticker, e);
+        }
+        e.typeKey = typeKey;
+        e.pos = posLong;
+        e.version = version;
+        e.policy = policy;
+        e.seenPhase = bePolicyPhase;
+        return policy;
+    }
+
+    /** BEPOLICY-001: BlockEntityType identity -> getType() string, for TickAttribution only (any thread). The id of a
+     *  registered type never changes; tickers without a type key fall back to getType(). */
+    private static final java.util.concurrent.ConcurrentHashMap<Object, String> BE_TYPE_IDS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String beTypeIdForAttribution(net.minecraft.world.level.block.entity.TickingBlockEntity ticker) {
+        Object typeKey = NestworldTuning.BE_POLICY_CACHE ? ticker.nestworldTypeKey() : null;
+        if (typeKey == null) return ticker.getType();
+        String id = BE_TYPE_IDS.get(typeKey);
+        if (id == null) {
+            id = ticker.getType();
+            BE_TYPE_IDS.putIfAbsent(typeKey, id);
+        }
+        return id;
+    }
+
+    /** Called once per BE phase (MAIN): drops entries for tickers that were not due in the previous phase. */
+    private void bePolicyCacheNextPhase() {
+        int phase = ++bePolicyPhase;
+        if ((phase & 127) == 0 && !bePolicyCache.isEmpty()) {
+            int keepFrom = phase - 1;
+            bePolicyCache.values().removeIf(en -> en.seenPhase < keepFrom);
+        }
+    }
+
+    /** One-line status for /nestworld (BEPOLICY-001). */
+    static String bePolicyCacheStatus() {
+        return "bePolicyCache=" + (NestworldTuning.BE_POLICY_CACHE && !bePolicyCacheDisabled ? "on" : "off")
+                + (bePolicyCacheDisabled ? "(disabled by verify mismatch)" : "")
+                + " hits=" + BE_POLICY_HITS.get() + " misses=" + BE_POLICY_MISSES.get()
+                + " verified=" + BE_POLICY_VERIFIED.get() + " mismatches=" + BE_POLICY_MISMATCHES.get()
+                + " verifyEvery=" + NestworldTuning.BE_POLICY_CACHE_VERIFY;
+    }
+
     /** The region whose thread executes block-entity work of {@code policy} at chunk (cx,cz), or
      *  null for the main thread: pinned → main; cascade-safe → its grid region (band included);
      *  otherwise the region whose interior contains the chunk; border band / no region → main. */
@@ -574,7 +680,7 @@ public final class NestworldDimensionRegion {
                 }
                 long nestworldTickAttrNanos = System.nanoTime() - nestworldTickAttrStart;
                 BlockPos nestworldBePos = ticker.getPos();
-                nestworldAttr.add(ticker.getType(),
+                nestworldAttr.add(beTypeIdForAttribution(ticker),
                         net.minecraft.world.level.ChunkPos.asLong(nestworldBePos.getX() >> 4, nestworldBePos.getZ() >> 4),
                         nestworldTickAttrNanos);
             } catch (Throwable err) {
@@ -598,11 +704,12 @@ public final class NestworldDimensionRegion {
                 new IdentityHashMap<>();
         List<net.minecraft.world.level.block.entity.TickingBlockEntity> mainBes = new ArrayList<>();
         boolean traced = false;
+        bePolicyCacheNextPhase();   // BEPOLICY-001
         for (net.minecraft.world.level.block.entity.TickingBlockEntity ticker : due) {
             BlockPos pos = ticker.getPos();
             if (BE_TRACE_POS != null && BE_TRACE_POS.equals(pos)) traced = true;
             int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
-            int policy = blockEntityPolicy(pins, ticker.getType(), pos);
+            int policy = cachedBlockEntityPolicy(pins, ticker, pos);   // BEPOLICY-001
             if (policy != BE_POLICY_NORMAL) {
                 blockTickHeat.record(cx, cz);
             } else {
