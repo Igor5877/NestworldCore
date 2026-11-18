@@ -542,6 +542,9 @@ public final class NestworldDimensionRegion {
      *  cross-dimension pin table (passed in — not owned here, see the constructor javadoc). */
     private void tickBlockEntityList(NestworldPins pins,
                                       List<net.minecraft.world.level.block.entity.TickingBlockEntity> list) {
+        // MINING-STALL-001: attribution collected per list, published once per chunk/type (TickAttribution.BlockEntityBatch).
+        TickAttribution.BlockEntityBatch nestworldAttr = new TickAttribution.BlockEntityBatch(level.dimension().location().toString());
+        try {
         for (net.minecraft.world.level.block.entity.TickingBlockEntity ticker : list) {
             if (BE_TRACE_POS != null && BE_TRACE_POS.equals(ticker.getPos())) {
                 BlockPos pos = ticker.getPos();
@@ -570,14 +573,10 @@ public final class NestworldDimensionRegion {
                     BlockEntityDomainHandoff.tickOrRoute(level, ticker);
                 }
                 long nestworldTickAttrNanos = System.nanoTime() - nestworldTickAttrStart;
-                String nestworldBeType = ticker.getType();
-                int nestworldNsCut = nestworldBeType.indexOf(':');
-                TickAttribution.recordBlockEntityTick(
-                        nestworldNsCut < 0 ? nestworldBeType : nestworldBeType.substring(0, nestworldNsCut),
-                        nestworldTickAttrNanos);
                 BlockPos nestworldBePos = ticker.getPos();
-                TickAttribution.recordChunkCost(level.dimension().location().toString(),
-                        new net.minecraft.world.level.ChunkPos(nestworldBePos), nestworldTickAttrNanos, true);
+                nestworldAttr.add(ticker.getType(),
+                        net.minecraft.world.level.ChunkPos.asLong(nestworldBePos.getX() >> 4, nestworldBePos.getZ() >> 4),
+                        nestworldTickAttrNanos);
             } catch (Throwable err) {
                 if (pins.isAutoPinEnabled()) {
                     BlockPos p = ticker.getPos();
@@ -586,6 +585,9 @@ public final class NestworldDimensionRegion {
                 }
                 LOGGER.warn("Block entity tick failed at {}: {}", ticker.getPos(), err.toString());
             }
+        }
+        } finally {
+            nestworldAttr.flush();
         }
     }
 
@@ -948,7 +950,9 @@ public final class NestworldDimensionRegion {
         String line = String.format("[%s] %s  tick_wall=%.1fms  dominant=%s(%.1fms,%.0f%%)  regions=%d",
                 key.location(), stamp, tickWallMs, NESTWORLD_PHASE_NAMES[dominant], dominantMs, dominantPct,
                 grid.getAllRegions().size());
-        if (dominant == 0) {
+        // MINING-STALL-001: ServerLevel records these sub-phases for the OVERWORLD only (see its patch); printing
+        // them on another dimension's spike attributed the overworld's last tick to that dimension.
+        if (dominant == 0 && key == net.minecraft.world.level.Level.OVERWORLD) {
             long[] sub = ServerLevel.nestworldLastSubphaseNanos;
             line += String.format("  [preChunkSource=%.1fms chunkSource=%.1fms blockEvents=%.1fms entitiesAndBE=%.1fms entityMgmt=%.1fms]",
                     sub[0] / 1e6, sub[1] / 1e6, sub[2] / 1e6, sub[3] / 1e6, sub[4] / 1e6);

@@ -313,6 +313,19 @@ public final class NestworldTuning {
             Integer.getInteger("nestworld.freeRunningSaveRendezvousTimeoutMs", 2000) * 1_000_000L;
 
     /**
+     * MINING-STALL-001 class A (live 2026-11-17: overworld chunkSource=2004 ms ~every 40-90 s, each with
+     * "Region #0 did not confirm save rendezvous within 2000ms"): while MAIN waits for free-running regions to
+     * reach the save rendezvous it services synchronous MAIN work (ExecutionDomains main calls + the chunk task
+     * queue, exactly as RegionThreadPool.awaitLatch does), so a region thread that is itself blocked on MAIN
+     * (getChunk hop, domain main call) can finish its tick and confirm instead of the pair waiting each other
+     * out until the timeout. Same tasks, run earlier; the save itself still starts only after every region
+     * confirmed (or timed out) as before. HYPOTHESIS-level root cause until a live all-thread JFR shows the
+     * region thread parked on MAIN during a timeout, hence default OFF.
+     */
+    public static final boolean SAVE_RENDEZVOUS_SERVICE_MAIN =
+            "true".equalsIgnoreCase(System.getProperty("nestworld.saveRendezvousServiceMain", "false"));
+
+    /**
      * Advisory cap on simultaneously free-running regions: {@code availableProcessors() -
      * this many} reserved for the main thread + RegionThreadPool bookkeeping. Free-running
      * regions each self-schedule on their own thread with zero coordination between them
@@ -1392,6 +1405,20 @@ public final class NestworldTuning {
      */
     public static final boolean GETCHUNK_ZERO_WAIT_MAIN_THREAD =
             !"false".equalsIgnoreCase(System.getProperty("nestworld.getChunkZeroWaitMainThread", "true"));
+
+    /**
+     * STRUCTSEARCH-001 (2026-11-17, live freeze ~128 s from Explorer's Compass in lostcities:lostcity):
+     * while the MAIN thread is synchronously blocked in {@code ServerChunkCache.getChunk} on a
+     * non-FULL status (structure locate: {@code /locate}, Explorer's Compass, maps, dolphins, eyes
+     * of ender all call {@code getChunk(x, z, STRUCTURE_STARTS)}), the waited chunk's tasks are moved
+     * to the head (level 0) of the chunk task priority queues. Vanilla leaves them at the chunk's
+     * ticket level (~44 for STRUCTURE_STARTS), i.e. behind every player/forceloaded chunk being
+     * generated, so MAIN drained the whole generation backlog before the one chunk it waits for got
+     * a worker. Only the ORDER of chunk tasks changes; every chunk still gets the same tasks and
+     * the same content. See {@link MainWaitChunkPriority}. Default on; {@code false} = vanilla order.
+     */
+    public static final boolean MAIN_WAIT_CHUNK_PRIORITY =
+            !"false".equalsIgnoreCase(System.getProperty("nestworld.mainWaitChunkPriority", "true"));
 
     /**
      * Multiplier on vanilla's "moved too quickly" movement-speed check (see the

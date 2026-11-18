@@ -60,6 +60,7 @@ public final class NestworldCoreConfig {
         SECTIONS.put("network", "Мережа");
         SECTIONS.put("safety", "Безпека й watchdog");
         SECTIONS.put("diagnostics", "Діагностика й логи");
+        SECTIONS.put("addons", "Рекомендації аддонів NestWorld (лише для адміна; нічого не встановлюється автоматично)");
         SECTIONS.put("compat", "Сумісність модів (ядро)");
         SECTIONS.put("ae2", "AE2 (аддон nestworld-compat-ae2)");
         SECTIONS.put("mekanism", "Mekanism (аддон nestworld-compat-mekanism)");

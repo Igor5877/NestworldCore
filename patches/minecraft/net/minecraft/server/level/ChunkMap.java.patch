@@ -19,7 +19,7 @@
     private final ProcessorHandle<ChunkTaskPriorityQueueSorter.Message<Runnable>> f_140143_;
     private final ChunkProgressListener f_140144_;
     private final ChunkStatusUpdateListener f_143031_;
-@@ -143,6 +_,393 @@
+@@ -143,6 +_,398 @@
     private final Long2LongMap f_202981_ = new Long2LongOpenHashMap();
     private final Queue<Runnable> f_140125_ = Queues.newConcurrentLinkedQueue();
     int f_140126_;
@@ -409,6 +409,11 @@
 +      if (net.nestworld.region.NestworldTuning.CHUNK_GEN_MAX_CONCURRENT <= 0) return p_nw_real.get();
 +      if (!NESTWORLD_GATEABLE_STATUSES.contains(p_nw_status)) return p_nw_real.get();
 +      return this.nestworldNoiseSurfaceCarversPool.gate(p_nw_real);
++   }
++
++   /** NestWorld STRUCTSEARCH-001: used by net.nestworld.region.MainWaitChunkPriority to resort a waited chunk's tasks. */
++   public ChunkTaskPriorityQueueSorter nestworldQueueSorter() {
++      return this.f_140141_;
 +   }
  
     public ChunkMap(ServerLevel p_214836_, LevelStorageSource.LevelStorageAccess p_214837_, DataFixer p_214838_, StructureTemplateManager p_214839_, Executor p_214840_, BlockableEventLoop<Runnable> p_214841_, LightChunkGetter p_214842_, ChunkGenerator p_214843_, ChunkProgressListener p_214844_, ChunkStatusUpdateListener p_214845_, Supplier<DimensionDataStorage> p_214846_, int p_214847_, boolean p_214848_) {

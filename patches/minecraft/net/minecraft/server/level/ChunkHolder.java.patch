@@ -117,6 +117,45 @@
        } else {
           return completablefuture == null ? f_139996_ : completablefuture;
        }
+@@ -315,9 +_,38 @@
+    }
+ 
+    public int m_140094_() {
++      // NestWorld STRUCTSEARCH-001: while MAIN is synchronously blocked on this chunk
++      // (net.nestworld.region.MainWaitChunkPriority) its tasks sort first (level 0).
++      return this.nestworldMainWaitBoosts > 0 ? 0 : this.f_140008_;
++   }
++
++   // NestWorld STRUCTSEARCH-001: number of MAIN-thread getChunk waits currently blocked on this
++   // holder. Written on MAIN only; volatile because the chunk task sorter reads getQueueLevel()
++   // on its own mailbox thread.
++   private volatile int nestworldMainWaitBoosts;
++
++   /** NestWorld: the real (ticket-derived) queue level, ignoring the MAIN-wait boost. */
++   public int nestworldRawQueueLevel() {
+       return this.f_140008_;
+    }
+ 
++   public java.util.function.IntSupplier nestworldRawQueueLevelSupplier() {
++      return this::nestworldRawQueueLevel;
++   }
++
++   /** NestWorld: MAIN only. Returns true if this is the first active boost. */
++   public boolean nestworldBeginMainWaitBoost() {
++      return ++this.nestworldMainWaitBoosts == 1;
++   }
++
++   /** NestWorld: MAIN only. Returns true if the last active boost ended. */
++   public boolean nestworldEndMainWaitBoost() {
++      int n = this.nestworldMainWaitBoosts - 1;
++      if (n < 0) n = 0;
++      this.nestworldMainWaitBoosts = n;
++      return n == 0;
++   }
++
+    private void m_140086_(int p_140087_) {
+       this.f_140008_ = p_140087_;
+    }
 @@ -342,7 +_,11 @@
  
     private void m_287189_(ChunkMap p_287599_, FullChunkStatus p_287649_) {
@@ -130,3 +169,14 @@
     }
  
     protected void m_143003_(ChunkMap p_143004_, Executor p_143005_) {
+@@ -415,7 +_,9 @@
+          this.m_287189_(p_143004_, fullchunkstatus1);
+       }
+ 
+-      this.f_140015_.m_6250_(this.f_140009_, this::m_140094_, this.f_140007_, this::m_140086_);
++      // NestWorld STRUCTSEARCH-001: resort from the REAL queue level (tasks queued while boosted sit
++      // at level 0 and stay there until the boost ends; see MainWaitChunkPriority).
++      this.f_140015_.m_6250_(this.f_140009_, this::nestworldRawQueueLevel, this.f_140007_, this::m_140086_);
+       this.f_140006_ = this.f_140007_;
+    }
+ 

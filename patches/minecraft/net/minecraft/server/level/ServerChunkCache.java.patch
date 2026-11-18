@@ -130,7 +130,7 @@
           for(int j = 0; j < 4; ++j) {
              if (i == this.f_8337_[j] && p_8362_ == this.f_8338_[j]) {
                 ChunkAccess chunkaccess = this.f_8339_[j];
-@@ -128,7 +_,122 @@
+@@ -128,7 +_,130 @@
  
           profilerfiller.m_6174_("getChunkCacheMiss");
           CompletableFuture<Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>> completablefuture = this.m_8456_(p_8360_, p_8361_, p_8362_, p_8363_);
@@ -248,7 +248,15 @@
 +         } else {
 +            long nestworldBlockStart = System.nanoTime();
 +            nestworldBlockingCalls.incrementAndGet();
-+            this.f_8332_.m_18701_(completablefuture::isDone);
++            // NestWorld STRUCTSEARCH-001: the chunk MAIN blocks on sorts first in the chunk task
++            // queues for the duration of the wait (same tasks, same result, different order).
++            net.nestworld.region.MainWaitChunkPriority.Boost nestworldBoost = net.nestworld.region.MainWaitChunkPriority.begin(
++                  this.f_8325_, this.m_8364_(i), p_8362_, completablefuture);
++            try {
++               this.f_8332_.m_18701_(completablefuture::isDone);
++            } finally {
++               net.nestworld.region.MainWaitChunkPriority.end(nestworldBoost);
++            }
 +            nestworldWaitNanos.addAndGet(System.nanoTime() - nestworldBlockStart);
 +         }
           ChunkAccess chunkaccess1 = completablefuture.join().map((p_8406_) -> {
@@ -392,6 +400,22 @@
     private void m_8488_() {
        Arrays.fill(this.f_8337_, ChunkPos.f_45577_);
        Arrays.fill(this.f_8338_, (Object)null);
+@@ -191,7 +_,14 @@
+       CompletableFuture<Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>> completablefuture;
+       if (flag) {
+          completablefuture = this.m_8456_(p_8432_, p_8433_, p_8434_, p_8435_);
+-         this.f_8332_.m_18701_(completablefuture::isDone);
++         // NestWorld STRUCTSEARCH-001: see getChunk(); same MAIN-wait priority boost.
++         net.nestworld.region.MainWaitChunkPriority.Boost nestworldBoost = net.nestworld.region.MainWaitChunkPriority.begin(
++               this.f_8325_, this.m_8364_(ChunkPos.m_45589_(p_8432_, p_8433_)), p_8434_, completablefuture);
++         try {
++            this.f_8332_.m_18701_(completablefuture::isDone);
++         } finally {
++            net.nestworld.region.MainWaitChunkPriority.end(nestworldBoost);
++         }
+       } else {
+          completablefuture = CompletableFuture.supplyAsync(() -> {
+             return this.m_8456_(p_8432_, p_8433_, p_8434_, p_8435_);
 @@ -203,7 +_,10 @@
        return completablefuture;
     }

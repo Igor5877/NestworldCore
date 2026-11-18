@@ -140,6 +140,8 @@ getChunkWaitTimeoutMs	long	20_000L	yes	safety	Скільки максимум г
 getChunkBurstBudgetMs	long	3_000L	yes	chunks	Сумарний ліміт часу (ms) блокування головного потоку в ServerChunkCache.getChunk() (FULL, load=true) за ОДИН тік, на додачу до ліміту на виклик getChunkWaitTimeoutMs.
 chunkPromotionPumpBudgetMs	long	250	yes	chunks	Дедлайн (ms) на прохід просування ChunkHolder Tier 1b + Tier 2 у DistanceManager.runAllUpdates() за тік; незалежно від chunkGenBudget.
 getChunkZeroWaitMainThread	boolean	true	yes	chunks	Layer 10: жорсткий інваріант — головний потік ніколи не чекає на генерацію чанка в getChunk (вимога власника).
+mainWaitChunkPriority	boolean	true	yes	chunks	STRUCTSEARCH-001: поки головний потік синхронно чекає на чанк у getChunk (пошук структур: /locate, Explorer's Compass, карти, дельфіни, око Ендера), задачі цього чанка йдуть першими в черзі генерації. Лише порядок; той самий результат. false = порядок vanilla.
+saveRendezvousServiceMain	boolean	false	yes	chunks	MINING-STALL-001: поки головний потік чекає, щоб free-running регіони стали на паузу для збереження чанків, він виконує синхронні задачі головного потоку (як awaitLatch), щоб регіон, який сам чекає на головний потік, не тримав сервер 2 с до таймауту. Лише порядок; за замовчуванням вимкнено до підтвердження JFR з live.
 bypassForgeHandshake	boolean	false	yes	experimental	Лише для тестів: пропускає узгодження списку модів Forge FML2 (для ботів); на live не вмикати.
 diag.promoteTrace	boolean	false	yes	diagnostics	Автоматичне вікно JFR/трасування для кожного просування (вимкнено; вручну через /nestworld diag trace). Діагностика.
 clientLifecycleTest.titleHoldMs	long	5_000L	yes	experimental	Лише для тестів (API-1B-CLOSURE): скільки тримати титульний екран у клієнтському драйвері (ms); на live не вмикати.
@@ -186,3 +188,9 @@ compatMm.scanInterval	int	20	yes	mm	Інтервал сканування кон
 compatMm.releaseScans	int	3	yes	mm	Кількість сканувань MM перед звільненням claim контролера.
 compatMm.wholeGroupClaimSafe	boolean	false	yes	mm	Явна політика адаптера: повний мультиблок MM може цілком належати окремому домену.
 compatMm.disable	boolean	false	yes	mm	Вимикає MM compat addon.
+addons.recommend	boolean	true	yes	addons	Показувати адміну рекомендації аддонів NestWorld для встановлених модів (лог при старті + /nestworld addons). Нічого не встановлює.
+addons.notifyOpsOnJoin	boolean	false	no	addons	Одна коротка підказка операторам при вході, якщо є рекомендовані аддони (не частіше разу за старт). Вмикає адмін; також /nestworld addons notify on|off.
+addons.onlineCatalog	boolean	true	yes	addons	Читати онлайн-каталог аддонів (один HTTPS GET публічного підписаного файлу на github, кеш 24 год; нічого про сервер не надсилається). false = лише каталог, вбудований у ядро.
+addons.catalogUrl	string	https://raw.githubusercontent.com/Igor5877/NestworldCore/claude/nestworld-hybrid-arch-invq4h/catalog/addon-catalog.json	yes	addons	Адреса онлайн-каталогу (для форків). Файл має бути підписаний ключем, вбудованим у ядро, інакше ігнорується.
+addons.language	string	auto	no	addons	Мова повідомлень: auto (мова сервера), uk або en.
+addons.muted	string		no	addons	Список аддонів через кому, про які більше не нагадувати (також /nestworld addons mute <id>).

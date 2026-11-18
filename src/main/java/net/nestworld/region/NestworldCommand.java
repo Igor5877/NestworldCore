@@ -390,6 +390,23 @@ public final class NestworldCommand {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("nestworld")
                 .requires(src -> src.hasPermission(2))
+                .then(Commands.literal("addons")
+                        .executes(ctx -> net.nestworld.addons.AddonRecommendations.list(ctx.getSource()))
+                        .then(Commands.literal("refresh").requires(src -> src.hasPermission(4)).executes(ctx -> {
+                            net.nestworld.addons.AddonRecommendations.refreshOnline(ctx.getSource().getServer(), ctx.getSource());
+                            return 1;
+                        }))
+                        .then(Commands.literal("notify").requires(src -> src.hasPermission(4))
+                                .then(Commands.literal("on").executes(ctx -> net.nestworld.addons.AddonRecommendations.setNotify(ctx.getSource(), true)))
+                                .then(Commands.literal("off").executes(ctx -> net.nestworld.addons.AddonRecommendations.setNotify(ctx.getSource(), false))))
+                        .then(Commands.literal("mute").requires(src -> src.hasPermission(4))
+                                .then(Commands.argument("addon", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .executes(ctx -> net.nestworld.addons.AddonRecommendations.mute(ctx.getSource(),
+                                                com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "addon"), true))))
+                        .then(Commands.literal("unmute").requires(src -> src.hasPermission(4))
+                                .then(Commands.argument("addon", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .executes(ctx -> net.nestworld.addons.AddonRecommendations.mute(ctx.getSource(),
+                                                com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "addon"), false)))))
                 .then(Commands.literal("config")
                         .executes(ctx -> configShow(ctx.getSource(), false))
                         .then(Commands.literal("check").executes(ctx -> configShow(ctx.getSource(), true))))
