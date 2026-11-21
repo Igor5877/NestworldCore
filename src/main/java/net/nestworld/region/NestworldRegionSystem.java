@@ -948,8 +948,10 @@ public class NestworldRegionSystem {
      *  #dimensions}'s javadoc). Prefer this over comparing against {@link #getOverworld()}
      *  directly in new code. Accepts {@link Level} (not {@link ServerLevel}) to match how
      *  existing call sites are typed (e.g. {@code Entity.level()}). */
+    private static final java.util.concurrent.atomic.AtomicBoolean worldAliasRejectionLogged = new java.util.concurrent.atomic.AtomicBoolean();
+
     public boolean isManagedLevel(Level level) {
-        return level instanceof ServerLevel sl && dimensions.containsKey(sl.dimension());
+        return getDimensionRegion(level) != null;
     }
 
     /** Same as {@link #isManagedLevel(Level)} but from a dimension key directly, for call
@@ -963,7 +965,17 @@ public class NestworldRegionSystem {
      *  {@code level}, or null if it isn't managed. Null-safe on non-{@link ServerLevel}
      *  input (matches {@link #isManagedLevel(Level)}'s guard). */
     public NestworldDimensionRegion getDimensionRegion(Level level) {
-        return level instanceof ServerLevel sl ? dimensions.get(sl.dimension()) : null;
+        if (!(level instanceof ServerLevel sl)) return null;
+        NestworldDimensionRegion region = dimensions.get(sl.dimension());
+        // Simulation levels may temporarily borrow a real dimension key. Ownership belongs
+        // to the registered ServerLevel instance, never to an alias with the same name.
+        if (region != null && region.getLevel() != sl) {
+            if (!worldAliasRejectionLogged.get() && worldAliasRejectionLogged.compareAndSet(false, true)) {
+                LOGGER.info("[WORLD-IDENTITY] Kept simulation alias {} outside canonical region routing", sl.dimension().location());
+            }
+            return null;
+        }
+        return region;
     }
 
     /** Same as {@link #getDimensionRegion(Level)} but from a dimension key directly, for call

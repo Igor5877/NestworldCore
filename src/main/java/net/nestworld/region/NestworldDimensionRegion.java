@@ -93,7 +93,8 @@ public final class NestworldDimensionRegion {
      *  main each tick so ChunkMap entity tracking is never mutated concurrently.
      *  Bounded (anti-grief spawn-flood cap) — offer() refuses atomically when full,
      *  so there is no separate counter to fall out of sync with the queue. */
-    private final LinkedBlockingQueue<Entity> deferredSpawns =
+    private record PendingEntitySpawn(ServerLevel destination, Entity entity) {}
+    private final LinkedBlockingQueue<PendingEntitySpawn> deferredSpawns =
             new LinkedBlockingQueue<>(NestworldTuning.DEFERRED_SPAWN_QUEUE_CAP);
 
     /** Entity-tracking removals queued by region threads (off-main discard, e.g.
@@ -522,16 +523,28 @@ public final class NestworldDimensionRegion {
     }
 
     boolean queueEntitySpawn(Entity e) {
-        return deferredSpawns.offer(e);
+        if (e.level() != level) return false;
+        return deferredSpawns.offer(new PendingEntitySpawn(level, e));
     }
 
     private void drainDeferredSpawns() {
         long deadlineNanos = System.nanoTime() + NestworldTuning.DEFERRED_SPAWN_BUDGET_NANOS;
-        Entity e;
+        PendingEntitySpawn pending;
         int nestworldProcessed = 0;
-        while ((e = deferredSpawns.poll()) != null) {
+        while ((pending = deferredSpawns.poll()) != null) {
+            Entity e = pending.entity();
             try {
-                level.addFreshEntity(e);
+                // Preserve the exact destination, even if dimension keys are changed by a
+                // simulation. If an entity legitimately moved while queued, use its current
+                // server world rather than registering it in two different worlds.
+                ServerLevel destination = pending.destination();
+                if (e.level() != destination) {
+                    if (!(e.level() instanceof ServerLevel current)) {
+                        throw new IllegalStateException("Queued server entity changed to a non-server world");
+                    }
+                    destination = current;
+                }
+                destination.addFreshEntity(e);
             } catch (Throwable t) {
                 LOGGER.warn("Deferred entity spawn failed: {}", t.toString());
             }

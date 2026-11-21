@@ -138,7 +138,7 @@ public final class NestworldApi {
         var dm = cache.chunkMap.getDistanceManager();
         long predictiveRequested = 0L;
         if (isActive()) {
-            NestworldDimensionRegion dr = NestworldRegionSystem.get().getDimensionRegionByKey(level.dimension());
+            NestworldDimensionRegion dr = NestworldRegionSystem.get().getDimensionRegion(level);
             if (dr != null) {
                 predictiveRequested = dr.predictiveGen().issuedTotal();
             }

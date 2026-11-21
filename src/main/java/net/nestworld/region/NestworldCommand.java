@@ -914,7 +914,7 @@ public final class NestworldCommand {
                         .then(buildBeDomainTestNode()))
                 .then(buildModuleTestNode())
                 // DISTANCEMANAGER-CME-001 regression test (TEST-ONLY, runs on MAIN across ticks).
-                .then(Commands.literal("test").then(DmCme001RegressionTest.buildNode())));
+                .then(Commands.literal("test").then(DmCme001RegressionTest.buildNode()).then(WorldIdentityRegressionTest.buildNode())));
 
         // /spark — in-game access to the spark standalone agent (see SparkBridge).
         // Only when the real spark mod is absent (dev runtime can't load it);

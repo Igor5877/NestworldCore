@@ -371,7 +371,7 @@
 +            // ticking level explicitly, so this gate now correctly dispatches any number of
 +            // managed dimensions to their own independent tick machinery.
 +            if (net.nestworld.region.NestworldRegionSystem.isInitialised()
-+                  && net.nestworld.region.NestworldRegionSystem.get().isManagedDimension(serverlevel.m_46472_())) {
++                  && net.nestworld.region.NestworldRegionSystem.get().isManagedLevel(serverlevel)) {
 +               net.nestworld.region.NestworldRegionSystem.get().tickAllRegions(serverlevel, p_129954_);
 +            } else {
              serverlevel.m_8793_(p_129954_);
