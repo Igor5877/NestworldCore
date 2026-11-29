@@ -9,6 +9,24 @@
     static final Logger f_62771_ = LogUtils.getLogger();
     private static final TickingBlockEntity f_156361_ = new TickingBlockEntity() {
        public void m_142224_() {
+@@ -65,6 +_,17 @@
+          return "<null>";
+       }
+    };
++   /**
++    * NestWorld LEVEL-TICKER-LEAK-001: a level ticker wrapper rebound to {@link #NULL_TICKER} (its block entity was removed or
++    * its chunk unloaded) is dead for good — nothing rebinds it again (a re-added BE gets a NEW wrapper), and vanilla only
++    * drops it from Level#blockEntityTickers on the next BE pass. The wrapper is a non-static inner class, so until then it
++    * pins its whole LevelChunk in memory.
++    */
++   public static boolean nestworldIsDeadTicker(TickingBlockEntity p_nestworldTicker) {
++      return p_nestworldTicker instanceof LevelChunk.RebindableTickingBlockEntityWrapper nestworldWrapper
++            && nestworldWrapper.f_156444_ == f_156361_;
++   }
++
+    private final Map<BlockPos, LevelChunk.RebindableTickingBlockEntityWrapper> f_156362_ = Maps.newHashMap();
+    private boolean f_62775_;
+    final Level f_62776_;
 @@ -94,6 +_,7 @@
        this.f_62791_ = p_196861_;
        this.f_62784_ = p_196857_;
