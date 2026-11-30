@@ -307,7 +307,7 @@
              Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure> either = chunkholder.m_140080_(ChunkStatus.f_62326_).getNow((Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>)null);
              if (either == null) {
                 return null;
-@@ -180,6 +_,92 @@
+@@ -180,6 +_,94 @@
        }
     }
  
@@ -316,15 +316,17 @@
 +      // NestWorld: lock-free read of an already-FULL chunk from a region thread.
 +      // Uses the region thread's own chunk cache because entity ticking does
 +      // thousands of block reads per tick (collisions, AI, pathfinding).
-+      net.nestworld.region.RegionThread regionThread = (net.nestworld.region.RegionThread) Thread.currentThread();
++      // NestWorld AE2-UNPIN-001: also reached by an acting-main lease holder (ExecutionDomains worker), which is NOT a
++      // RegionThread — the per-thread chunk cache exists only on region threads (was a ClassCastException per call).
++      net.nestworld.region.RegionThread regionThread = Thread.currentThread() instanceof net.nestworld.region.RegionThread nestworldRt ? nestworldRt : null;
 +      long i = ChunkPos.m_45589_(p_x, p_z);
-+      LevelChunk cached = regionThread.getCachedChunk(i);
++      LevelChunk cached = regionThread != null ? regionThread.getCachedChunk(i) : null;
 +      if (cached != null) return cached;
 +      // Reliable read of the main-published loaded-FULL snapshot: avoids missing an
 +      // already-loaded chunk (stale visibleChunkMap from off-main) and blocking on
 +      // getChunk, which caused a park/unpark herd on the main thread under load.
 +      LevelChunk pub = this.nestworldLoadedFull.get(i);
-+      if (pub != null) { regionThread.cacheChunk(i, pub); return pub; }
++      if (pub != null) { if (regionThread != null) regionThread.cacheChunk(i, pub); return pub; }
 +      ChunkHolder chunkholder = this.m_8364_(i);
 +      if (chunkholder == null) return null;
 +      LevelChunk result = null;
@@ -337,7 +339,7 @@
 +            if (chunkaccess instanceof LevelChunk) result = (LevelChunk)chunkaccess;
 +         }
 +      }
-+      if (result != null) regionThread.cacheChunk(i, result);
++      if (result != null && regionThread != null) regionThread.cacheChunk(i, result);
 +      return result;
 +   }
 +
