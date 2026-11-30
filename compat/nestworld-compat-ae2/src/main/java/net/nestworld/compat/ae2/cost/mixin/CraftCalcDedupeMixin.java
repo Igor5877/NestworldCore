@@ -43,4 +43,10 @@ public abstract class CraftCalcDedupeMixin {
     private void nw$epoch(CallbackInfoReturnable<?> cir) {
         CraftCalcDedupe.submitted(this);
     }
+
+    /** AE2-UNPIN-001 census: submitJob outcomes (all callers), so pinned vs model A crafting orders are comparable. */
+    @Inject(method = "submitJob", at = @At("RETURN"))
+    private void nw$submitResult(CallbackInfoReturnable<appeng.api.networking.crafting.ICraftingSubmitResult> cir) {
+        CraftCalcDedupe.submitResult(cir.getReturnValue());
+    }
 }

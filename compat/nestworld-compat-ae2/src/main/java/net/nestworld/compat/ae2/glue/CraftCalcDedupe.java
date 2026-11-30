@@ -47,6 +47,15 @@ public final class CraftCalcDedupe {
     static final LongAdder calls = new LongAdder(), shared = new LongAdder(), sharedSimulation = new LongAdder(),
             craftableFallback = new LongAdder(), verified = new LongAdder(), mismatches = new LongAdder();
 
+    static final java.util.concurrent.ConcurrentHashMap<String, LongAdder> SUBMIT_RESULTS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Census of CraftingService.submitJob outcomes by result ("ok" or the error code) and thread kind. */
+    public static void submitResult(appeng.api.networking.crafting.ICraftingSubmitResult r) {
+        String k = (r == null ? "null" : r.successful() ? "ok" : String.valueOf(r.errorCode()))
+                + (Ae2Compat.onMainThread() ? "@main" : "@" + (GridWorker.isWorkerThread() ? "worker" : "other"));
+        SUBMIT_RESULTS.computeIfAbsent(k, x -> new LongAdder()).increment();
+    }
+
     public static synchronized void submitted(Object service) {
         EPOCH.computeIfAbsent(service, k -> new long[1])[0]++;
     }
@@ -159,6 +168,6 @@ public final class CraftCalcDedupe {
     static String status() {
         return "craftCalcDedupe{on=" + ON + " disabled=" + disabled + " calls=" + calls.sum() + " shared=" + shared.sum()
                 + " sharedMissingPlan=" + sharedSimulation.sum() + " craftableFallback=" + craftableFallback.sum()
-                + " verified=" + verified.sum() + " mismatches(must be 0)=" + mismatches.sum() + " why=" + disabledWhy + "}";
+                + " verified=" + verified.sum() + " mismatches(must be 0)=" + mismatches.sum() + " why=" + disabledWhy + "} submitJob" + new java.util.TreeMap<>(SUBMIT_RESULTS);
     }
 }
