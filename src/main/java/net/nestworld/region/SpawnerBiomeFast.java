@@ -113,19 +113,7 @@ public final class SpawnerBiomeFast implements BiomeManager.NoiseBiomeSource {
         if (!NestworldTuning.SPAWNER_BIOME_FAST || disabled) return level.getBiome(pos);
         SpawnerBiomeFast c = CTX.get();
         if (c.depth != 1 || c.level != level) return level.getBiome(pos);   // outside a spawn invocation, or nested
-        c.lookupsL++;
-        long key = pos.asLong();
-        Holder<Biome> h;
-        if (c.memoValid && c.memoPos == key) {
-            c.memoHitsL++;
-            h = c.memoHolder;
-        } else {
-            h = c.bm.getBiome(pos);
-            c.memoValid = true;
-            c.memoPos = key;
-            c.memoHolder = h;
-        }
-        if (NestworldTuning.SPAWNER_BIOME_FAST_TEST_CORRUPT) h = corrupt(level, h);
+        Holder<Biome> h = c.lookup(level, pos);
         int every = NestworldTuning.SPAWNER_BIOME_FAST_VERIFY;
         if (every > 0 && ++c.verifyCounter % every == 0) {
             Holder<Biome> stock = level.getBiome(pos);
@@ -141,6 +129,24 @@ public final class SpawnerBiomeFast implements BiomeManager.NoiseBiomeSource {
                 return stock;
             }
         }
+        return h;
+    }
+
+    /** Fast lookup with the single-entry memo (context already entered for {@code level}). */
+    private Holder<Biome> lookup(ServerLevel level, BlockPos pos) {
+        lookupsL++;
+        long key = pos.asLong();
+        Holder<Biome> h;
+        if (memoValid && memoPos == key) {
+            memoHitsL++;
+            h = memoHolder;
+        } else {
+            h = bm.getBiome(pos);
+            memoValid = true;
+            memoPos = key;
+            memoHolder = h;
+        }
+        if (NestworldTuning.SPAWNER_BIOME_FAST_TEST_CORRUPT) h = corrupt(level, h);
         return h;
     }
 
@@ -191,5 +197,82 @@ public final class SpawnerBiomeFast implements BiomeManager.NoiseBiomeSource {
         for (SpawnerBiomeFast c : ALL) {
             c.lookups = 0; c.memoHits = 0; c.chunkDirect = 0; c.levelFallback = 0; c.verified = 0; c.mismatches = 0;
         }
+    }
+
+    /**
+     * Read-only benchmark + equivalence check (no player needed — natural spawning only runs near players). Samples
+     * spawn-like positions (random column in a loaded FULL chunk, y between min build height and surface+1, then a
+     * 1..4-step ±5 random walk, exactly the shape spawnCategoryForPosition probes) with a PRIVATE Random (never
+     * level.random), compares fast vs stock {@code level.getBiome} for every sample, and times the vanilla
+     * first-attempt pair (2 stock lookups) vs the fast pair (chunk-direct + memo) and single lookups.
+     */
+    public static String bench(ServerLevel level, int samples, long seed) {
+        var chunks = new java.util.ArrayList<>(level.getChunkSource().nestworldLoadedFull.values());
+        if (chunks.isEmpty()) return "spawnerbiomebench: no loaded FULL chunks in " + level.dimension().location();
+        java.util.Random rnd = new java.util.Random(seed);
+        int n = samples;
+        BlockPos[] pos = new BlockPos[n];
+        LevelChunk[] owner = new LevelChunk[n];
+        int minY = level.getMinBuildHeight();
+        for (int i = 0; i < n; i++) {
+            LevelChunk ch = chunks.get(rnd.nextInt(chunks.size()));
+            int x = ch.getPos().getMinBlockX() + rnd.nextInt(16);
+            int z = ch.getPos().getMinBlockZ() + rnd.nextInt(16);
+            int top = ch.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z) + 1;
+            int y = minY + rnd.nextInt(Math.max(1, top - minY + 1));
+            int steps = 1 + rnd.nextInt(4);
+            for (int s = 0; s < steps; s++) { x += rnd.nextInt(6) - rnd.nextInt(6); z += rnd.nextInt(6) - rnd.nextInt(6); }
+            pos[i] = new BlockPos(x, y, z);
+            owner[i] = ch;
+        }
+        SpawnerBiomeFast c = new SpawnerBiomeFast();
+        c.bm = level.getBiomeManager().withDifferentSource(c);
+        c.bmLevel = level;
+        // equivalence: every sample, single lookup and memo repeat
+        long mismatches = 0, compared = 0;
+        String firstMismatch = null;
+        for (int i = 0; i < n; i++) {
+            c.benchBegin(level, owner[i]);
+            Holder<Biome> f1 = c.lookup(level, pos[i]);
+            Holder<Biome> f2 = c.lookup(level, pos[i]);
+            Holder<Biome> s = level.getBiome(pos[i]);
+            compared += 2;
+            if (f1 != s || f2 != s) {
+                mismatches++;
+                if (firstMismatch == null) firstMismatch = pos[i] + " fast=" + describe(f1) + "/" + describe(f2) + " stock=" + describe(s);
+            }
+        }
+        long sink = 0;
+        long[] stockPair = new long[3], fastPair = new long[3], stockOne = new long[3], fastOne = new long[3];
+        for (int round = 0; round < 3; round++) {
+            long t = System.nanoTime();
+            for (int i = 0; i < n; i++) { sink += System.identityHashCode(level.getBiome(pos[i])); sink += System.identityHashCode(level.getBiome(pos[i])); }
+            stockPair[round] = System.nanoTime() - t;
+            t = System.nanoTime();
+            for (int i = 0; i < n; i++) { c.benchBegin(level, owner[i]); sink += System.identityHashCode(c.lookup(level, pos[i])); sink += System.identityHashCode(c.lookup(level, pos[i])); }
+            fastPair[round] = System.nanoTime() - t;
+            t = System.nanoTime();
+            for (int i = 0; i < n; i++) { sink += System.identityHashCode(level.getBiome(pos[i])); }
+            stockOne[round] = System.nanoTime() - t;
+            t = System.nanoTime();
+            for (int i = 0; i < n; i++) { c.benchBegin(level, owner[i]); sink += System.identityHashCode(c.lookup(level, pos[i])); }
+            fastOne[round] = System.nanoTime() - t;
+        }
+        double sp = stockPair[2] / (double) n, fp = fastPair[2] / (double) n, so = stockOne[2] / (double) n, fo = fastOne[2] / (double) n;
+        String r = String.format("spawnerbiomebench %s chunks=%d samples=%d compared=%d mismatches=%d%s | ns/op (last of 3 rounds): "
+                        + "stockPair=%.1f fastPair=%.1f (%.2fx) stockSingle=%.1f fastSingle=%.1f (%.2fx) | chunkDirect=%d levelFallback=%d | sink=%d",
+                level.dimension().location(), chunks.size(), n, compared, mismatches,
+                firstMismatch == null ? "" : " first=" + firstMismatch,
+                sp, fp, sp / fp, so, fo, so / fo, c.chunkDirectL, c.levelFallbackL, sink & 1);
+        LOGGER.info(r);
+        return r;
+    }
+
+    private void benchBegin(ServerLevel level, LevelChunk ch) {
+        this.level = level;
+        this.chunk = ch;
+        this.chunkX = ch.getPos().x;
+        this.chunkZ = ch.getPos().z;
+        this.memoValid = false;
     }
 }

@@ -758,6 +758,12 @@ public final class NestworldCommand {
                 .then(Commands.literal("movedecisionreset").executes(ctx -> moveDecisionReset(ctx.getSource())))
                 .then(Commands.literal("naturalspawnerreport").executes(ctx -> naturalSpawnerReport(ctx.getSource())))
                 .then(Commands.literal("naturalspawnerreset").executes(ctx -> naturalSpawnerReset(ctx.getSource())))
+                .then(Commands.literal("spawnerbiomebench")
+                        .then(Commands.argument("dimension", net.minecraft.commands.arguments.DimensionArgument.dimension())
+                                .then(Commands.argument("samples", IntegerArgumentType.integer(1, 5_000_000))
+                                        .executes(ctx -> spawnerBiomeBench(ctx.getSource(),
+                                                net.minecraft.commands.arguments.DimensionArgument.getDimension(ctx, "dimension"),
+                                                IntegerArgumentType.getInteger(ctx, "samples"))))))
                 .then(Commands.literal("burstreport").executes(ctx -> burstReport(ctx.getSource())))
                 .then(Commands.literal("modcallbackreport").executes(ctx -> modCallbackReport(ctx.getSource())))
                 .then(Commands.literal("modcallbackreset").executes(ctx -> modCallbackReset(ctx.getSource())))
@@ -2975,6 +2981,13 @@ public final class NestworldCommand {
     /** 2026-08-29 NaturalSpawner Attribution ТЗ -- see NaturalSpawnerMetrics's javadoc. */
     private static int naturalSpawnerReport(CommandSourceStack src) {
         String report = net.nestworld.region.NaturalSpawnerMetrics.report();
+        src.sendSuccess(() -> Component.literal(report), false);
+        return 1;
+    }
+
+    /** SPAWNER-BIOME-FAST-001: read-only equivalence + cost benchmark of the spawner biome fast path. */
+    private static int spawnerBiomeBench(CommandSourceStack src, ServerLevel level, int samples) {
+        String report = net.nestworld.region.SpawnerBiomeFast.bench(level, samples, 20261130L);
         src.sendSuccess(() -> Component.literal(report), false);
         return 1;
     }
