@@ -75,7 +75,8 @@ public abstract class GridMixin implements NwGrid {
         Grid self = (Grid) (Object) this;
         net.nestworld.compat.ae2.glue.AsyncMainDevices.drainOnMain();   // AE2-UNPIN-001: MAIN service point
         if (nw$startOnWorker(self, () -> op.call())) return;
-        net.nestworld.compat.ae2.glue.GridWorker.awaitAll();   // AE2-GRID-DOMAIN-001: previous tick's phases first
+        if (!net.nestworld.compat.ae2.glue.GridWorker.inlineConcurrently(self))
+            net.nestworld.compat.ae2.glue.GridWorker.awaitAll();   // AE2-GRID-DOMAIN-001: previous tick's phases first
         GridPhaseGate.phase(self, false, () -> op.call());
     }
 
@@ -84,7 +85,7 @@ public abstract class GridMixin implements NwGrid {
         Grid self = (Grid) (Object) this;
         net.nestworld.compat.ae2.glue.AsyncMainDevices.drainOnMain();   // AE2-UNPIN-001: MAIN service point
         if (nw$startOnWorker(self, () -> op.call(level))) return;
-        net.nestworld.compat.ae2.glue.GridWorker.awaitAll();
+        if (!net.nestworld.compat.ae2.glue.GridWorker.inlineConcurrently(self)) net.nestworld.compat.ae2.glue.GridWorker.awaitAll();
         GridPhaseGate.phase(self, false, () -> op.call(level));
     }
 
@@ -125,7 +126,8 @@ public abstract class GridMixin implements NwGrid {
         net.nestworld.compat.ae2.glue.GridWorker.endOfTickBarrier();   // MVP-001 overlapStart: one barrier per tick
         // AE2-GRID-DOMAIN-001 G1: eligible grid ⇒ the unchanged phase runs on the Core "ae2" domain (FIFO)
         if (!net.nestworld.compat.ae2.glue.GridWorker.submit(self, body)) {
-            net.nestworld.compat.ae2.glue.GridWorker.awaitAll();   // AE2 never ticks two grids at once (shared hosts)
+            if (!net.nestworld.compat.ae2.glue.GridWorker.inlineConcurrently(self))
+                net.nestworld.compat.ae2.glue.GridWorker.awaitAll();   // AE2 never ticks two grids at once (shared hosts)
             body.run();
         }
     }
@@ -153,7 +155,8 @@ public abstract class GridMixin implements NwGrid {
         };
         net.nestworld.compat.ae2.glue.GridWorker.endOfTickBarrier();
         if (!net.nestworld.compat.ae2.glue.GridWorker.submit(self, body)) {
-            net.nestworld.compat.ae2.glue.GridWorker.awaitAll();   // AE2 never ticks two grids at once (shared hosts)
+            if (!net.nestworld.compat.ae2.glue.GridWorker.inlineConcurrently(self))
+                net.nestworld.compat.ae2.glue.GridWorker.awaitAll();   // AE2 never ticks two grids at once (shared hosts)
             body.run();
         }
     }

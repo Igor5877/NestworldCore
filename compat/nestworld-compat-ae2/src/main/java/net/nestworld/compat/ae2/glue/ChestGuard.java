@@ -144,14 +144,19 @@ public final class ChestGuard {
         return l;
     }
 
+    /** wrapper → its local lock key, resolved once (registrations are never removed): one map probe per guarded call. */
+    private static final java.util.concurrent.ConcurrentHashMap<Object, Object> LOCAL_KEY = new java.util.concurrent.ConcurrentHashMap<>();
+
     public static ReentrantLock enter(Object wrapper) {
         if (wrapper == null || GUARDED.isEmpty()) return null;
+        if (LOCAL || LOCAL_IFACE) {
+            Object k = LOCAL_KEY.get(wrapper);
+            if (k != null) return enterLocal(k);
+        }
         Object src = GUARDED.get(wrapper);
         if (src == null) return null;
-        if (LOCAL && src instanceof appeng.parts.storagebus.StorageBusPart) return enterLocal(wrapper);
-        // AE2-UNPIN-001 interfaceLocalLocks: storage + config of one interface share the interface's own lock; their change
-        // listeners touch only interface-local state plus wake/sleep of the device, which DeferredTickOps queues for the grid
-        if (LOCAL_IFACE && src instanceof appeng.helpers.InterfaceLogic logic) return enterLocal(logic);
+        if (LOCAL && src instanceof appeng.parts.storagebus.StorageBusPart) { LOCAL_KEY.put(wrapper, wrapper); return enterLocal(wrapper); }
+        if (LOCAL_IFACE && src instanceof appeng.helpers.InterfaceLogic logic) { LOCAL_KEY.put(wrapper, logic); return enterLocal(logic); }
         IGridNode node = nodeOf(src);
         if (node == null || !(node.getGrid() instanceof Grid g)) return null;
         return enterGrid(g, src);

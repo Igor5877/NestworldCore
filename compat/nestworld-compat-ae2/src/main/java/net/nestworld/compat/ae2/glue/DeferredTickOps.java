@@ -23,10 +23,20 @@ public final class DeferredTickOps {
         if (!ChestGuard.LOCAL_IFACE || grid == null || node == null) return false;
         if (GridPhaseGate.holds(grid)) return false;                         // grid owner / P(G) holder: direct
         if (!GridWorker.ENABLED || !GridWorker.isOwned(grid)) return false;   // model B: unchanged path (caller holds P via guard)
-        QUEUE.add(new Op(grid, kind, node));
         deferred.increment();
+        if (kind != ALERT) {
+            // coalesce wake/sleep per node: only the LAST intent matters (both are idempotent state setters); the node is
+            // queued once until drained
+            Integer prev = LAST_INTENT.put(node, kind);
+            if (prev != null) { coalesced.increment(); return true; }
+        }
+        QUEUE.add(new Op(grid, kind, node));
         return true;
     }
+
+    /** node → last wake/sleep intent not yet applied (present ⇔ an Op for the node is queued). */
+    private static final java.util.concurrent.ConcurrentHashMap<IGridNode, Integer> LAST_INTENT = new java.util.concurrent.ConcurrentHashMap<>();
+    static final LongAdder coalesced = new LongAdder();
 
     /** Grid owner holding P(G) of {@code grid}: apply its queued ops in FIFO order. */
     public static void drain(Grid grid) {
@@ -36,9 +46,14 @@ public final class DeferredTickOps {
             Op op = QUEUE.poll();
             if (op == null) break;
             if (op.grid != grid) { QUEUE.add(op); continue; }
-            if (op.node.getGrid() != grid) { dropped.increment(); continue; }
+            if (op.node.getGrid() != grid) { if (op.kind != ALERT) LAST_INTENT.remove(op.node); dropped.increment(); continue; }
             var tm = grid.getTickManager();
-            switch (op.kind) {
+            int kind = op.kind;
+            if (kind != ALERT) {
+                Integer last = LAST_INTENT.remove(op.node);
+                if (last != null) kind = last;
+            }
+            switch (kind) {
                 case WAKE -> tm.wakeDevice(op.node);
                 case SLEEP -> tm.sleepDevice(op.node);
                 default -> tm.alertDevice(op.node);
@@ -48,6 +63,6 @@ public final class DeferredTickOps {
     }
 
     static String status() {
-        return "deferredTickOps{deferred=" + deferred.sum() + " applied=" + applied.sum() + " dropped=" + dropped.sum() + " queued=" + QUEUE.size() + "}";
+        return "deferredTickOps{deferred=" + deferred.sum() + " coalesced=" + coalesced.sum() + " applied=" + applied.sum() + " dropped=" + dropped.sum() + " queued=" + QUEUE.size() + "}";
     }
 }

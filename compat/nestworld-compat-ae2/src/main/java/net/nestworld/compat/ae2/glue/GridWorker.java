@@ -121,8 +121,42 @@ public final class GridWorker {
     }
 
     /** MAIN: hand one original grid phase to the Core domain; false ⇒ caller runs it inline (today's behaviour). */
+    /** AE2-UNPIN-001 (flag inlineUnownedGrids): a grid that is not worker-owned and none of whose host block entities is
+     *  claimed by the domain runs its phases inline on MAIN, without waiting for the worker (no exclusive lease job that
+     *  MAIN's level barriers would wait for behind the long owned jobs). State it touches outside its own grid is guarded
+     *  (local locks / P(G) of the other grid). */
+    public static final boolean INLINE_UNOWNED = Boolean.getBoolean("nestworld.compatAe2.inlineUnownedGrids");
+    static final LongAdder inlineUnowned = new LongAdder();
+    private static final Map<Grid, long[]> SHARE_CACHE = new java.util.WeakHashMap<>();   // MAIN only: {size, epoch, shares}
+
+    public static boolean inlineConcurrently(Grid grid) {
+        if (!INLINE_UNOWNED || !ENABLED || grid == null || isOwned(grid) || !Ae2Compat.onMainThread()) return false;
+        Object h = handle;
+        long epoch;
+        try { epoch = h == null || EPOCH == null ? -1 : (long) EPOCH.invokeExact(h); } catch (Throwable t) { return false; }
+        long[] c = SHARE_CACHE.get(grid);
+        if (c == null || c[0] != grid.size() || c[1] != epoch) {
+            boolean shares = false;
+            for (IGridNode node : grid.getNodes()) {
+                Object o = node.getOwner();
+                net.minecraft.world.level.block.entity.BlockEntity be = o instanceof net.minecraft.world.level.block.entity.BlockEntity b ? b
+                        : o instanceof appeng.parts.AEBasePart part && part.getHost() != null ? part.getHost().getBlockEntity() : null;
+                if (be != null && be.getLevel() instanceof net.minecraft.server.level.ServerLevel lvl && ownsPosition(lvl, be.getBlockPos())) {
+                    shares = true;
+                    break;
+                }
+            }
+            c = new long[] { grid.size(), epoch, shares ? 1 : 0 };
+            SHARE_CACHE.put(grid, c);
+        }
+        if (c[2] != 0) return false;
+        inlineUnowned.increment();
+        return true;
+    }
+
     public static boolean submit(Grid grid, Runnable body) {
         if (!ENABLED || SUBMIT == null || !Ae2Compat.onMainThread() || !GridWorkerEligibility.eligible(grid)) return false;
+        if (INLINE_UNOWNED && !isOwned(grid) && inlineConcurrently(grid)) return false;   // caller runs inline, no awaitAll
         Object h = handle();
         if (h == null) return false;
         Set<ResourceKey<Level>> levels = levelsOf(grid);
@@ -377,7 +411,7 @@ public final class GridWorker {
                 + releaseRequests.sum() + " ownedGrids=" + OWNED.size() + " promotions=" + promotions.sum() + " demotions=" + demotions.sum()
                 + " demotionRequests=" + demotionRequests.sum() + " inline="
                 + inline.sum() + " awaits=" + awaits.sum() + " ingressLocked=" + ingressLocked.sum() + " ingressContended="
-                + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + "\n" + CraftCalcOffMain.status() + "\n" + awaitSites() + "\n" + DeferredTickOps.status() + " " + ChestGuard.waitsByClass() + " localDelegated=" + ChestGuard.localDelegated.sum() + " localServiced=" + ChestGuard.localServiced.sum() + " localLocked=" + ChestGuard.localLocked.sum() + " localScoped=" + ChestGuard.localScoped.sum() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
+                + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + "\n" + CraftCalcOffMain.status() + "\n" + awaitSites() + "\n" + DeferredTickOps.status() + " inlineUnowned=" + inlineUnowned.sum() + " " + ChestGuard.waitsByClass() + " localDelegated=" + ChestGuard.localDelegated.sum() + " localServiced=" + ChestGuard.localServiced.sum() + " localLocked=" + ChestGuard.localLocked.sum() + " localScoped=" + ChestGuard.localScoped.sum() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
                 + "\ndemotion reasons: " + DEMOTION_REASONS.entrySet().stream().map(e -> e.getValue().sum() + "× " + e.getKey()).toList();
     }
 
