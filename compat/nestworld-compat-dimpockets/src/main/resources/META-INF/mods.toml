@@ -1,0 +1,21 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All rights reserved"
+[[mods]]
+modId="nestworld_compat_dimpockets"
+version="0.1.0"
+displayName="NestWorld compatibility: Dimensional Pockets II"
+description="DIMPOCKETS-ROOMS-DIM-001: pocket-room chunk keep-alive runs only in the pocket dimension (the mod ticks room coordinates in every dimension). Server-side, exact-version gated; inactive for any other build of the mod."
+displayTest="IGNORE_ALL_VERSION"
+[[dependencies.nestworld_compat_dimpockets]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+[[dependencies.nestworld_compat_dimpockets]]
+    modId="dimensionalpocketsii"
+    mandatory=false
+    versionRange="[9.1.0.0]"
+    ordering="AFTER"
+    side="SERVER"
