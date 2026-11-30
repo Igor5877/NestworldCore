@@ -131,6 +131,7 @@ public final class GridWorker {
 
     public static boolean inlineConcurrently(Grid grid) {
         if (!INLINE_UNOWNED || !ENABLED || grid == null || isOwned(grid) || !Ae2Compat.onMainThread()) return false;
+        if (hasPendingJobs(grid)) { inlineRefusedPending.increment(); return false; }   // never tick one grid on two threads
         Object h = handle;
         long epoch;
         try { epoch = h == null || EPOCH == null ? -1 : (long) EPOCH.invokeExact(h); } catch (Throwable t) { return false; }
@@ -154,22 +155,47 @@ public final class GridWorker {
         return true;
     }
 
-    public static boolean submit(Grid grid, Runnable body) {
+    /** Grid → jobs submitted and not finished (any thread). A grid with a pending job is never run inline concurrently. */
+    private static final java.util.concurrent.ConcurrentHashMap<Grid, java.util.concurrent.atomic.AtomicInteger> PENDING_JOBS = new java.util.concurrent.ConcurrentHashMap<>();
+    static final LongAdder inlineRefusedPending = new LongAdder();
+
+    static boolean hasPendingJobs(Grid g) {
+        var c = PENDING_JOBS.get(g);
+        return c != null && c.get() > 0;
+    }
+
+    public static boolean submit(Grid grid, Runnable body0) {
         if (!ENABLED || SUBMIT == null || !Ae2Compat.onMainThread() || !GridWorkerEligibility.eligible(grid)) return false;
-        if (INLINE_UNOWNED && !isOwned(grid) && inlineConcurrently(grid)) return false;   // caller runs inline, no awaitAll
         Object h = handle();
         if (h == null) return false;
         Set<ResourceKey<Level>> levels = levelsOf(grid);
         if (levels.isEmpty()) return false;
+        var pc = PENDING_JOBS.computeIfAbsent(grid, k -> new java.util.concurrent.atomic.AtomicInteger());
+        Runnable body = () -> { try { body0.run(); } finally { pc.decrementAndGet(); } };
+        return submitCounted(h, grid, levels, body, pc);
+    }
+
+    private static boolean submitCounted(Object h, Grid grid, Set<ResourceKey<Level>> levels, Runnable body,
+                                         java.util.concurrent.atomic.AtomicInteger pc) {
         try {
-            if (OWNERSHIP && SUBMIT_OWNED != null && ownedNow(h, grid) && (boolean) SUBMIT_OWNED.invokeExact(h, levels, body)) {
-                submittedOwned.increment();
-                return true;
+            if (OWNERSHIP && SUBMIT_OWNED != null && ownedNow(h, grid)) {
+                pc.incrementAndGet();                 // counted BEFORE the worker can run (and decrement) it
+                if ((boolean) SUBMIT_OWNED.invokeExact(h, levels, body)) {
+                    submittedOwned.increment();
+                    return true;
+                }
+                pc.decrementAndGet();
             }
+            // AE2-UNPIN-001 inlineUnownedGrids: AFTER ownedNow (which drives claims/promotion) — a grid that is not owned and
+            // shares no claimed host runs inline on MAIN without awaitAll (fixed 2026-11-30: the check ran before ownedNow,
+            // so no grid was ever claimed and the worker stayed idle)
+            if (INLINE_UNOWNED && inlineConcurrently(grid)) return false;
+            pc.incrementAndGet();
             if ((boolean) SUBMIT.invokeExact(h, levels, body)) {
                 submitted.increment();
                 return true;
             }
+            pc.decrementAndGet();
         } catch (Throwable t) {
             Ae2Compat.LOG.error("[nestworld-compat-ae2] grid worker submit failed — inline", t);
         }
@@ -411,7 +437,7 @@ public final class GridWorker {
                 + releaseRequests.sum() + " ownedGrids=" + OWNED.size() + " promotions=" + promotions.sum() + " demotions=" + demotions.sum()
                 + " demotionRequests=" + demotionRequests.sum() + " inline="
                 + inline.sum() + " awaits=" + awaits.sum() + " ingressLocked=" + ingressLocked.sum() + " ingressContended="
-                + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + "\n" + CraftCalcOffMain.status() + "\n" + awaitSites() + "\n" + DeferredTickOps.status() + " inlineUnowned=" + inlineUnowned.sum() + " " + ChestGuard.waitsByClass() + " localDelegated=" + ChestGuard.localDelegated.sum() + " localServiced=" + ChestGuard.localServiced.sum() + " localLocked=" + ChestGuard.localLocked.sum() + " localScoped=" + ChestGuard.localScoped.sum() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
+                + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + "\n" + CraftCalcOffMain.status() + "\n" + awaitSites() + "\n" + DeferredTickOps.status() + " transitCrafting{planned=" + BusTransit.C.craftingPlanned.sum() + " requests=" + BusTransit.craftRequests.sum() + " accepted=" + BusTransit.craftRequestsAccepted.sum() + "} inlineUnowned=" + inlineUnowned.sum() + " " + ChestGuard.waitsByClass() + " localDelegated=" + ChestGuard.localDelegated.sum() + " localServiced=" + ChestGuard.localServiced.sum() + " localLocked=" + ChestGuard.localLocked.sum() + " localScoped=" + ChestGuard.localScoped.sum() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
                 + "\ndemotion reasons: " + DEMOTION_REASONS.entrySet().stream().map(e -> e.getValue().sum() + "× " + e.getKey()).toList();
     }
 

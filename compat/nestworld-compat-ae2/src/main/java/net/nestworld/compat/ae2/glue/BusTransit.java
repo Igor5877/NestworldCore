@@ -113,7 +113,7 @@ public final class BusTransit {
         public final LongAdder inlineInactive = new LongAdder(), inlineClass = new LongAdder(), inlineCrafting = new LongAdder(),
                 inlineFuzzy = new LongAdder(), inlineRandom = new LongAdder(), inlineStrategy = new LongAdder(),
                 inlineMainNeighbour = new LongAdder(), inlineNoNeighbourBe = new LongAdder(), inlineOverlapRisk = new LongAdder(),
-                exportNoWorkMain = new LongAdder(), exportContinuation = new LongAdder(), energyChargedUnits = new LongAdder(),
+                exportNoWorkMain = new LongAdder(), craftingPlanned = new LongAdder(), exportContinuation = new LongAdder(), energyChargedUnits = new LongAdder(),
                 energyUncharged = new LongAdder(), commitFailures = new LongAdder(), returnFailed = new LongAdder(),
                 stuckNonItem = new LongAdder(), stopWaitTimeout = new LongAdder(), stopWaitNanos = new LongAdder(), inlineLinkedCrossDomain = new LongAdder(), transitLinkedSameDomain = new LongAdder(),
                 inlineSourceTypeNotLocal = new LongAdder(), returnSourceNotLocal = new LongAdder(),
@@ -197,6 +197,8 @@ public final class BusTransit {
         StackExportStrategy exportStrategy;
         AEKey[] keys;          // per loop index x (null = empty slot / not available in the network)
         long[] cap;            // probed capacity per x (by key, first occurrence)
+        int[] slots;           // AE2-UNPIN-001: config slot per x (crafting requests name the slot)
+        boolean craft, craftOnly;
         int availableSlots;
         SchedulingMode scheduling;
         int x;                 // AE2 loop counter at exit (round robin)
@@ -513,14 +515,19 @@ public final class BusTransit {
             "me.ramidzkh.mekae2.ae2.stack.MekanismStackExportStrategy",
             "appbot.ae2.ManaStorageExportStrategy");
 
+    /** AE2-UNPIN-001 (flag transitCrafting): export buses with a crafting card / craft-only / pending jobs use the transit;
+     *  AE2's attemptCrafting decision runs in the plan step with the probed target capacity in place of push(SIMULATE). */
+    static final boolean TRANSIT_CRAFTING = Boolean.getBoolean("nestworld.compatAe2.transitCrafting");
+    static final LongAdder craftRequests = new LongAdder(), craftRequestsAccepted = new LongAdder();
+
     /** Config-only eligibility (no domain check); null = eligible, else the counter of the reason. */
     static LongAdder configIneligible(IOBusPart bus) {
         if (!active) return C.inlineInactive;
         if (!manages(bus)) return C.inlineClass;
         if (bus.isUpgradedWith(AEItems.FUZZY_CARD)) return C.inlineFuzzy;
         if (bus instanceof ExportBusPart ex) {
-            if (bus.isUpgradedWith(AEItems.CRAFTING_CARD) || ex.getConfigManager().getSetting(Settings.CRAFT_ONLY) == YesNo.YES
-                    || !ex.getRequestedJobs().isEmpty()) return C.inlineCrafting;
+            if (!TRANSIT_CRAFTING && (bus.isUpgradedWith(AEItems.CRAFTING_CARD) || ex.getConfigManager().getSetting(Settings.CRAFT_ONLY) == YesNo.YES
+                    || !ex.getRequestedJobs().isEmpty())) return C.inlineCrafting;
             if (ex.getConfigManager().getSetting(Settings.SCHEDULING_MODE) == SchedulingMode.RANDOM) return C.inlineRandom;
         }
         return null;
@@ -778,13 +785,20 @@ public final class BusTransit {
         IEnergySource energy = grid.getEnergyService();
         r.keys = new AEKey[r.availableSlots];
         r.cap = new long[r.availableSlots];
+        r.slots = new int[r.availableSlots];
+        if (TRANSIT_CRAFTING) {
+            r.craftOnly = ((ExportBusPartAccessor) bus).nw$craftOnly();
+            r.craft = r.craftOnly || ((ExportBusPartAccessor) bus).nw$isCraftingEnabled();
+        }
         boolean any = false;
         for (int x = 0; x < r.availableSlots; x++) {
             int slot = r.scheduling == SchedulingMode.ROUNDROBIN ? (next + x) % r.availableSlots : x;
             AEKey what = bus.getConfig().getKey(slot);
             if (what == null) continue;
+            r.slots[x] = slot;
             long amount = (long) r.ops * what.getAmountPerOperation();
-            if (StorageHelper.poweredExtraction(energy, inv, what, amount, r.source, Actionable.SIMULATE) <= 0) continue;
+            // a crafting bus keeps the key even with nothing in the network: AE2 then requests crafting (needs the capacity probe)
+            if (!r.craft && StorageHelper.poweredExtraction(energy, inv, what, amount, r.source, Actionable.SIMULATE) <= 0) continue;
             r.keys[x] = what;
             any = true;
         }
@@ -1172,7 +1186,18 @@ public final class BusTransit {
     private static volatile long lastFailLog;
 
     /** {@link #process} contained: a failing record stays pending (its held amounts untouched), counted, logged rate-limited. */
+    static final LongAdder mainCommitBusy = new LongAdder();
+
     static boolean processSafe(Rec r, int tick) {
+        // AE2-UNPIN-001: a MAIN commit step of a grid that the worker may be ticking right now (exclusive job of a non-owned
+        // grid) runs under that grid's P(G), taken with tryLock only (busy ⇒ the record stays pending for the next pass)
+        java.util.concurrent.locks.ReentrantLock p = null;
+        if (GridWorker.ENABLED && Ae2Compat.onMainThread() && r.gridAtOp != null) {
+            p = ((NwGrid) r.gridAtOp).nw$p();
+            if (p.isHeldByCurrentThread()) p = null;
+            else if (!p.tryLock()) { mainCommitBusy.increment(); return false; }
+            else PLocks.acquired();
+        }
         try {
             return process(r, tick);
         } catch (Throwable t) {
@@ -1184,6 +1209,8 @@ public final class BusTransit {
                         r.id, r.hostPos.toShortString(), t);
             }
             return false;
+        } finally {
+            if (p != null) { PLocks.released(); p.unlock(); }
         }
     }
 
@@ -1229,13 +1256,20 @@ public final class BusTransit {
         Map<AEKey, Long> planned = new java.util.HashMap<>();
         int x;
         long total = 0;
+        boolean crafted = false;
         for (x = 0; x < r.availableSlots && ops > 0; x++) {
             AEKey what = r.keys[x];
             if (what == null) continue;
+            if (r.craftOnly) {                                          // AE2: craft-only ⇒ attemptCrafting, no export
+                int red = attemptCraftingTransit(r, grid, x, what, planned, ops);
+                if (red > 0) { ops -= red; crafted = true; }
+                continue;
+            }
+            int opsBefore = ops;
             // The target refused this key, or an earlier duplicate consumed its probed capacity.
             // No extraction can commit here: avoid a second MAIN Storage Bus scan whose result is discarded.
             long capLeft = r.cap[x] - planned.getOrDefault(what, 0L);
-            if (capLeft <= 0) continue;
+            if (capLeft <= 0) continue;                                 // AE2: push(SIMULATE) would be 0 ⇒ no crafting either
             long factor = what.getAmountPerOperation();
             long amount = (long) ops * factor;
             long sim = StorageHelper.poweredExtraction(energy, inv, what, amount, r.source, Actionable.SIMULATE);
@@ -1254,8 +1288,13 @@ public final class BusTransit {
                     ops -= (int) Math.max(1, ext / factor);
                 }
             }
+            if (ops == opsBefore && r.craft) {                         // AE2: nothing exported from this slot ⇒ attemptCrafting
+                int red = attemptCraftingTransit(r, grid, x, what, planned, ops);
+                if (red > 0) { ops -= red; crafted = true; }
+            }
         }
         r.x = x;
+        if (crafted) C.craftingPlanned.increment();
         if (total == 0) {
             synchronized (r) {
                 r.phase = FINALIZE;
@@ -1272,6 +1311,19 @@ public final class BusTransit {
         if (fxHold) return false;      // fixture hold: stays MAIN-owned AND queued (was dropped from the queue: run4 stuck records)
         enqueueRegion(r, BusTransit::regionPush, false);
         return true;
+    }
+
+    /** AE2 ExportBusPart.attemptCrafting with the probed capacity standing in for exportStrategy.push(SIMULATE). Returns the
+     *  operations consumed (AE2: max(1, inserted / amountPerOperation) when the simulated push was positive). */
+    static int attemptCraftingTransit(Rec r, Grid grid, int x, AEKey what, Map<AEKey, Long> planned, int ops) {
+        long factor = what.getAmountPerOperation();
+        long amount = (long) ops * factor;
+        long capLeft = r.cap[x] - planned.getOrDefault(what, 0L);
+        long inserted = Math.min(Math.max(0, capLeft), amount);
+        if (inserted <= 0) return 0;
+        craftRequests.increment();
+        if (((ExportBusPartAccessor) r.bus).nw$requestCrafting(grid.getCraftingService(), r.slots[x], what, inserted)) craftRequestsAccepted.increment();
+        return (int) Math.max(1, inserted / factor);
     }
 
     /** The node's grid, or null when AE2 destroyed the node (getGrid would throw). */

@@ -17,4 +17,14 @@ public interface ExportBusPartAccessor {
 
     @Accessor("nextSlot")
     void nw$setNextSlot(int slot);
+
+    /** AE2-UNPIN-001 transitCrafting: AE2's own crafting request of the export bus (grid-internal). */
+    @Invoker("requestCrafting")
+    boolean nw$requestCrafting(appeng.api.networking.crafting.ICraftingService cg, int slot, appeng.api.stacks.AEKey what, long amount);
+
+    @Invoker("craftOnly")
+    boolean nw$craftOnly();
+
+    @Invoker("isCraftingEnabled")
+    boolean nw$isCraftingEnabled();
 }
