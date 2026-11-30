@@ -29,6 +29,25 @@ in-game interface only (**no web panel**); this document is the agreed plan, imp
 3. World overlay with load colouring. ~1 day.
 4. Configuration from the screen + audit log. ~2 days.
 
-## Open questions for the owner
-- Discord alerts: reuse the existing dump webhook?
-- Access: op level 4 only, or a separate role / name list?
+## Owner decisions 2026-11-30 (evening) — these override the sections above where they differ
+1. Access: by op level only (view: op >= 2; change settings: op 4). No separate name list.
+2. No Discord alerts. Alerts go to ops in chat and to the in-game screen only.
+3. **The mod is CLIENT-ONLY. The server side is built into the Core itself** (not a server mod, not a MODULE-2 module):
+   the Core collects the data, keeps the history, evaluates alerts and serves them over its own optional network channel.
+   - A client without the mod (and a vanilla-handshake client) must still join: the channel is optional on both sides.
+   - The Core sends data only to a player who (a) announced the inspector channel and (b) has the required op level;
+     every request is permission-checked on the server, the client is never trusted.
+   - `compat/nestworld-inspector` becomes the client mod (rendering + screens); its current server half
+     (ServerInspector, CoreBridge reflection) moves into the Core as first-class code.
+   - Protocol is versioned (protocol id + per-message schema version) so an older client mod keeps working with a newer Core
+     (unknown fields skipped) and vice versa.
+
+## Screen contents (after the 2026-11-30 live session)
+- **Now**: TPS, MSPT, per-dimension and per-phase breakdown (block entities, chunk tick, player tick, AE2), who is online and where.
+- **Why it dropped**: recent long ticks with a plain-language cause (AE2 terminal open for player X, AE2 crafting simulation wait,
+  GC pause, chunk loading burst, save).
+- **Memory**: heap after GC with a 24 h graph; alert "growing for N hours".
+- **Mods**: share of MAIN per mod / block-entity type, teleport to the most expensive spot.
+- **AE2** (data provided by the addon through a generic Core "inspector section" API, no AE2 code in Core): grids, size, which
+  thread, blockers keeping a grid on MAIN, optimisation counters / mismatches.
+- **Settings**: pins (mod / type / position, with reason), runtime flags, audit log of changes.
