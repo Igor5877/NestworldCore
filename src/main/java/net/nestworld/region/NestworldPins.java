@@ -286,7 +286,7 @@ public final class NestworldPins {
             if (v == null) pinnedBePositionCount.incrementAndGet();
             return v == null ? 1 : v + 1;
         });
-        bumpPolicyVersion(); // BEPOLICY-001
+        // BEPOLICY-002: no policyVersion bump — the BE policy cache holds the TYPE part only and reads position pins live
     }
 
     /** Releases one reference; the position is unpinned when the last reference is released. Safe from any thread. */
@@ -298,7 +298,7 @@ public final class NestworldPins {
             pinnedBePositionCount.decrementAndGet();
             return null;
         });
-        bumpPolicyVersion(); // BEPOLICY-001
+        // BEPOLICY-002: no policyVersion bump — the BE policy cache holds the TYPE part only and reads position pins live
     }
 
     /** True when no position pin exists anywhere — lets the BE phase skip the per-position lookup. */

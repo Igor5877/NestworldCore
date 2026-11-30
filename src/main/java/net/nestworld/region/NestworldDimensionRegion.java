@@ -349,7 +349,8 @@ public final class NestworldDimensionRegion {
     // BEPOLICY-001: MAIN-only cache of blockEntityPolicy() per ticker (see NestworldTuning.BE_POLICY_CACHE).
     // An entry is reused only while (a) the ticker's CURRENT underlying BlockEntityType is the same object
     // (RebindableTickingBlockEntityWrapper may rebind to another type at the same position), (b) the position is
-    // the same, (c) NestworldPins.bePolicyVersion() is unchanged and (d) the pins instance is the same. The
+    // the same, (c) NestworldPins.bePolicyVersion() is unchanged and (d) the pins instance is the same. The entry holds the
+    // TYPE part only (BEPOLICY-002, 2026-11-30): position pins are applied live on every lookup and do not bump the version. The
     // routing step (blockEntityRegionFor) is NOT cached: the grid can change on split/merge.
     // -----------------------------------------------------------------------
     private static final class BePolicyEntry {
@@ -389,11 +390,12 @@ public final class NestworldDimensionRegion {
         if (e != null && e.typeKey == typeKey && e.pos == posLong && e.version == version) {
             e.seenPhase = bePolicyPhase;
             BE_POLICY_HITS.incrementAndGet();
+            int cached = withPositionPin(pins, e.policy, posLong);   // BEPOLICY-002: entry = type part, position pins live
             if (NestworldTuning.BE_POLICY_CACHE_VERIFY > 0 && ++bePolicyVerifyCounter % NestworldTuning.BE_POLICY_CACHE_VERIFY == 0) {
                 String typeId = ticker.getType();
                 int stock = blockEntityPolicy(pins, typeId, pos);
                 BE_POLICY_VERIFIED.incrementAndGet();
-                if (stock != e.policy) {
+                if (stock != cached) {
                     BE_POLICY_MISMATCHES.incrementAndGet();
                     bePolicyCacheDisabled = true;
                     LOGGER.error("BEPOLICY-001 verify MISMATCH in {} at {} type {}: cached policy {} (version {}) != stock {} "
@@ -402,10 +404,10 @@ public final class NestworldDimensionRegion {
                     return stock;
                 }
             }
-            return e.policy;
+            return cached;
         }
         BE_POLICY_MISSES.incrementAndGet();
-        int policy = blockEntityPolicy(pins, ticker.getType(), pos);
+        int policy = blockEntityTypePolicy(pins, ticker.getType());     // BEPOLICY-002: cache the type part only
         if (e == null) {
             e = new BePolicyEntry();
             bePolicyCache.put(ticker, e);
@@ -415,7 +417,16 @@ public final class NestworldDimensionRegion {
         e.version = version;
         e.policy = policy;
         e.seenPhase = bePolicyPhase;
-        return policy;
+        return withPositionPin(pins, policy, posLong);
+    }
+
+    /** BEPOLICY-002: {@link #blockEntityPolicy} = type part + position pins (CORE-PINZONE-001), position read live. Position
+     *  pin churn (AE2 neighbour affinity on chunk load/unload) no longer invalidates the whole per-ticker cache. */
+    private int withPositionPin(NestworldPins pins, int typePolicy, long posLong) {
+        if (typePolicy != BE_POLICY_PINNED && !pins.isBePositionPinEmpty() && pins.isBePositionPinned(key, posLong)) {
+            return BE_POLICY_PINNED;
+        }
+        return typePolicy;
     }
 
     /** BEPOLICY-001: BlockEntityType identity -> getType() string, for TickAttribution only (any thread). The id of a
