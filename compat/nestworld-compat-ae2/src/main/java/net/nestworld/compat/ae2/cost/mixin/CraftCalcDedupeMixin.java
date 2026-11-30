@@ -26,8 +26,17 @@ public abstract class CraftCalcDedupeMixin {
     @WrapMethod(method = "beginCraftingCalculation")
     private Future<ICraftingPlan> nw$dedupe(Level level, ICraftingSimulationRequester requester, AEKey what, long amount,
                                             CalculationStrategy strategy, Operation<Future<ICraftingPlan>> op) {
-        Object buffer = grid.getStorageService().getCachedInventory();
-        return CraftCalcDedupe.begin(this, buffer, what, amount, strategy, () -> op.call(level, requester, what, amount, strategy));
+        java.util.function.Supplier<Future<ICraftingPlan>> start = () -> CraftCalcDedupe.ON
+                ? CraftCalcDedupe.begin(this, grid.getStorageService().getCachedInventory(), what, amount, strategy,
+                        () -> op.call(level, requester, what, amount, strategy))
+                : op.call(level, requester, what, amount, strategy);
+        // AE2-UNPIN-001 CRAFT-CALC-OFF-MAIN (model A): MAIN running a device tick for the worker hands the start to the worker
+        if (net.nestworld.compat.ae2.glue.CraftCalcOffMain.ON && grid instanceof appeng.me.Grid g
+                && net.nestworld.compat.ae2.glue.AsyncMainDevices.runningFor(g)) {
+            Future<ICraftingPlan> d = net.nestworld.compat.ae2.glue.CraftCalcOffMain.defer(g, start);
+            if (d != null) return d;
+        }
+        return start.get();
     }
 
     @Inject(method = "submitJob", at = @At("HEAD"))

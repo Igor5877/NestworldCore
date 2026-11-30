@@ -61,10 +61,85 @@ public final class ChestGuard {
     static boolean isGuarded(Object wrapper) { return wrapper != null && GUARDED.containsKey(wrapper); }
 
     /** Any thread, before a handler access: returns the lock to release afterwards, or null (nothing taken). */
+    // ---------------------------------------------------------------- AE2-UNPIN-001 local locks (flag guardLocalLocks)
+
+    /** Storage-bus targets (Sophisticated handlers, guarded tanks) get their OWN lock instead of the grid's P(G): a foreign
+     *  accessor (MAIN pipe, region hopper) waits at most one storage-bus facade operation, not a whole grid phase. A change
+     *  of such an inventory never calls into the grid, so P(G) is not needed for it. Facade operations (insert / extract /
+     *  getAvailableStacks) hold the lock for their whole duration ({@link #beginScope}), keeping AE2's view atomic. */
+    public static final boolean LOCAL = Boolean.getBoolean("nestworld.compatAe2.guardLocalLocks");
+    public static final boolean LOCAL_IFACE = Boolean.getBoolean("nestworld.compatAe2.interfaceLocalLocks");
+
+    /** Interface device tick (worker under P(G), or MAIN in model B): hold the interface's own lock for the whole tick. */
+    public static void beginInterfaceTick(Object logic) {
+        beginScope();
+        enterLocal(logic);          // inside the scope: held until endScope
+    }
+    static final class LocalLock extends ReentrantLock {
+        Thread ownerThread() { return getOwner(); }
+    }
+    static final LongAdder localDelegated = new LongAdder(), localServiced = new LongAdder();
+    private static final Map<Object, LocalLock> LOCAL_LOCKS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final ThreadLocal<java.util.ArrayList<LocalLock>> SCOPE = new ThreadLocal<>();
+    private static final ThreadLocal<int[]> SCOPE_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
+    static final LongAdder localLocked = new LongAdder(), localScoped = new LongAdder();
+
+    /** Facade operation start (any thread): local locks taken inside are held until {@link #endScope}. */
+    public static void beginScope() {
+        if (SCOPE_DEPTH.get()[0]++ == 0) SCOPE.set(new java.util.ArrayList<>(2));
+    }
+
+    public static void endScope() {
+        if (--SCOPE_DEPTH.get()[0] != 0) return;
+        var held = SCOPE.get();
+        SCOPE.remove();
+        if (held != null) for (int i = held.size() - 1; i >= 0; i--) held.get(i).unlock();
+    }
+
+    private static ReentrantLock enterLocal(Object key) {
+        LocalLock l = LOCAL_LOCKS.computeIfAbsent(key, k -> new LocalLock());
+        var scope = SCOPE.get();
+        if (l.isHeldByCurrentThread()) return null;                 // already inside this inventory's operation
+        long t0 = System.nanoTime();
+        if (Ae2Compat.onMainThread()) {
+            // MAIN must never block on a local lock without servicing the worker's synchronous MAIN calls: the holder may
+            // be the AE2 worker parked in MainService.call (rig 2026-11-30 deadlock: interface tick -> network insert ->
+            // chemical facade MAIN call while MAIN waited for the interface lock). A serviced call that needs the lock its
+            // parked requester holds passes through (the requester is parked: no concurrent access).
+            try {
+                while (!l.tryLock(100, java.util.concurrent.TimeUnit.MICROSECONDS)) {
+                    Thread o = l.ownerThread();
+                    if (MainService.inService() && o != null && GridWorker.isWorkerThread(o)) { localDelegated.increment(); return null; }
+                    localServiced.increment();
+                    MainService.serviceOnMain();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                l.lock();
+            }
+        } else {
+            l.lock();
+        }
+        long dt = System.nanoTime() - t0;
+        if (dt > 20_000) {
+            String kind = (Ae2Compat.onMainThread() ? "MAIN" : GridWorker.isWorkerThread() ? "AE2-worker" : "other") + " local";
+            BY_CLASS.computeIfAbsent(kind, k -> new long[2]);
+            long[] bc = BY_CLASS.get(kind);
+            synchronized (bc) { bc[0]++; bc[1] += dt; }
+        }
+        if (scope != null) { scope.add(l); localScoped.increment(); return null; }
+        localLocked.increment();
+        return l;
+    }
+
     public static ReentrantLock enter(Object wrapper) {
         if (wrapper == null || GUARDED.isEmpty()) return null;
         Object src = GUARDED.get(wrapper);
         if (src == null) return null;
+        if (LOCAL && src instanceof appeng.parts.storagebus.StorageBusPart) return enterLocal(wrapper);
+        // AE2-UNPIN-001 interfaceLocalLocks: storage + config of one interface share the interface's own lock; their change
+        // listeners touch only interface-local state plus wake/sleep of the device, which DeferredTickOps queues for the grid
+        if (LOCAL_IFACE && src instanceof appeng.helpers.InterfaceLogic logic) return enterLocal(logic);
         IGridNode node = nodeOf(src);
         if (node == null || !(node.getGrid() instanceof Grid g)) return null;
         return enterGrid(g, src);
@@ -107,6 +182,12 @@ public final class ChestGuard {
         PLocks.acquired();
         long t1 = System.nanoTime();
         WAITS.computeIfAbsent(kind, k -> new Waits()).add(t1 - t0);
+        if (t1 - t0 > 20_000) {   // AE2-UNPIN-001 attribution: which guarded object kind MAIN/REGION waited for (>20 us only)
+            String cls = what == null ? "null" : what.getClass().getSimpleName();
+            BY_CLASS.computeIfAbsent(kind + " " + cls, k -> new long[2]);
+            long[] bc = BY_CLASS.get(kind + " " + cls);
+            synchronized (bc) { bc[0]++; bc[1] += t1 - t0; }
+        }
         if (t1 - t0 > 20_000_000L && LONG_WAITS.size() < 50) {     // attribution of long tails (owner: explain the max once)
             String at = what instanceof appeng.parts.AEBasePart part && part.getHost() != null
                     ? part.getHost().getBlockEntity().getBlockPos().toShortString() + " " + part.getClass().getSimpleName() : String.valueOf(what);
@@ -149,6 +230,7 @@ public final class ChestGuard {
 
     public static void exit(ReentrantLock p) {
         if (p == null || p == MISS) return;
+        if (p instanceof LocalLock) { p.unlock(); return; }
         PLocks.released();
         Object[] h = HELD.get();
         if (h != null && p.getHoldCount() == 1) {   // outermost section of this thread: hold time under P(G)
@@ -159,6 +241,14 @@ public final class ChestGuard {
     }
 
     static final Map<String, Waits> HOLDS = new ConcurrentHashMap<>();
+    static final Map<String, long[]> BY_CLASS = new ConcurrentHashMap<>();
+
+    static String waitsByClass() {
+        StringBuilder sb = new StringBuilder("chestGuard waits >20us by guarded kind:");
+        BY_CLASS.entrySet().stream().sorted((a, b) -> Long.compare(b.getValue()[1], a.getValue()[1])).limit(10)
+                .forEach(e -> sb.append("\n  ").append(e.getValue()[0]).append("x ").append(e.getValue()[1] / 1_000_000).append(" ms ").append(e.getKey()));
+        return sb.toString();
+    }
     static final java.util.List<String> LONG_WAITS = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
 
     static String status() {

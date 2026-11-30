@@ -82,6 +82,8 @@ public abstract class TickManagerServiceMixin implements NwTickManager {
 
     @WrapMethod(method = "alertDevice")
     private boolean nw$alertDevice(IGridNode node, Operation<Boolean> op) {
+        // AE2-UNPIN-001 interfaceLocalLocks: a caller without P(G) of a worker-owned grid ⇒ queued for the grid owner
+        if (net.nestworld.compat.ae2.glue.DeferredTickOps.deferIfForeign(nw$grid, net.nestworld.compat.ae2.glue.DeferredTickOps.ALERT, node)) return true;
         return KERNEL.guardedStrictUnchecked(Specs.grid(nw$grid), () -> {
             if (nw$isSelf(node)) {
                 COUNTERS.t2SelfCall.increment();
@@ -94,6 +96,8 @@ public abstract class TickManagerServiceMixin implements NwTickManager {
 
     @WrapMethod(method = "sleepDevice")
     private boolean nw$sleepDevice(IGridNode node, Operation<Boolean> op) {
+        // AE2-UNPIN-001 interfaceLocalLocks: a caller without P(G) of a worker-owned grid ⇒ queued for the grid owner
+        if (net.nestworld.compat.ae2.glue.DeferredTickOps.deferIfForeign(nw$grid, net.nestworld.compat.ae2.glue.DeferredTickOps.SLEEP, node)) return true;
         return KERNEL.guardedStrictUnchecked(Specs.grid(nw$grid), () -> {
             if (nw$isSelf(node)) {
                 COUNTERS.t2SelfCall.increment();
@@ -112,6 +116,8 @@ public abstract class TickManagerServiceMixin implements NwTickManager {
      */
     @WrapMethod(method = "wakeDevice")
     private boolean nw$wakeDevice(IGridNode node, Operation<Boolean> op) {
+        // AE2-UNPIN-001 interfaceLocalLocks: a caller without P(G) of a worker-owned grid ⇒ queued for the grid owner
+        if (net.nestworld.compat.ae2.glue.DeferredTickOps.deferIfForeign(nw$grid, net.nestworld.compat.ae2.glue.DeferredTickOps.WAKE, node)) return true;
         return KERNEL.guardedStrictUnchecked(Specs.grid(nw$grid), () -> {
             if (nw$isSelf(node)) {
                 COUNTERS.t2SelfCall.increment();

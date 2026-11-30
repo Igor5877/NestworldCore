@@ -22,8 +22,15 @@
     "TitaniumFluidTankGuardMixin",
     "InterfaceInvGuardMixin",
     "InterfaceConfigInvGuardMixin",
-    "AppFluxDistributeMainServiceMixin"
+    "AppFluxDistributeMainServiceMixin",
+    "FacadeScopeMixin",
+    "FacadeListScopeMixin",
+    "FacadeInterfaceTickMixin"
   ],
-  "injectors": { "defaultRequire": 1 },
-  "mixinextras": { "minVersion": "0.4.1" }
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "mixinextras": {
+    "minVersion": "0.4.1"
+  }
 }

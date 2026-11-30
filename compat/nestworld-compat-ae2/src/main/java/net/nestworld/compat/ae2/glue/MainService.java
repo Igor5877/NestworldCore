@@ -78,6 +78,12 @@ public final class MainService {
         try { return (Object) DELEGATION.invokeExact() == g; } catch (Throwable t) { return false; }
     }
 
+    /** MAIN: run pending synchronous worker calls (used while MAIN waits for a lock the worker may hold). */
+    static void serviceOnMain() {
+        if (SERVICE == null) return;
+        try { SERVICE.invokeExact(); } catch (RuntimeException | Error e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
     static boolean inService() {
         if (IN_SERVICE == null) return false;
         try { return (boolean) IN_SERVICE.invokeExact(); } catch (Throwable t) { return false; }

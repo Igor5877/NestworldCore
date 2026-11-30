@@ -109,6 +109,11 @@ public final class GridWorker {
         }
     }
 
+    /** Is {@code t} the AE2 domain worker thread (Core names it NestWorld-Domain-ae2)? */
+    public static boolean isWorkerThread(Thread t) {
+        return t != null && "NestWorld-Domain-ae2".equals(t.getName());
+    }
+
     public static boolean isWorkerThread() {
         Object h = handle;
         if (h == null || IS_DOMAIN == null) return false;
@@ -160,11 +165,30 @@ public final class GridWorker {
     }
 
     /** MAIN: every submitted grid phase has finished (before the next start phases and before MAIN topology). */
+    static final java.util.concurrent.ConcurrentHashMap<String, long[]> AWAIT_SITES = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static String awaitSites() {
+        StringBuilder sb = new StringBuilder("awaitAll by site (>20us):");
+        AWAIT_SITES.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue()[1], x.getValue()[1])).limit(8)
+                .forEach(e -> sb.append("\n  ").append(e.getValue()[0]).append("x ").append(e.getValue()[1] / 1_000_000).append(" ms ").append(e.getKey()));
+        return sb.toString();
+    }
+
     public static void awaitAll() {
         Object h = handle;
         if (h == null || AWAIT == null || !Ae2Compat.onMainThread()) return;
         awaits.increment();
+        long nwT0 = System.nanoTime();
         try { AWAIT.invokeExact(h); } catch (Throwable t) { Ae2Compat.LOG.error("[nestworld-compat-ae2] grid worker await failed", t); return; }
+        long nwDt = System.nanoTime() - nwT0;
+        if (nwDt > 20_000) {   // AE2-UNPIN-001 attribution: MAIN await time by caller (only waits > 20 us walk the stack)
+            String site = StackWalker.getInstance().walk(st -> st.skip(1).limit(3)
+                    .map(f -> f.getClassName().substring(f.getClassName().lastIndexOf('.') + 1) + "." + f.getMethodName())
+                    .reduce((a, b) -> a + "<" + b).orElse("?"));
+            AWAIT_SITES.computeIfAbsent(site, k -> new long[2]);
+            long[] a = AWAIT_SITES.get(site);
+            synchronized (a) { a[0]++; a[1] += nwDt; }
+        }
         HostEscape.drainOnMain();   // domain idle: one-shot MAIN escapes of claimed hosts (HOST_ESCAPE_MAIN)
         if (OWNERSHIP && EPOCH != null && !BusTransit.commitPassRunning()) {
             // ownership barrier: the domain is idle and no MAIN commit pass runs — flip commit-queue owners here only
@@ -175,6 +199,7 @@ public final class GridWorker {
                     if (o.promoted && (o.demotePending || o.claimed == null)) {
                         BusTransit.setWorkerOwned(e.getKey(), false);
                         o.promoted = false;
+                        PROMOTED.remove(e.getKey());
                         o.demotePending = false;
                         demotions.increment();
                         String why = o.demoteReason != null ? o.demoteReason : o.claimed == null ? "claim released" : "requested (runtime coverage)";
@@ -185,6 +210,7 @@ public final class GridWorker {
                     } else if (!o.promoted && !o.demotePending && o.claimed != null && epoch > o.requestedAtEpoch) {
                         BusTransit.setWorkerOwned(e.getKey(), true);
                         o.promoted = true;
+                        PROMOTED.add(e.getKey());
                         promotions.increment();
                     }
                 }
@@ -259,6 +285,12 @@ public final class GridWorker {
         String demoteReason;                       // attribution (owner: every demotion explained)
     }
     private static final Map<Grid, Owned> OWNED = new java.util.HashMap<>();
+    /** Any-thread view of promoted (model A) grids — AE2-UNPIN-001 DeferredTickOps. */
+    private static final java.util.Set<Grid> PROMOTED = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+    public static boolean isOwned(Grid g) {
+        return g != null && PROMOTED.contains(g);
+    }
     static final Map<String, LongAdder> DEMOTION_REASONS = new java.util.concurrent.ConcurrentHashMap<>();
     private static int lastSweepTick;
 
@@ -345,7 +377,7 @@ public final class GridWorker {
                 + releaseRequests.sum() + " ownedGrids=" + OWNED.size() + " promotions=" + promotions.sum() + " demotions=" + demotions.sum()
                 + " demotionRequests=" + demotionRequests.sum() + " inline="
                 + inline.sum() + " awaits=" + awaits.sum() + " ingressLocked=" + ingressLocked.sum() + " ingressContended="
-                + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
+                + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + "\n" + CraftCalcOffMain.status() + "\n" + awaitSites() + "\n" + DeferredTickOps.status() + " " + ChestGuard.waitsByClass() + " localDelegated=" + ChestGuard.localDelegated.sum() + " localServiced=" + ChestGuard.localServiced.sum() + " localLocked=" + ChestGuard.localLocked.sum() + " localScoped=" + ChestGuard.localScoped.sum() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
                 + "\ndemotion reasons: " + DEMOTION_REASONS.entrySet().stream().map(e -> e.getValue().sum() + "× " + e.getKey()).toList();
     }
 

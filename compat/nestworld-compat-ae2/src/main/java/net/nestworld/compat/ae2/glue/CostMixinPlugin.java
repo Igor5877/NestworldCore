@@ -28,7 +28,7 @@ public final class CostMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".BeLoopServiceMixin")) return Boolean.getBoolean("nestworld.compatAe2.beLoopService");
         if (mixinClassName.endsWith(".GridMachinesMemoMixin")) return Boolean.getBoolean("nestworld.compatAe2.machinesMemo");
         if (mixinClassName.endsWith(".CraftCalcCensusMixin")) return Boolean.getBoolean("nestworld.compatAe2.craftCalcCensus");
-        if (mixinClassName.endsWith(".CraftCalcDedupeMixin")) return Boolean.getBoolean("nestworld.compatAe2.craftCalcDedupe");
+        if (mixinClassName.endsWith(".CraftCalcDedupeMixin")) return Boolean.getBoolean("nestworld.compatAe2.craftCalcDedupe") || Boolean.getBoolean("nestworld.compatAe2.craftCalcOffMain");
         return false;
     }
     @Override public void acceptTargets(Set<String> myTargets, Set<String> otherTargets) {}
