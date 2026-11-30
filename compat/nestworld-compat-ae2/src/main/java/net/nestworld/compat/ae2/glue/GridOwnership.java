@@ -47,7 +47,9 @@ final class GridOwnership {
     }
 
     private static final Map<Grid, Object[]> CACHE = new WeakHashMap<>();   // {nodeCount, tick, Participants}
-    static final LongAdder computed = new LongAdder(), refused = new LongAdder();
+    static final LongAdder computed = new LongAdder(), refused = new LongAdder(), unloadedNeighbourRefusals = new LongAdder(),
+            unloadedNeighbourSkipped = new LongAdder();
+    static volatile String lastUnloadedNeighbourPart = "-";
     /** Last computed claimable set, by reason (owner request: claimedByReason=nodeHost / neighbor / MM-group). */
     static volatile int lastHosts, lastNeighbours, lastGroupMembers, lastTotal, lastForeign, lastTransitCovered, lastMainServiced, lastChestGuarded;
     /** Parts that never touch the block they face (fail-closed allowlist; everything else needs an adapter). */
@@ -121,7 +123,20 @@ final class GridOwnership {
             for (Direction d : Direction.values()) {
                 BlockPos np = h.getBlockPos().relative(d);
                 if (level.getChunkSource().getChunkNow(np.getX() >> 4, np.getZ() >> 4) == null) {
-                    return refuse("neighbour chunk not loaded at " + level.dimension().location() + " " + np.toShortString());
+                    // AE2-UNPIN-001 (2026-11-30): an unloaded neighbour matters only if something executed by the worker can
+                    // reach it from this side. Whole-block NO_TOUCH hosts never touch neighbours; a part host side with no
+                    // part, a NO_TOUCH part or a MAIN-serviced device (its tick runs on MAIN) reaches nothing from the worker.
+                    // A chunk loading later changes the grid size / is re-checked within RECHECK_TICKS like any other change.
+                    if (!partHost) { unloadedNeighbourSkipped.increment(); continue; }
+                    var up = ((appeng.api.parts.IPartHost) h).getPart(d);
+                    if (up == null || NO_TOUCH_PARTS.contains(up.getClass().getSimpleName()) || MainServiced.part(up)) {
+                        unloadedNeighbourSkipped.increment();
+                        continue;
+                    }
+                    unloadedNeighbourRefusals.increment();
+                    lastUnloadedNeighbourPart = up.getClass().getName();
+                    return refuse("neighbour chunk not loaded at " + level.dimension().location() + " " + np.toShortString()
+                            + " faced by part " + up.getClass().getSimpleName() + " at " + h.getBlockPos().toShortString() + " side " + d);
                 }
                 BlockEntity nb = level.getBlockEntity(np);
                 if (nb == null || hostKeys.contains(key(nb))) continue;
@@ -309,6 +324,8 @@ final class GridOwnership {
     static String status() {
         return "ownership participants: computed=" + computed.sum() + " refused=" + refused.sum() + " lastRefusal=" + lastRefusal
                 + " | last claimable set: positions=" + lastTotal + " claimedByReason{nodeHost=" + lastHosts + " MM-group=" + lastGroupMembers
-                + "} class-2 via transit (not claimed)=" + lastTransitCovered + " MAIN-serviced (MVP-001)=" + lastMainServiced + " P(G)-guarded chests=" + lastChestGuarded + " uncovered class-2 (keeps grid B)=" + lastForeign;
+                + "} class-2 via transit (not claimed)=" + lastTransitCovered + " MAIN-serviced (MVP-001)=" + lastMainServiced + " P(G)-guarded chests=" + lastChestGuarded + " uncovered class-2 (keeps grid B)=" + lastForeign
+                + " | unloadedNeighbour{refusals=" + unloadedNeighbourRefusals.sum() + " lastPart=" + lastUnloadedNeighbourPart
+                + " skippedNoTouchSides=" + unloadedNeighbourSkipped.sum() + "}";
     }
 }
