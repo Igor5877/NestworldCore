@@ -14,6 +14,10 @@ public final class GridWorkerMixinPlugin implements IMixinConfigPlugin {
     @Override public String getRefMapperConfig() { return null; }
     @Override public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (!ENABLED) return false;
+        if (mixinClassName.endsWith(".GenericStackInvLockFieldMixin")) return Boolean.getBoolean("nestworld.compatAe2.guardLockField");
+        if (mixinClassName.endsWith(".StorageBusLateNeighbourMixin")) return Boolean.getBoolean("nestworld.compatAe2.lateStorageBus");
+        if (mixinClassName.endsWith(".ItemHandlerBatchLockMixin"))   // AE2-UNPIN-001 IFACE-BATCH-LOCK (default OFF)
+            return Boolean.getBoolean("nestworld.compatAe2.ifaceBatchLock") && Boolean.getBoolean("nestworld.compatAe2.interfaceLocalLocks");
         if (mixinClassName.endsWith(".FacadeInterfaceTickMixin")) return Boolean.getBoolean("nestworld.compatAe2.interfaceLocalLocks");   // AE2-UNPIN-001
         if (mixinClassName.contains(".Facade")) return Boolean.getBoolean("nestworld.compatAe2.guardLocalLocks");   // AE2-UNPIN-001
         // optional foreign targets (ExtendedAE): apply only when the target class exists

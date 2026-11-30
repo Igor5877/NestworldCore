@@ -101,9 +101,24 @@ public final class ChestGuard {
         held.clear();
     }
 
-    private static ReentrantLock enterLocal(Object key) {
+    /** AE2-UNPIN-001 GUARD-LOCK-FIELD (flag guardLockField, default OFF): a locally guarded inventory object caches its
+     *  local lock in a field, so a guarded call costs no map probe (same lock, same acquisition rules). */
+    public interface LocalLockHolder {
+        ReentrantLock nw$localLock();
+        void nw$localLock(ReentrantLock l);
+    }
+    public static final boolean LOCK_FIELD = Boolean.getBoolean("nestworld.compatAe2.guardLockField");
+
+    private static LocalLock localLockOf(Object key) {
         LocalLock l = LOCAL_LOCKS.get(key);
-        if (l == null) l = LOCAL_LOCKS.computeIfAbsent(key, k -> new LocalLock());
+        return l != null ? l : LOCAL_LOCKS.computeIfAbsent(key, k -> new LocalLock());
+    }
+
+    private static ReentrantLock enterLocal(Object key) {
+        return enterLocalLock(localLockOf(key));
+    }
+
+    private static ReentrantLock enterLocalLock(LocalLock l) {
         if (l.isHeldByCurrentThread()) return null;                 // already inside this inventory's operation
         Ctx c = CTX.get();
         if (l.tryLock()) {                                            // fast path: uncontended, no timing
@@ -148,18 +163,48 @@ public final class ChestGuard {
     private static final java.util.concurrent.ConcurrentHashMap<Object, Object> LOCAL_KEY = new java.util.concurrent.ConcurrentHashMap<>();
 
     public static ReentrantLock enter(Object wrapper) {
+        if (LOCK_FIELD && wrapper instanceof LocalLockHolder h) {
+            ReentrantLock l = h.nw$localLock();
+            if (l != null) return enterLocalLock((LocalLock) l);
+        }
         if (wrapper == null || GUARDED.isEmpty()) return null;
         if (LOCAL || LOCAL_IFACE) {
             Object k = LOCAL_KEY.get(wrapper);
-            if (k != null) return enterLocal(k);
+            if (k != null) return enterLocal(cacheLock(wrapper, k));
         }
         Object src = GUARDED.get(wrapper);
         if (src == null) return null;
-        if (LOCAL && src instanceof appeng.parts.storagebus.StorageBusPart) { LOCAL_KEY.put(wrapper, wrapper); return enterLocal(wrapper); }
-        if (LOCAL_IFACE && src instanceof appeng.helpers.InterfaceLogic logic) { LOCAL_KEY.put(wrapper, logic); return enterLocal(logic); }
+        if (LOCAL && src instanceof appeng.parts.storagebus.StorageBusPart) { LOCAL_KEY.put(wrapper, wrapper); return enterLocal(cacheLock(wrapper, wrapper)); }
+        if (LOCAL_IFACE && src instanceof appeng.helpers.InterfaceLogic logic) { LOCAL_KEY.put(wrapper, logic); return enterLocal(cacheLock(wrapper, logic)); }
         IGridNode node = nodeOf(src);
         if (node == null || !(node.getGrid() instanceof Grid g)) return null;
         return enterGrid(g, src);
+    }
+
+    static final LongAdder batches = new LongAdder();
+
+    /** AE2-UNPIN-001 IFACE-BATCH-LOCK: the local lock of a locally guarded inventory for a whole multi-call helper (Forge
+     *  insertItemStacked); null when the inventory is not guarded by a LOCAL lock (grid-P(G) guarded / unguarded: per-call
+     *  guard unchanged). Release with {@link #exit}. */
+    public static ReentrantLock enterBatch(Object wrapper) {
+        if (wrapper == null || GUARDED.isEmpty() || !(LOCAL || LOCAL_IFACE)) return null;
+        Object k = LOCAL_KEY.get(wrapper);
+        if (k == null) {
+            Object src = GUARDED.get(wrapper);
+            if (!(LOCAL && src instanceof appeng.parts.storagebus.StorageBusPart)
+                    && !(LOCAL_IFACE && src instanceof appeng.helpers.InterfaceLogic)) return null;
+            ReentrantLock p = enter(wrapper);           // resolves + records LOCAL_KEY (local path only)
+            batches.increment();
+            return p;
+        }
+        batches.increment();
+        return enterLocal(k);
+    }
+
+    /** GUARD-LOCK-FIELD: remember the resolved local lock on the guarded object itself (registrations are never removed). */
+    private static Object cacheLock(Object wrapper, Object key) {
+        if (LOCK_FIELD && wrapper instanceof LocalLockHolder h && h.nw$localLock() == null) h.nw$localLock(localLockOf(key));
+        return key;
     }
 
     /** Same contract for grid-internal ingress handlers (Mekanism chemical P2P input) of hot grids only. */

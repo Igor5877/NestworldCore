@@ -133,6 +133,9 @@ final class GridOwnership {
                         unloadedNeighbourSkipped.increment();
                         continue;
                     }
+                    // AE2-UNPIN-001 LATE-STORAGE-BUS (flag): a storage bus holding NullInventory touches nothing until its target
+                    // chunk ticks; that transition is guarded at runtime (LateNeighbours)
+                    if (up instanceof appeng.parts.storagebus.StorageBusPart lsb && LateNeighbours.accept(lsb)) continue;
                     unloadedNeighbourRefusals.increment();
                     lastUnloadedNeighbourPart = up.getClass().getName();
                     return refuse("neighbour chunk not loaded at " + level.dimension().location() + " " + np.toShortString()
@@ -326,6 +329,6 @@ final class GridOwnership {
                 + " | last claimable set: positions=" + lastTotal + " claimedByReason{nodeHost=" + lastHosts + " MM-group=" + lastGroupMembers
                 + "} class-2 via transit (not claimed)=" + lastTransitCovered + " MAIN-serviced (MVP-001)=" + lastMainServiced + " P(G)-guarded chests=" + lastChestGuarded + " uncovered class-2 (keeps grid B)=" + lastForeign
                 + " | unloadedNeighbour{refusals=" + unloadedNeighbourRefusals.sum() + " lastPart=" + lastUnloadedNeighbourPart
-                + " skippedNoTouchSides=" + unloadedNeighbourSkipped.sum() + "}";
+                + " skippedNoTouchSides=" + unloadedNeighbourSkipped.sum() + "} " + LateNeighbours.status();
     }
 }

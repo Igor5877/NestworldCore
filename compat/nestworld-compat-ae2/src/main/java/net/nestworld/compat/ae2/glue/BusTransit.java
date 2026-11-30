@@ -199,6 +199,7 @@ public final class BusTransit {
         long[] cap;            // probed capacity per x (by key, first occurrence)
         int[] slots;           // AE2-UNPIN-001: config slot per x (crafting requests name the slot)
         boolean craft, craftOnly;
+        boolean crafted;       // AE2-UNPIN-001: plan requested crafting (AE2 counts it as work: reduceOperationsRemaining)
         int availableSlots;
         SchedulingMode scheduling;
         int x;                 // AE2 loop counter at exit (round robin)
@@ -1294,6 +1295,7 @@ public final class BusTransit {
             }
         }
         r.x = x;
+        r.crafted = crafted;
         if (crafted) C.craftingPlanned.increment();
         if (total == 0) {
             synchronized (r) {
@@ -1531,7 +1533,9 @@ public final class BusTransit {
 
     static void finish(Rec r, int tick) {
         if (!r.recoveryFromNbt) {
-            if (r.export) applyModulation(r, r.committed > 0);
+            // AE2 ExportBusPart.doBusWork: hasDoneWork() is "operations reduced", and attemptCrafting reduces them too ⇒ a
+            // crafting attempt is work (FASTER, round-robin advance) even when nothing was exported (AE2-UNPIN-001 CRAFT-MOD)
+            if (r.export) applyModulation(r, r.committed > 0 || r.crafted);
             else applyModulation(r, r.extracted > 0
                     || r.importContinuation != null && r.importContinuation.didWork());
         }

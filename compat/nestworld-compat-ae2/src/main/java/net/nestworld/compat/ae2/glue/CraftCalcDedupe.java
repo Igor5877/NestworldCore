@@ -56,7 +56,10 @@ public final class CraftCalcDedupe {
         SUBMIT_RESULTS.computeIfAbsent(k, x -> new LongAdder()).increment();
     }
 
+    static final LongAdder submitHead = new LongAdder();
+
     public static synchronized void submitted(Object service) {
+        submitHead.increment();
         EPOCH.computeIfAbsent(service, k -> new long[1])[0]++;
     }
 
@@ -168,6 +171,6 @@ public final class CraftCalcDedupe {
     static String status() {
         return "craftCalcDedupe{on=" + ON + " disabled=" + disabled + " calls=" + calls.sum() + " shared=" + shared.sum()
                 + " sharedMissingPlan=" + sharedSimulation.sum() + " craftableFallback=" + craftableFallback.sum()
-                + " verified=" + verified.sum() + " mismatches(must be 0)=" + mismatches.sum() + " why=" + disabledWhy + "} submitJob" + new java.util.TreeMap<>(SUBMIT_RESULTS);
+                + " verified=" + verified.sum() + " mismatches(must be 0)=" + mismatches.sum() + " why=" + disabledWhy + "} submitJob{head=" + submitHead.sum() + "}" + new java.util.TreeMap<>(SUBMIT_RESULTS);
     }
 }
