@@ -25,7 +25,9 @@
     "AppFluxDistributeMainServiceMixin",
     "FacadeScopeMixin",
     "FacadeListScopeMixin",
-    "FacadeInterfaceTickMixin"
+    "FacadeInterfaceTickMixin",
+    "GridIterationBufferMixin",
+    "GridEventBusConcurrencyMixin"
   ],
   "injectors": {
     "defaultRequire": 1
