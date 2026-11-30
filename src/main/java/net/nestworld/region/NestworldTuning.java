@@ -1433,6 +1433,23 @@ public final class NestworldTuning {
     /** BEPOLICY-001 negative control ONLY: pins changes do NOT bump the policy version (verify must catch it). Never on live. */
     public static final boolean BE_POLICY_CACHE_TEST_SUPPRESS_BUMP = Boolean.getBoolean("nestworld.bePolicyCacheTestSuppressBump");
 
+    /**
+     * SPAWNER-BIOME-FAST-001 (live JFR 2026-11-30: Level.getBiome under NaturalSpawner ~2.8 % of MAIN): inside one
+     * NaturalSpawner.spawnCategoryForPosition the biome is computed by the same BiomeManager algorithm but the
+     * noise-biome read goes straight to the spawning LevelChunk when the fiddled quart lies in it, and the
+     * getRandomSpawnMobAt → canSpawnMobAt double lookup at the same position is computed once. Identical Holder,
+     * no RNG consumed, all vanilla methods/mixin targets still run. See {@link SpawnerBiomeFast}.
+     * {@code false} = stock lookups.
+     */
+    public static final boolean SPAWNER_BIOME_FAST =
+            !"false".equalsIgnoreCase(System.getProperty("nestworld.spawnerBiomeFast", "true"));
+    /** SPAWNER-BIOME-FAST-001: every Nth fast lookup is also computed the stock way; the first mismatch disables the
+     *  fast path for the rest of the run and logs ERROR. 0 = off. */
+    public static final int SPAWNER_BIOME_FAST_VERIFY = Integer.getInteger("nestworld.spawnerBiomeFastVerify", 0);
+    /** SPAWNER-BIOME-FAST-001 negative control ONLY: the fast path returns a deliberately different biome holder
+     *  (verify must catch it and disable the fast path). Never on live. */
+    public static final boolean SPAWNER_BIOME_FAST_TEST_CORRUPT = Boolean.getBoolean("nestworld.spawnerBiomeFastTestCorrupt");
+
     public static final boolean MAIN_WAIT_CHUNK_PRIORITY =
             !"false".equalsIgnoreCase(System.getProperty("nestworld.mainWaitChunkPriority", "true"));
 
