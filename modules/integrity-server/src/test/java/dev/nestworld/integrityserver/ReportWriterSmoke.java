@@ -1,4 +1,4 @@
-package dev.nestworld.integrityjournal;
+package dev.nestworld.integrityserver;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;

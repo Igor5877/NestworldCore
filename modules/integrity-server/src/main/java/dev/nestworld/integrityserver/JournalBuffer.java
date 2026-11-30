@@ -1,4 +1,4 @@
-package dev.nestworld.integrityjournal;
+package dev.nestworld.integrityserver;
 
 import net.nestworld.module.ItemJournalEvent;
 

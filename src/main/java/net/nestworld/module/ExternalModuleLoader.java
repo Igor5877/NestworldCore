@@ -55,7 +55,10 @@ public final class ExternalModuleLoader {
             "net/nestworld/module/ChunkPreparation", "net/nestworld/module/ChunkPreparationRequest",
             "net/nestworld/module/ContentGeneration", "net/nestworld/module/SyncDataSnapshot",
             "net/nestworld/module/ModuleSpi", "net/nestworld/module/ItemJournalEvent",
-            "net/nestworld/module/ItemJournalSink", "net/nestworld/module/ReportExporter");
+            "net/nestworld/module/ItemJournalSink", "net/nestworld/module/ReportExporter",
+            "net/nestworld/module/PlayerReport", "net/nestworld/module/PlayerReportReply",
+            "net/nestworld/module/PlayerReportSink", "net/nestworld/module/ReportClock",
+            "net/nestworld/module/ReportClockSource");
     private record MemberReference(String owner, String name, String descriptor, boolean method) {}
     private static final class SkippedModuleException extends Exception {
         SkippedModuleException(String message) { super(message); }

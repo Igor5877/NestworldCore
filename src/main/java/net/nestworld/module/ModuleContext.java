@@ -106,4 +106,20 @@ public interface ModuleContext {
      * {@code docs/contracts/ItemJournal.md}.
      */
     default ResourceHandle subscribeItemJournal(ItemJournalSink sink, ReportExporter exporter) { return null; }
+
+    /**
+     * Capability {@code commands: 2} (SPI 1.2). Registers a whole Brigadier tree with arguments. Core copies the
+     * tree and wraps every executor: after quiesce it refuses to run, a thrown exception fails the module.
+     * Returns null when not accepting or when the root name is already owned.
+     */
+    default ResourceHandle registerCommandTree(com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> root) {
+        return null;
+    }
+
+    /**
+     * Capability {@code playerReports: 1} (SPI 1.2). Core owns the {@code nestworld_integrity:*} network channels
+     * (they must exist before players join) and hands validated reports and clock probes to this module.
+     * At most one subscription per server; returns null when unavailable.
+     */
+    default ResourceHandle registerPlayerReports(PlayerReportSink sink, ReportClockSource clock) { return null; }
 }

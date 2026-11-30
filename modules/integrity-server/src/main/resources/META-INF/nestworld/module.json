@@ -1,0 +1,18 @@
+{
+    "schema": 1,
+    "id": "integrity-server",
+    "version": "1.0.0",
+    "displayName": "NestWorld Integrity Server",
+    "entrypoint": "dev.nestworld.integrityserver.IntegrityServerModule",
+    "spi": "1.2",
+    "capabilities": {
+        "commands": 2,
+        "listeners": 1,
+        "itemJournal": 1,
+        "playerReports": 1
+    },
+    "side": "server",
+    "critical": false,
+    "mappings": "srg",
+    "dependencies": []
+}

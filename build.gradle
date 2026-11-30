@@ -2339,6 +2339,11 @@ project(':module-spi') {
         include 'net/nestworld/module/ItemJournalEvent.java'
         include 'net/nestworld/module/ItemJournalSink.java'
         include 'net/nestworld/module/ReportExporter.java'
+        include 'net/nestworld/module/PlayerReport.java'
+        include 'net/nestworld/module/PlayerReportReply.java'
+        include 'net/nestworld/module/PlayerReportSink.java'
+        include 'net/nestworld/module/ReportClock.java'
+        include 'net/nestworld/module/ReportClockSource.java'
     }
 
     dependencies {
@@ -2379,17 +2384,19 @@ project(':fast-transition-module') {
     }
 }
 
-// Integrity journal module: pure Java over the SPI (no Minecraft types), so the same jar runs on
-// SRG and MCP servers without reobfuscation. The descriptor declares "srg" for production servers.
-project(':integrity-journal-module') {
+// NestWorld Integrity server module (replaces the Forge mod nestworld_integrity_server and the former
+// integrity-journal module). Compiled against :forge (MCP names), shipped SRG-reobfuscated like Fast Transition.
+project(':integrity-server-module') {
     apply plugin: 'java-library'
     group = 'dev.nestworld'
     version = '1.0.0'
 
-    java.toolchain.languageVersion = JavaLanguageVersion.of(17)
-
     dependencies {
         compileOnly project(':module-spi')
+        compileOnly project(':forge')
+        compileOnly project(':fmlcore')
+        compileOnly project(':fmlloader')
+        compileOnly 'com.mojang:brigadier:1.0.18'
         compileOnly 'com.google.code.gson:gson:2.10.1'
         compileOnly 'org.slf4j:slf4j-api:2.0.9'
         testImplementation project(':module-spi')
@@ -2397,15 +2404,37 @@ project(':integrity-journal-module') {
         testImplementation 'org.slf4j:slf4j-api:2.0.9'
     }
 
-    tasks.named('jar', Jar) {
-        archiveFileName = 'integrity-journal-1.0.0.jar'
-    }
-
-    // Plain-Java smoke test without JUnit: java -cp ... dev.nestworld.integrityjournal.ReportWriterSmoke
+    // Plain-Java smoke of the journal writer (no Minecraft types are loaded at runtime).
     tasks.register('journalSmoke', JavaExec) {
         dependsOn 'testClasses'
         classpath = sourceSets.test.runtimeClasspath
-        mainClass = 'dev.nestworld.integrityjournal.ReportWriterSmoke'
+        mainClass = 'dev.nestworld.integrityserver.ReportWriterSmoke'
+    }
+
+    tasks.named('jar', Jar) {
+        archiveFileName = 'integrity-server-mcp.jar'
+    }
+}
+
+project(':forge') {
+    def reobfIntegrityServerModule = tasks.register('reobfIntegrityServerModule', net.minecraftforge.gradle.patcher.tasks.ReobfuscateJar) {
+        def base = tasks.named('reobfJar')
+        dependsOn ':integrity-server-module:jar', tasks.named('jar')
+        tool.set(base.flatMap { it.tool })
+        args.set(base.flatMap { it.args })
+        srg.set(base.flatMap { it.srg })
+        libraries.from(base.map { it.libraries }, tasks.named('jar').flatMap { it.archiveFile })
+        input.set(project(':integrity-server-module').tasks.named('jar').flatMap { it.archiveFile })
+        output.set(layout.buildDirectory.file('integrityServerModule/reobf.jar'))
+    }
+    tasks.register('integrityServerModuleJar', Jar) {
+        dependsOn reobfIntegrityServerModule
+        archiveFileName = 'integrity-server-1.0.0.jar'
+        destinationDirectory = layout.buildDirectory.dir('integrityServerModule')
+        from(zipTree(reobfIntegrityServerModule.flatMap { it.output }))
+        // ReobfuscateJar keeps classes only; the descriptor already declares "mappings": "srg".
+        from(project(':integrity-server-module').file('src/main/resources'))
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }
 }
 

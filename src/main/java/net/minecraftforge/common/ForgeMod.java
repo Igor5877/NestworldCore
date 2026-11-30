@@ -460,6 +460,9 @@ public class ForgeMod
         context.registerDisplayTest(IExtensionPoint.DisplayTest.IGNORE_ALL_VERSION);
         StartupMessageManager.addModMessage("Forge version "+ForgeVersion.getVersion());
 
+        // NestWorld Integrity: server side of the report channels, delivered to the integrity-server module.
+        if (net.minecraftforge.fml.loading.FMLEnvironment.dist.isDedicatedServer())
+            net.nestworld.diagnostics.reports.IntegrityReportChannels.register();
         MinecraftForge.EVENT_BUS.addListener(VillagerTradingManager::loadTrades);
         MinecraftForge.EVENT_BUS.register(MinecraftForge.INTERNAL_HANDLER);
         MinecraftForge.EVENT_BUS.addListener(this::mappingChanged);

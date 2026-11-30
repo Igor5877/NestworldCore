@@ -33,15 +33,16 @@ Copy `projects/forge/build/fastTransitionModule/fast-transition-1.0.0.jar` to
 when the JAR is absent. Use `-Dnestworld.modules.external=false` to disable all external module
 discovery for one server lifetime, or `-Dnestworld.modules.dir=/absolute/path` to override the folder.
 
-## Integrity Journal
+## Integrity Server
 
-Build the module JAR (pure Java over SPI 1.1, no reobfuscation):
+Build the SRG module JAR (server JFR and tick statistics, player reports, `/nwdiag`, item journal):
 
 ```bash
-./gradlew :integrity-journal-module:jar
+./gradlew :forge:integrityServerModuleJar
 ```
 
-Copy `modules/integrity-journal/build/libs/integrity-journal-1.0.0.jar` to
-`<server>/nestworld-modules/`, then restart. It declares the `itemJournal` capability and adds
-`item-journal.jsonl` and `server-log.jsonl` to Integrity player reports. Contract and limits:
-`docs/contracts/ItemJournal.md`.
+Copy `projects/forge/build/integrityServerModule/integrity-server-1.0.0.jar` to `<server>/nestworld-modules/`
+and restart. It replaces the Forge mod `nestworld_integrity_server` (remove it from `mods/`: Core now owns the
+`nestworld_integrity:*` channels on dedicated servers) and the former `integrity-journal` module. Capabilities:
+`commands: 2`, `listeners`, `itemJournal`, `playerReports`. Contracts: `docs/contracts/ItemJournal.md`,
+`docs/contracts/PlayerReports.md`.

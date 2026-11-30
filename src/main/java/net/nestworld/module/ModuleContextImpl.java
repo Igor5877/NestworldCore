@@ -43,14 +43,26 @@ final class ModuleContextImpl implements ModuleContext {
     static final class CommandDeclaration {
         final String name;
         final Command<CommandSourceStack> executor;
+        /** commands:2 — the module's whole tree; executors already wrapped by {@link #registerCommandTree}. */
+        final com.mojang.brigadier.tree.LiteralCommandNode<CommandSourceStack> tree;
         final AtomicBoolean live = new AtomicBoolean(true);
 
         CommandDeclaration(String name, Command<CommandSourceStack> executor) {
+            this(name, executor, null);
+        }
+
+        CommandDeclaration(String name, Command<CommandSourceStack> executor,
+                           com.mojang.brigadier.tree.LiteralCommandNode<CommandSourceStack> tree) {
             this.name = name;
             this.executor = executor;
+            this.tree = tree;
         }
 
         void bindInto(CommandDispatcher<CommandSourceStack> dispatcher) {
+            if (tree != null) {
+                dispatcher.getRoot().addChild(tree);
+                return;
+            }
             LiteralArgumentBuilder<CommandSourceStack> builder = Commands.literal(name).executes(ctx -> {
                 if (!live.get()) {
                     ctx.getSource().sendFailure(net.minecraft.network.chat.Component.literal(
@@ -144,6 +156,86 @@ final class ModuleContextImpl implements ModuleContext {
             ledger.record(preparations);
         }
         return preparations.prepare(java.util.Objects.requireNonNull(request));
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public ResourceHandle registerCommandTree(LiteralArgumentBuilder<CommandSourceStack> root) {
+        requireServerThread();
+        if (!accepting.get() || !capabilities.contains("commands")) return null;
+        java.util.Objects.requireNonNull(root);
+        String name = root.getLiteral();
+        AtomicBoolean[] liveRef = new AtomicBoolean[1];
+        // Copy the module's tree, wrapping every executor with the same guard as registerCommand.
+        java.util.function.Function<Command<CommandSourceStack>, Command<CommandSourceStack>> guard = executor -> command -> {
+            if (liveRef[0] != null && !liveRef[0].get()) {
+                command.getSource().sendFailure(net.minecraft.network.chat.Component.literal(
+                        "'" + name + "' was revoked (module resource no longer live)"));
+                return 0;
+            }
+            if (!callbacksLive.get()) {
+                command.getSource().sendFailure(net.minecraft.network.chat.Component.literal("module " + identity.id().value() + " FAILED"));
+                return 0;
+            }
+            try {
+                return executor.run(command);
+            } catch (VirtualMachineError fatal) {
+                throw fatal;
+            } catch (Throwable failure) {
+                callbacksLive.set(false);
+                callbackFailure.accept("command:" + name, failure);
+                return sneakyThrow(failure);
+            }
+        };
+        var built = (com.mojang.brigadier.tree.LiteralCommandNode<CommandSourceStack>) copyTree(root.build(), guard);
+        CommandDeclaration declaration = new CommandDeclaration(name, null, built);
+        liveRef[0] = declaration.live;
+        if (!currentDispatcherBinder.test(declaration)) {
+            declaration.live.set(false);
+            LOGGER.warn("NestWorld module {}: command tree '{}' REJECTED (name already owned)", identity, name);
+            return null;
+        }
+        declarations.add(declaration);
+        ResourceHandle handle = new ResourceHandle() {
+            private final AtomicBoolean revoked = new AtomicBoolean(false);
+            @Override public String kind() { return "command:" + name; }
+            @Override public void revoke() {
+                if (revoked.compareAndSet(false, true)) {
+                    declaration.live.set(false); // soft revoke, as for registerCommand
+                    commandReleaser.accept(declaration);
+                }
+            }
+        };
+        ledger.record(handle);
+        return handle;
+    }
+
+    private static com.mojang.brigadier.tree.CommandNode<CommandSourceStack> copyTree(
+            com.mojang.brigadier.tree.CommandNode<CommandSourceStack> node,
+            java.util.function.Function<Command<CommandSourceStack>, Command<CommandSourceStack>> guard) {
+        var builder = node.createBuilder();
+        if (node.getCommand() != null) builder.executes(guard.apply(node.getCommand()));
+        for (var child : node.getChildren()) builder.then(copyTree(child, guard));
+        return builder.build();
+    }
+
+    @Override
+    public ResourceHandle registerPlayerReports(PlayerReportSink sink, ReportClockSource clock) {
+        requireServerThread();
+        if (!accepting.get() || !capabilities.contains("playerReports")) return null;
+        java.util.Objects.requireNonNull(sink);
+        java.util.Objects.requireNonNull(clock);
+        var subscription = net.nestworld.diagnostics.reports.IntegrityReportChannels.subscribe(sink, clock, (site, failure) -> {
+            callbacksLive.set(false);
+            callbackFailure.accept(site, failure);
+        });
+        if (subscription == null) throw new IllegalStateException("another module already receives player reports");
+        ResourceHandle handle = new ResourceHandle() {
+            @Override public String kind() { return "player-reports"; }
+            @Override public void revoke() { subscription.close(); }
+        };
+        ledger.record(handle);
+        return handle;
     }
 
     @Override
