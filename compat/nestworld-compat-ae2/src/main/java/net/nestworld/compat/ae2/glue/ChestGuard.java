@@ -79,27 +79,39 @@ public final class ChestGuard {
         Thread ownerThread() { return getOwner(); }
     }
     static final LongAdder localDelegated = new LongAdder(), localServiced = new LongAdder();
-    private static final Map<Object, LocalLock> LOCAL_LOCKS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
-    private static final ThreadLocal<java.util.ArrayList<LocalLock>> SCOPE = new ThreadLocal<>();
-    private static final ThreadLocal<int[]> SCOPE_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
+    /** Guarded objects are long-lived and few (~hundreds): a lock-free map (identity semantics: these classes do not
+     *  override equals/hashCode). */
+    private static final java.util.concurrent.ConcurrentHashMap<Object, LocalLock> LOCAL_LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
+    /** One per-thread context: scope depth + locks held by the open facade scope. */
+    private static final class Ctx { int depth; java.util.ArrayList<LocalLock> held; }
+    private static final ThreadLocal<Ctx> CTX = ThreadLocal.withInitial(Ctx::new);
     static final LongAdder localLocked = new LongAdder(), localScoped = new LongAdder();
 
     /** Facade operation start (any thread): local locks taken inside are held until {@link #endScope}. */
     public static void beginScope() {
-        if (SCOPE_DEPTH.get()[0]++ == 0) SCOPE.set(new java.util.ArrayList<>(2));
+        Ctx c = CTX.get();
+        if (c.depth++ == 0 && c.held == null) c.held = new java.util.ArrayList<>(2);
     }
 
     public static void endScope() {
-        if (--SCOPE_DEPTH.get()[0] != 0) return;
-        var held = SCOPE.get();
-        SCOPE.remove();
-        if (held != null) for (int i = held.size() - 1; i >= 0; i--) held.get(i).unlock();
+        Ctx c = CTX.get();
+        if (--c.depth != 0) return;
+        var held = c.held;
+        for (int i = held.size() - 1; i >= 0; i--) held.get(i).unlock();
+        held.clear();
     }
 
     private static ReentrantLock enterLocal(Object key) {
-        LocalLock l = LOCAL_LOCKS.computeIfAbsent(key, k -> new LocalLock());
-        var scope = SCOPE.get();
+        LocalLock l = LOCAL_LOCKS.get(key);
+        if (l == null) l = LOCAL_LOCKS.computeIfAbsent(key, k -> new LocalLock());
         if (l.isHeldByCurrentThread()) return null;                 // already inside this inventory's operation
+        Ctx c = CTX.get();
+        if (l.tryLock()) {                                            // fast path: uncontended, no timing
+            if (c.depth > 0) { c.held.add(l); localScoped.increment(); return null; }
+            localLocked.increment();
+            return l;
+        }
+        var scope = c.depth > 0 ? c.held : null;
         long t0 = System.nanoTime();
         if (Ae2Compat.onMainThread()) {
             // MAIN must never block on a local lock without servicing the worker's synchronous MAIN calls: the holder may

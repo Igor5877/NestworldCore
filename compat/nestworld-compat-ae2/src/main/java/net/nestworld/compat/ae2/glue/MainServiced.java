@@ -52,6 +52,14 @@ public final class MainServiced {
             "net.oktawia.crazyae2addons.entities.RecipeFabricatorBE",
             // bereach.py: TOUCHES (external tank + structure validation setBlock) — local fallback like EntropyCradleControllerBE
             "net.oktawia.crazyae2addons.entities.ResearchUnitBE",
+            // AE2-UNPIN-001 coverage round 2 (bereach.py 2026-11-30): TOUCHES (world / neighbour) or pipe-reachable own
+            // inventory ⇒ host stays on MAIN, device ticks served on MAIN (async with asyncMainService)
+            "net.oktawia.crazyae2addons.entities.AutoBuilderBE",
+            "net.oktawia.crazyae2addons.entities.ResearchStationBE",
+            "cn.dancingsnow.neoecoae.blocks.entity.ECOIntegratedWorkingStationBlockEntity",
+            "com.glodblock.github.extendedae.common.tileentities.TileExInscriber",
+            "com.glodblock.github.extendedae.common.tileentities.TileExIOPort",
+            "appeng.blockentity.misc.ChargerBlockEntity",
             // MVP local fallback (not crafting): BE tick stays on MAIN as today, grid-side device ticks served on MAIN
             "net.lmor.botanicalextramachinery.blocks.tiles.mechanicalManaPool.BlockEntityManaPoolUltimate",
             "net.lmor.botanicalextramachinery.blocks.tiles.mechanicalManaPool.BlockEntityManaPoolAdvanced",
