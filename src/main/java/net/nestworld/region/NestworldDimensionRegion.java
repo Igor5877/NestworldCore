@@ -121,9 +121,9 @@ public final class NestworldDimensionRegion {
     private static final boolean TIMING_LOG =
             !"false".equalsIgnoreCase(System.getProperty("nestworld.timingLog", "true"));
     private static final int TIMING_LOG_INTERVAL = 200;
-    private final long[] phaseNanos = new long[6];
+    private final long[] phaseNanos = new long[NESTWORLD_PHASE_COUNT];
     private int timedTicks = 0;
-    private final long[] phaseNanosCumulative = new long[6];
+    private final long[] phaseNanosCumulative = new long[NESTWORLD_PHASE_COUNT];
     private long timedTicksCumulative = 0;
 
     // Self-test driven by env var NESTWORLD_AUTOSPLIT=<tick>: forces a split at
@@ -1066,11 +1066,17 @@ public final class NestworldDimensionRegion {
     // Per-tick entry point
     // -----------------------------------------------------------------------
 
+    // TICKPHASE-SPLIT-001 (2026-11-30): "entityXfer" used to time t2..t3, which also contained the MAIN player tick,
+    // pinned entities on MAIN and predictive generation. It now covers checkAndReassign only; the other three are
+    // separate phases APPENDED after the original six (indices 0-5 and their names unchanged for parsers).
     private static final String[] NESTWORLD_PHASE_NAMES =
-            {"vanilla(+3-pool-phases)", "signals", "entityXfer", "regionPool(entity)", "ghostZones+tracker", "splitMerge"};
+            {"vanilla(+3-pool-phases)", "signals", "entityXfer", "regionPool(entity)", "ghostZones+tracker", "splitMerge",
+             "playerTick", "pinnedEntities", "predictiveGen"};
+    private static final int NESTWORLD_PHASE_COUNT = 9;
 
-    private void nestworldLogSpike(long tickWallNanos, long t0, long t1, long t2, long t3, long t4, long t5, long t6) {
-        long[] phaseNs = {t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4, t6 - t5};
+    private void nestworldLogSpike(long tickWallNanos, long t0, long t1, long t2, long t2x, long t2p, long t2q, long t3,
+            long t4, long t5, long t6) {
+        long[] phaseNs = {t1 - t0, t2 - t1, t2x - t2, t4 - t3, t5 - t4, t6 - t5, t2p - t2x, t2q - t2p, t3 - t2q};
         int dominant = 0;
         for (int i = 1; i < phaseNs.length; i++) if (phaseNs[i] > phaseNs[dominant]) dominant = i;
         double tickWallMs = tickWallNanos / 1e6;
@@ -1088,6 +1094,11 @@ public final class NestworldDimensionRegion {
             line += String.format("  [preChunkSource=%.1fms chunkSource=%.1fms blockEvents=%.1fms entitiesAndBE=%.1fms entityMgmt=%.1fms]",
                     sub[0] / 1e6, sub[1] / 1e6, sub[2] / 1e6, sub[3] / 1e6, sub[4] / 1e6);
         }
+        // TICKPHASE-SPLIT-001: full per-phase breakdown, appended (existing prefix unchanged for grep/cut parsers).
+        line += String.format("  phases[vanilla=%.1f signals=%.1f entityXfer=%.1f playerTick=%.1f pinnedEntities=%.1f"
+                        + " predictiveGen=%.1f regionPool=%.1f ghostZones=%.1f splitMerge=%.1f]",
+                phaseNs[0] / 1e6, phaseNs[1] / 1e6, phaseNs[2] / 1e6, phaseNs[6] / 1e6, phaseNs[7] / 1e6,
+                phaseNs[8] / 1e6, phaseNs[3] / 1e6, phaseNs[4] / 1e6, phaseNs[5] / 1e6);
         LOGGER.warn("NestWorld tick spike: {}", line);
         try {
             java.nio.file.Files.writeString(java.nio.file.Path.of("spark-spikes.txt"),
@@ -1131,7 +1142,7 @@ public final class NestworldDimensionRegion {
         double totalMs = 0;
         for (long v : phaseNanosCumulative) totalMs += v / 1e6;
         java.util.List<TickPhaseEntry> out = new java.util.ArrayList<>();
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < NESTWORLD_PHASE_COUNT; i++) {
             double avgMs = phaseNanosCumulative[i] / 1e6 / timedTicksCumulative;
             double pct = totalMs > 0 ? (phaseNanosCumulative[i] / 1e6) / totalMs * 100.0 : 0.0;
             out.add(new TickPhaseEntry(NESTWORLD_PHASE_NAMES[i], avgMs, pct));
@@ -1150,7 +1161,7 @@ public final class NestworldDimensionRegion {
         StringBuilder sb = new StringBuilder(String.format(
                 "NW tick phases [%s] (cumulative since boot, %,d ticks, avg tick_wall=%.3fms):%n",
                 key.location(), timedTicksCumulative, totalMs / n));
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < NESTWORLD_PHASE_COUNT; i++) {
             double avgMs = phaseNanosCumulative[i] / 1e6 / n;
             double pct = totalMs > 0 ? (phaseNanosCumulative[i] / 1e6) / totalMs * 100.0 : 0.0;
             sb.append(String.format("  %-24s avg=%.4fms (%.1f%%)%n", NESTWORLD_PHASE_NAMES[i], avgMs, pct));
@@ -1211,6 +1222,7 @@ public final class NestworldDimensionRegion {
 
         // 3. Reassign entities that moved between regions
         entityTransfer.checkAndReassign();
+        long t2x = System.nanoTime();   // TICKPHASE-SPLIT-001: end of entityXfer proper
 
         // 3b. Tick players on the main thread — their state is shared with the
         // network thread, so region-thread ticking races on position and causes
@@ -1269,8 +1281,10 @@ public final class NestworldDimensionRegion {
         if (playerTickBuckets != null) {
             pool.runWorkRound(playerTickBuckets, RegionPhase.PLAYER_TICK_EXPERIMENT);
         }
+        long t2p = System.nanoTime();   // TICKPHASE-SPLIT-001: end of playerTick
         // 3c. Tick pinned entity types on the main thread (mod-compat escape hatch).
         if (!pins.isEmpty()) tickPinnedEntitiesOnMain(pins);
+        long t2q = System.nanoTime();   // TICKPHASE-SPLIT-001: end of pinnedEntities
 
         // 3d. Predictive frontier: request generation of chunks ahead of moving players.
         predictiveGen.tick(level);
@@ -1318,16 +1332,22 @@ public final class NestworldDimensionRegion {
 
         phaseNanos[0] += t1 - t0;
         phaseNanos[1] += t2 - t1;
-        phaseNanos[2] += t3 - t2;
+        phaseNanos[2] += t2x - t2;
         phaseNanos[3] += t4 - t3;
         phaseNanos[4] += t5 - t4;
         phaseNanos[5] += t6 - t5;
+        phaseNanos[6] += t2p - t2x;
+        phaseNanos[7] += t2q - t2p;
+        phaseNanos[8] += t3 - t2q;
         phaseNanosCumulative[0] += t1 - t0;
         phaseNanosCumulative[1] += t2 - t1;
-        phaseNanosCumulative[2] += t3 - t2;
+        phaseNanosCumulative[2] += t2x - t2;
         phaseNanosCumulative[3] += t4 - t3;
         phaseNanosCumulative[4] += t5 - t4;
         phaseNanosCumulative[5] += t6 - t5;
+        phaseNanosCumulative[6] += t2p - t2x;
+        phaseNanosCumulative[7] += t2q - t2p;
+        phaseNanosCumulative[8] += t3 - t2q;
         timedTicksCumulative++;
 
         // 2026-09-03 live redstone-desync investigation: every-tick (not averaged) block-state
@@ -1340,14 +1360,18 @@ public final class NestworldDimensionRegion {
         }
         if (++timedTicks >= TIMING_LOG_INTERVAL) {
             if (TIMING_LOG) {
-                LOGGER.info("[{}] Tick phases avg ms over {} ticks: vanilla={} signals={} entityXfer={} regionPool={} ghostZones={} splitMerge={}",
+                LOGGER.info("[{}] Tick phases avg ms over {} ticks: vanilla={} signals={} entityXfer={} regionPool={} ghostZones={} splitMerge={}"
+                                + " playerTick={} pinnedEntities={} predictiveGen={}",
                         key.location(), timedTicks,
                         String.format("%.2f", phaseNanos[0] / 1e6 / timedTicks),
                         String.format("%.2f", phaseNanos[1] / 1e6 / timedTicks),
                         String.format("%.2f", phaseNanos[2] / 1e6 / timedTicks),
                         String.format("%.2f", phaseNanos[3] / 1e6 / timedTicks),
                         String.format("%.2f", phaseNanos[4] / 1e6 / timedTicks),
-                        String.format("%.2f", phaseNanos[5] / 1e6 / timedTicks));
+                        String.format("%.2f", phaseNanos[5] / 1e6 / timedTicks),
+                        String.format("%.2f", phaseNanos[6] / 1e6 / timedTicks),
+                        String.format("%.2f", phaseNanos[7] / 1e6 / timedTicks),
+                        String.format("%.2f", phaseNanos[8] / 1e6 / timedTicks));
             }
             java.util.Arrays.fill(phaseNanos, 0L);
             timedTicks = 0;
@@ -1372,7 +1396,7 @@ public final class NestworldDimensionRegion {
 
         if (NestworldTuning.SPIKE_LOG_THRESHOLD_NANOS > 0
                 && nestworldTickWallNanos >= NestworldTuning.SPIKE_LOG_THRESHOLD_NANOS) {
-            nestworldLogSpike(nestworldTickWallNanos, t0, t1, t2, t3, t4, t5, t6);
+            nestworldLogSpike(nestworldTickWallNanos, t0, t1, t2, t2x, t2p, t2q, t3, t4, t5, t6);
         }
     }
 
