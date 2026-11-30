@@ -242,6 +242,21 @@ public final class SpawnerBiomeFast implements BiomeManager.NoiseBiomeSource {
                 if (firstMismatch == null) firstMismatch = pos[i] + " fast=" + describe(f1) + "/" + describe(f2) + " stock=" + describe(s);
             }
         }
+        // production path: enter/getBiome/exit exactly as spawnCategoryForPosition does (flag, verify mode, auto-disable)
+        long prodCompared = 0, prodMismatches = 0;
+        for (int i = 0; i < n; i++) {
+            SpawnerBiomeFast ctx = enter(level, owner[i]);
+            Holder<Biome> p1, p2;
+            try {
+                p1 = getBiome(level, pos[i]);
+                p2 = getBiome(level, pos[i]);
+            } finally {
+                exit(ctx);
+            }
+            Holder<Biome> s = level.getBiome(pos[i]);
+            prodCompared += 2;
+            if (p1 != s || p2 != s) prodMismatches++;
+        }
         long sink = 0;
         long[] stockPair = new long[3], fastPair = new long[3], stockOne = new long[3], fastOne = new long[3];
         for (int round = 0; round < 3; round++) {
@@ -263,7 +278,8 @@ public final class SpawnerBiomeFast implements BiomeManager.NoiseBiomeSource {
                         + "stockPair=%.1f fastPair=%.1f (%.2fx) stockSingle=%.1f fastSingle=%.1f (%.2fx) | chunkDirect=%d levelFallback=%d | sink=%d",
                 level.dimension().location(), chunks.size(), n, compared, mismatches,
                 firstMismatch == null ? "" : " first=" + firstMismatch,
-                sp, fp, sp / fp, so, fo, so / fo, c.chunkDirectL, c.levelFallbackL, sink & 1);
+                sp, fp, sp / fp, so, fo, so / fo, c.chunkDirectL, c.levelFallbackL, sink & 1)
+                + String.format(" | prodPath compared=%d mismatches=%d | %s", prodCompared, prodMismatches, status());
         LOGGER.info(r);
         return r;
     }
