@@ -5,13 +5,14 @@ import java.util.Set;
 
 /** Versioned public surface implemented by Core and consumed by external module jars. */
 public final class ModuleSpi {
-    public static final String VERSION = "1.0";
+    public static final String VERSION = "1.1";
     private static final Map<String, Integer> CAPABILITIES = Map.of(
             "commands", 1,
             "listeners", 1,
             "loginBudget", 1,
             "chunkPreparation", 1,
-            "syncData", 1
+            "syncData", 1,
+            "itemJournal", 1
     );
 
     private ModuleSpi() {}

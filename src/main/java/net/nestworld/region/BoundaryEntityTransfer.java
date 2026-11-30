@@ -138,6 +138,7 @@ public class BoundaryEntityTransfer {
             for (RegionMessage<?> msg : region.nestworldDrainMailbox(RegionMessage.Type.ENTITY_TRANSFER)) {
                 region.addEntity((UUID) msg.payload());
                 MailboxAudit.recordApplied(msg.auditId(), region, RegionMessage.Type.ENTITY_TRANSFER);
+                net.nestworld.diagnostics.journal.JournalHooks.itemTransferApplied(msg.auditId(), region.getId());
             }
         }
     }
@@ -236,8 +237,12 @@ public class BoundaryEntityTransfer {
         // Applied at the end of checkAndReassign() via nestworldDrainMailbox(), still this
         // same tick — see the Stage 4 decision doc for why timing is unchanged for now.
         if (currentOwner != null) currentOwner.removeEntity(uuid);
-        correctRegion.nestworldPostMessage(RegionMessage.entityTransfer(
-                currentOwner, correctRegion, level.getServer().getTickCount(), uuid));
+        RegionMessage<UUID> nestworldTransfer = RegionMessage.entityTransfer(
+                currentOwner, correctRegion, level.getServer().getTickCount(), uuid);
+        correctRegion.nestworldPostMessage(nestworldTransfer);
+        // Item journal (ITEM-JOURNAL-001 stage B): read-only, ItemEntity only.
+        net.nestworld.diagnostics.journal.JournalHooks.itemTransferSent(entity, nestworldTransfer.auditId(),
+                currentOwner != null ? currentOwner.getId() : "none", correctRegion.getId());
 
         LOGGER.debug("Entity {} moved from {} to {}", uuid,
                 currentOwner != null ? currentOwner.getId() : "none", correctRegion.getId());

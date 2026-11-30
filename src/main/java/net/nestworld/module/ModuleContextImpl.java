@@ -147,6 +147,25 @@ final class ModuleContextImpl implements ModuleContext {
     }
 
     @Override
+    public ResourceHandle subscribeItemJournal(ItemJournalSink sink, ReportExporter exporter) {
+        requireServerThread();
+        if (!accepting.get() || !capabilities.contains("itemJournal")) return null;
+        java.util.Objects.requireNonNull(sink);
+        java.util.Objects.requireNonNull(exporter);
+        var tap = net.nestworld.diagnostics.journal.JournalTap.open(server, sink, exporter, (site, failure) -> {
+            callbacksLive.set(false);
+            callbackFailure.accept(site, failure);
+        });
+        if (tap == null) throw new IllegalStateException("another module already holds the item journal");
+        ResourceHandle handle = new ResourceHandle() {
+            @Override public String kind() { return "item-journal"; }
+            @Override public void revoke() { tap.close(); }
+        };
+        ledger.record(handle);
+        return handle;
+    }
+
+    @Override
     public SyncDataSnapshot snapshotSyncData() {
         requireServerThread();
         if (!accepting.get()) throw new IllegalStateException("module context revoked");

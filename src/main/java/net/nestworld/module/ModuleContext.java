@@ -97,4 +97,13 @@ public interface ModuleContext {
      *  (confirmed: {@code CommandNode} has {@code addChild}, no {@code removeChild}/
      *  {@code removeCommand}). */
     ResourceHandle registerCommand(String name, Command<CommandSourceStack> executor);
+
+    /**
+     * Capability {@code itemJournal} (SPI 1.1). Starts Core's read-only item journal observers and
+     * delivers copies to {@code sink} on Core's delivery thread; {@code exporter} is called when a
+     * player report is saved. At most one subscription per server; returns null after quiesce or
+     * when the capability is not declared. Revoking stops all observers. See
+     * {@code docs/contracts/ItemJournal.md}.
+     */
+    default ResourceHandle subscribeItemJournal(ItemJournalSink sink, ReportExporter exporter) { return null; }
 }

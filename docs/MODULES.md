@@ -32,3 +32,16 @@ Copy `projects/forge/build/fastTransitionModule/fast-transition-1.0.0.jar` to
 `<server>/nestworld-modules/fast-transition-1.0.0.jar`, then restart the server. The module is absent
 when the JAR is absent. Use `-Dnestworld.modules.external=false` to disable all external module
 discovery for one server lifetime, or `-Dnestworld.modules.dir=/absolute/path` to override the folder.
+
+## Integrity Journal
+
+Build the module JAR (pure Java over SPI 1.1, no reobfuscation):
+
+```bash
+./gradlew :integrity-journal-module:jar
+```
+
+Copy `modules/integrity-journal/build/libs/integrity-journal-1.0.0.jar` to
+`<server>/nestworld-modules/`, then restart. It declares the `itemJournal` capability and adds
+`item-journal.jsonl` and `server-log.jsonl` to Integrity player reports. Contract and limits:
+`docs/contracts/ItemJournal.md`.

@@ -260,6 +260,41 @@
                       }
                    } else {
                       ServerGamePacketListenerImpl.this.m_9942_(Component.m_237115_("multiplayer.disconnect.invalid_entity_attacked"));
+@@ -1519,15 +_,24 @@
+ 
+    public void m_5914_(ServerboundContainerClickPacket p_9856_) {
+       PacketUtils.m_131359_(p_9856_, this, this.f_9743_.m_284548_());
++      // NestWorld (ITEM-JOURNAL-001 stage B): read-only transaction bounds for the item journal.
++      String nestworldJournalTx = net.nestworld.diagnostics.journal.JournalHooks.clickStart(this.f_9743_, p_9856_.m_133959_(),
++            p_9856_.m_182741_(), p_9856_.m_133962_(), p_9856_.m_133963_(), p_9856_.m_133966_().name(),
++            p_9856_.m_182741_() != this.f_9743_.f_36096_.m_182424_());
++      try {
+       this.f_9743_.m_9243_();
++      if (this.f_9743_.f_36096_.f_38840_ != p_9856_.m_133959_()) net.nestworld.diagnostics.journal.JournalHooks.clickOutcome("REJECTED_CONTAINER");
+       if (this.f_9743_.f_36096_.f_38840_ == p_9856_.m_133959_()) {
+          if (this.f_9743_.m_5833_()) {
++            net.nestworld.diagnostics.journal.JournalHooks.clickOutcome("SPECTATOR");
+             this.f_9743_.f_36096_.m_150429_();
+          } else if (!this.f_9743_.f_36096_.m_6875_(this.f_9743_)) {
++            net.nestworld.diagnostics.journal.JournalHooks.clickOutcome("INVALID_MENU");
+             f_9744_.debug("Player {} interacted with invalid menu {}", this.f_9743_, this.f_9743_.f_36096_);
+          } else {
+             int i = p_9856_.m_133962_();
+             if (!this.f_9743_.f_36096_.m_207775_(i)) {
++               net.nestworld.diagnostics.journal.JournalHooks.clickOutcome("INVALID_SLOT");
+                f_9744_.debug("Player {} clicked invalid slot index: {}, available slots: {}", this.f_9743_.m_7755_(), i, this.f_9743_.f_36096_.f_38839_.size());
+             } else {
+                boolean flag = p_9856_.m_182741_() != this.f_9743_.f_36096_.m_182424_();
+@@ -1549,6 +_,9 @@
+             }
+          }
+       }
++      } finally {
++         net.nestworld.diagnostics.journal.JournalHooks.clickEnd(nestworldJournalTx);
++      }
+    }
+ 
+    public void m_7191_(ServerboundPlaceRecipePacket p_9882_) {
 @@ -1659,6 +_,7 @@
     }
  

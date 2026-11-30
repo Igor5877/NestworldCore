@@ -2336,6 +2336,9 @@ project(':module-spi') {
         include 'net/nestworld/module/ContentGeneration.java'
         include 'net/nestworld/module/SyncDataSnapshot.java'
         include 'net/nestworld/module/ModuleSpi.java'
+        include 'net/nestworld/module/ItemJournalEvent.java'
+        include 'net/nestworld/module/ItemJournalSink.java'
+        include 'net/nestworld/module/ReportExporter.java'
     }
 
     dependencies {
@@ -2373,6 +2376,36 @@ project(':fast-transition-module') {
 
     tasks.named('jar', Jar) {
         archiveFileName = 'fast-transition-mcp.jar'
+    }
+}
+
+// Integrity journal module: pure Java over the SPI (no Minecraft types), so the same jar runs on
+// SRG and MCP servers without reobfuscation. The descriptor declares "srg" for production servers.
+project(':integrity-journal-module') {
+    apply plugin: 'java-library'
+    group = 'dev.nestworld'
+    version = '1.0.0'
+
+    java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+    dependencies {
+        compileOnly project(':module-spi')
+        compileOnly 'com.google.code.gson:gson:2.10.1'
+        compileOnly 'org.slf4j:slf4j-api:2.0.9'
+        testImplementation project(':module-spi')
+        testImplementation 'com.google.code.gson:gson:2.10.1'
+        testImplementation 'org.slf4j:slf4j-api:2.0.9'
+    }
+
+    tasks.named('jar', Jar) {
+        archiveFileName = 'integrity-journal-1.0.0.jar'
+    }
+
+    // Plain-Java smoke test without JUnit: java -cp ... dev.nestworld.integrityjournal.ReportWriterSmoke
+    tasks.register('journalSmoke', JavaExec) {
+        dependsOn 'testClasses'
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = 'dev.nestworld.integrityjournal.ReportWriterSmoke'
     }
 }
 
