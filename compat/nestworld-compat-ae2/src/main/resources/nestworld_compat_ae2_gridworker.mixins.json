@@ -23,7 +23,6 @@
     "InterfaceInvGuardMixin",
     "GenericStackItemStorageAccessor",
     "ItemHandlerBatchLockMixin",
-    "StorageBusLateNeighbourMixin",
     "GenericStackInvLockFieldMixin",
     "InterfaceConfigInvGuardMixin",
     "AppFluxDistributeMainServiceMixin",

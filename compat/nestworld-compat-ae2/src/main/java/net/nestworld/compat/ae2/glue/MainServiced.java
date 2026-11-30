@@ -114,6 +114,7 @@ public final class MainServiced {
     public static boolean part(Object part) {
         if (part == null) return false;
         if (STICKY.contains(part)) return true;
+        if (LateNeighbours.mainServiced(part)) return true;   // AE2-UNPIN-001 LATE-STORAGE-BUS: target chunk below FULL
         if (interfaceWithCraftingCard(part)) return true;
         if (PARTS.contains(part.getClass().getName())) return true;
         return part instanceof IOBusPart bus && BusTransit.manages(bus) && unsupportedConfig(bus);

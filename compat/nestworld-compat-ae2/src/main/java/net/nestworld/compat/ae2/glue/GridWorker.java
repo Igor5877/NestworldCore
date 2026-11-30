@@ -362,8 +362,16 @@ public final class GridWorker {
         var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
         int tick = server == null ? 0 : server.getTickCount();
         sweep(h, tick);
+        String late = LateNeighbours.recheck(grid);   // AE2-UNPIN-001 LATE-STORAGE-BUS: a target chunk is FULL again
+        if (late != null) GridOwnership.invalidate(grid);
         GridOwnership.Participants p = GridOwnership.participants(grid, tick);
         Owned o = OWNED.computeIfAbsent(grid, g -> new Owned());
+        if (late != null && p.refusal() == null) {
+            // this phase runs B; the recomputed set (target now classified) is claimed afresh below on the next call
+            if (o.claimed != null) { releaseAll(h, o.claimed); o.claimed = null; o.requestedAtEpoch = Long.MAX_VALUE; }
+            if (o.promoted) { o.demotePending = true; o.demoteReason = "refusal nodes=" + grid.size() + ": " + late; }
+            return false;
+        }
         if (p.refusal() != null) {
             if (o.claimed != null) { releaseAll(h, o.claimed); o.claimed = null; o.requestedAtEpoch = Long.MAX_VALUE; }
             if (o.promoted) { o.demotePending = true; o.demoteReason = "refusal nodes=" + grid.size() + ": " + p.refusal(); }

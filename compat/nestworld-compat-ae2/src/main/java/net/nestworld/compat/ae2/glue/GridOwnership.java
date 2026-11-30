@@ -135,7 +135,7 @@ final class GridOwnership {
                     }
                     // AE2-UNPIN-001 LATE-STORAGE-BUS (flag): a storage bus holding NullInventory touches nothing until its target
                     // chunk ticks; that transition is guarded at runtime (LateNeighbours)
-                    if (up instanceof appeng.parts.storagebus.StorageBusPart lsb && LateNeighbours.accept(lsb)) continue;
+                    if (up instanceof appeng.parts.storagebus.StorageBusPart lsb && LateNeighbours.accept(lsb, level, np)) continue;
                     unloadedNeighbourRefusals.increment();
                     lastUnloadedNeighbourPart = up.getClass().getName();
                     return refuse("neighbour chunk not loaded at " + level.dimension().location() + " " + np.toShortString()
@@ -323,6 +323,9 @@ final class GridOwnership {
         var k = BlockEntityType.getKey(be.getType());
         return k == null ? null : k.toString();
     }
+
+    /** MAIN: drop the cached participant set (LATE-STORAGE-BUS: a target chunk became FULL again). */
+    static void invalidate(Grid grid) { CACHE.remove(grid); }
 
     static String status() {
         return "ownership participants: computed=" + computed.sum() + " refused=" + refused.sum() + " lastRefusal=" + lastRefusal
