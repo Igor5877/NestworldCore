@@ -16,7 +16,8 @@
     "MEInventoryHandlerListMemoAccessor",
     "DelegatingMEInventoryListMemoAccessor",
     "CraftCalcCensusMixin",
-    "CraftCalcDedupeMixin"
+    "CraftCalcDedupeMixin",
+    "IfaceFlowCensusMixin"
   ],
   "injectors": {
     "defaultRequire": 1
