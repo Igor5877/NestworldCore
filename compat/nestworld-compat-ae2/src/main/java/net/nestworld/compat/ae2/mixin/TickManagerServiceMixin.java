@@ -185,7 +185,12 @@ public abstract class TickManagerServiceMixin implements NwTickManager {
             mod = KERNEL.suspendedUnchecked(Specs.grid(nw$grid), () -> {
                 // AE2-GRID-DOMAIN-MVP-001: a MAIN-serviced device's tick is one synchronous MAIN call (worker parks)
                 TickRateModulation res;
-                if (net.nestworld.compat.ae2.glue.GridWorker.isWorkerThread()
+                if (net.nestworld.compat.ae2.glue.AsyncMainDevices.ON
+                        && net.nestworld.compat.ae2.glue.GridWorker.isWorkerThread() && nw$grid != null
+                        && net.nestworld.compat.ae2.glue.MainServiced.device(tt.getNode())) {
+                    // AE2-UNPIN-001 (owner option B): queued for MAIN, the worker does not wait
+                    res = net.nestworld.compat.ae2.glue.AsyncMainDevices.defer(nw$grid, self, tt, diff);
+                } else if (net.nestworld.compat.ae2.glue.GridWorker.isWorkerThread()
                         && net.nestworld.compat.ae2.glue.MainServiced.device(tt.getNode())) {
                     try {
                         res = net.nestworld.compat.ae2.glue.MainService.call(

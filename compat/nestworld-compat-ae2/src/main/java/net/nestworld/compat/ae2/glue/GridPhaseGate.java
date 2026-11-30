@@ -147,7 +147,11 @@ public final class GridPhaseGate {
 
     private static List<Grid> acquireOuter(Supplier<List<Grid>> affected) {
         boolean main = Ae2Compat.onMainThread();
-        if (main) GridWorker.awaitAll();      // AE2-GRID-DOMAIN-001: MAIN topology never overtakes a queued grid phase
+        // AE2-GRID-DOMAIN-001: MAIN topology never overtakes a queued grid phase — except inside an AE2-UNPIN-001 async device
+        // tick: MAIN then holds P(G) and the worker may be blocked on exactly that P (awaitAll would deadlock); the other
+        // affected grids are taken by tryLock below (holding a P ⇒ never block for another)
+        if (main && !AsyncMainDevices.inRun()) GridWorker.awaitAll();
+        else if (main) AsyncMainDevices.asyncTopology.increment();
         long start = System.nanoTime();
         boolean warned = false;
         for (int attempt = 0; ; attempt++) {

@@ -14,7 +14,9 @@
     "CompositeStorageListMemoMixin",
     "BasicCellInventoryListMemoMixin",
     "MEInventoryHandlerListMemoAccessor",
-    "DelegatingMEInventoryListMemoAccessor"
+    "DelegatingMEInventoryListMemoAccessor",
+    "CraftCalcCensusMixin",
+    "CraftCalcDedupeMixin"
   ],
   "injectors": {
     "defaultRequire": 1

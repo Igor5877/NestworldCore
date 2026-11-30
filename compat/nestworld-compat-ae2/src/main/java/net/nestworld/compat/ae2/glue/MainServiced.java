@@ -45,6 +45,13 @@ public final class MainServiced {
             "thelm.packagedexcrafting.integration.appeng.blockentity.AEUltimateCrafterBlockEntity",
             "thelm.packagedavaritia.integration.appeng.blockentity.AENetherCrafterBlockEntity",
             "com.edgemq.bmaddon.blockentity.BloodAltarAssemblerBlockEntity",
+            // AE2-UNPIN-001 stage 2 (2026-11-30, grid #1 live census): same Packaged crafter family as the AE*Crafter
+            // hosts above (IInWorldGridNodeHost over the base crafter BE) + crazyae2addons grid-ticked fabricator
+            "thelm.packagedavaritia.integration.appeng.blockentity.AEEndCrafterBlockEntity",
+            "thelm.packagedexexcrafting.integration.appeng.blockentity.AEEpicCrafterBlockEntity",
+            "net.oktawia.crazyae2addons.entities.RecipeFabricatorBE",
+            // bereach.py: TOUCHES (external tank + structure validation setBlock) — local fallback like EntropyCradleControllerBE
+            "net.oktawia.crazyae2addons.entities.ResearchUnitBE",
             // MVP local fallback (not crafting): BE tick stays on MAIN as today, grid-side device ticks served on MAIN
             "net.lmor.botanicalextramachinery.blocks.tiles.mechanicalManaPool.BlockEntityManaPoolUltimate",
             "net.lmor.botanicalextramachinery.blocks.tiles.mechanicalManaPool.BlockEntityManaPoolAdvanced",
@@ -61,7 +68,11 @@ public final class MainServiced {
             "com.glodblock.github.extendedae.common.parts.PartExPatternProvider",
             // AdvancedAE overrides doBusWork (not the audited AE2 path): MVP local fallback, whole bus op on MAIN
             "net.pedroksl.advanced_ae.common.parts.ImportExportBusPart",
-            "net.pedroksl.advanced_ae.common.parts.StockExportBusPart");
+            "net.pedroksl.advanced_ae.common.parts.StockExportBusPart",
+            // AE2-UNPIN-001 stage 2: AdvancedAE pattern provider parts (own AdvPatternProviderLogic) — device tick on MAIN
+            // like the AE2 / ExtendedAE provider parts; CPU pushPattern is MAIN-serviced for every provider already
+            "net.pedroksl.advanced_ae.common.parts.AdvPatternProviderPart",
+            "net.pedroksl.advanced_ae.common.parts.SmallAdvPatternProviderPart");
     // NOT here: me.ramidzkh.mekae2 ChemicalP2PTunnelPart — P2P forwarding runs synchronously on the PUSHING caller's
     // thread (ingress), not as a device tick; MAIN service of device ticks would not cover it (stays a blocker).
 

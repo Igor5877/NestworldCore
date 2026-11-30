@@ -642,7 +642,7 @@ public final class BusTransit {
         LongAdder why = configIneligible(bus);
         // MVP-001: a device served on MAIN for the parked worker ⇒ AE2's own inline path (MAIN legitimately owns the
         // pinned neighbours, the grid is delegated) — never a second transit hop from MAIN
-        if (why == null && MainService.delegatedFor(grid)) why = C.inlineMainServiced;
+        if (why == null && (MainService.delegatedFor(grid) || AsyncMainDevices.runningFor(grid))) why = C.inlineMainServiced;
         ServerLevel level = bus.getLevel() instanceof ServerLevel l ? l : null;
         String nType = null;
         BlockPos hostPos = null;
@@ -677,7 +677,7 @@ public final class BusTransit {
                 }
             }
         }
-        if (why != null && gs.workerOwned && MainService.delegatedFor(grid)) {
+        if (why != null && gs.workerOwned && (MainService.delegatedFor(grid) || AsyncMainDevices.runningFor(grid))) {
             // MVP-001: a MAIN-serviced device (unsupported config / foreign-pull host) on MAIN acting for the parked
             // worker: AE2's own inline path with MAIN's neighbours — legitimate, counted as inline below
         } else if (why != null && gs.workerOwned && why != C.inlineNoNeighbourBe && why != C.inlineOwnedNeighbour) {

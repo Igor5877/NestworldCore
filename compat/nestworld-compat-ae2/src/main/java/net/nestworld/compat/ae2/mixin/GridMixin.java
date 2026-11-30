@@ -73,6 +73,7 @@ public abstract class GridMixin implements NwGrid {
     @WrapMethod(method = "onServerStartTick")
     private void nw$serverStart(Operation<Void> op) {
         Grid self = (Grid) (Object) this;
+        net.nestworld.compat.ae2.glue.AsyncMainDevices.drainOnMain();   // AE2-UNPIN-001: MAIN service point
         if (nw$startOnWorker(self, () -> op.call())) return;
         net.nestworld.compat.ae2.glue.GridWorker.awaitAll();   // AE2-GRID-DOMAIN-001: previous tick's phases first
         GridPhaseGate.phase(self, false, () -> op.call());
@@ -81,6 +82,7 @@ public abstract class GridMixin implements NwGrid {
     @WrapMethod(method = "onLevelStartTick")
     private void nw$levelStart(Level level, Operation<Void> op) {
         Grid self = (Grid) (Object) this;
+        net.nestworld.compat.ae2.glue.AsyncMainDevices.drainOnMain();   // AE2-UNPIN-001: MAIN service point
         if (nw$startOnWorker(self, () -> op.call(level))) return;
         net.nestworld.compat.ae2.glue.GridWorker.awaitAll();
         GridPhaseGate.phase(self, false, () -> op.call(level));
@@ -105,6 +107,7 @@ public abstract class GridMixin implements NwGrid {
     @WrapMethod(method = "onLevelEndTick")
     private void nw$levelEnd(Level level, Operation<Void> op) {
         Grid self = (Grid) (Object) this;
+        net.nestworld.compat.ae2.glue.AsyncMainDevices.drainOnMain();   // AE2-UNPIN-001: MAIN service point
         Runnable body = () -> {
             long t0 = GridCensus.on ? System.nanoTime() : 0;
             boolean worker = net.nestworld.compat.ae2.glue.GridWorker.isWorkerThread();

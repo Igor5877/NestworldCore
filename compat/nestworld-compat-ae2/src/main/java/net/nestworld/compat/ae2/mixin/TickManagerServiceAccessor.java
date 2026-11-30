@@ -17,4 +17,11 @@ public interface TickManagerServiceAccessor {
 
     @Accessor("upcomingTicks")
     Map<Level, PriorityQueue<TickTracker>> nw$upcomingTicks();
+
+    /** AE2-UNPIN-001: tickQueue sets it around every device tick; the async MAIN service does the same. */
+    @Accessor("currentlyTicking")
+    void nw$setCurrentlyTicking(IGridNode node);
+
+    @Accessor("currentlyTicking")
+    IGridNode nw$currentlyTicking();
 }

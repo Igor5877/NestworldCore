@@ -66,8 +66,13 @@ final class GridOwnership {
             "SuperAssemblerMatrixFrameBlockEntity",
             // whole onTick (neighbour random ticks + own storedPower) hops to MAIN: GrowthAcceleratorMainHopMixin
             // (same thread as before model A; the domain thread never touches the world for it)
-            "GrowthAcceleratorBlockEntity");
+            "GrowthAcceleratorBlockEntity",
+            // AE2-UNPIN-001 stage 2 (bereach.py 2026-11-30): NO-TOUCH — crazyae2addons research-unit frame (node + controller
+            // ref only); AE2 energy acceptor (no neighbour access; its FE ingress is the audited energy domain)
+            "ResearchUnitFrameBE", "EnergyAcceptorBlockEntity");
     static volatile String lastRefusal = "-";
+    static final Set<String> TEST_ONLY_COVERED = Set.of(System.getProperty("nestworld.compatAe2.unpinTestCoveredTypes", "")
+            .split(",")).stream().filter(x -> !x.isBlank()).collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private GridOwnership() {}
 
@@ -157,13 +162,18 @@ final class GridOwnership {
                 // of the hot grid ⇒ serialised by P(G) for EVERY accessor (ChestGuard) ⇒ covered
                 if ((part instanceof appeng.parts.storagebus.StorageBusPart || part.getClass().getName()
                         .equals("net.pedroksl.advanced_ae.common.parts.AdvancedIOBusPart")) && grid.size() >= ChestGuard.MIN_NODES
-                        && nb.getClass().getName().startsWith("net.p3pp3rf1y.sophisticatedstorage.")) {
+                        && (nb.getClass().getName().startsWith("net.p3pp3rf1y.sophisticatedstorage.")
+                            // AE2-UNPIN-001 stage 2: placed backpack — same sophisticatedcore InventoryHandler (guarded)
+                            || nb.getClass().getName().equals("net.p3pp3rf1y.sophisticatedbackpacks.backpack.BackpackBlockEntity"))) {
                     Object wrapper = sophisticatedWrapper(nb);
                     if (wrapper != null) {
                         if (part instanceof appeng.parts.storagebus.StorageBusPart sb) ChestGuard.register(wrapper, sb);
                         if (ChestGuard.isGuarded(wrapper)) { chestGuarded++; continue; }
                     }
                 }
+                // AE2-UNPIN-001 TEST-ONLY (rig benchmark, never on live): treat these class-2 target types as covered so the
+                // B→A gain of the hot grid can be measured before the real adapter exists. Default empty.
+                if (TEST_ONLY_COVERED.contains(type)) { transitCovered++; continue; }
                 if (part instanceof appeng.parts.automation.IOBusPart bus && BusTransit.transitSafe(bus, type)) {
                     transitCovered++;                            // class 2 via transit: NOT claimed, owner executes
                     continue;

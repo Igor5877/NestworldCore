@@ -10,4 +10,8 @@ import org.spongepowered.asm.mixin.gen.Invoker;
 public interface TickManagerServiceInvoker {
     @Invoker("addToQueue")
     void nw$addToQueue(IGridNode node, TickTracker tt);
+
+    /** AE2-UNPIN-001 async MAIN device service: AE2's own device-tick call (exception wrapping included). */
+    @Invoker("unsafeTickingRequest")
+    appeng.api.networking.ticking.TickRateModulation nw$unsafeTickingRequest(TickTracker tt, int diff);
 }
