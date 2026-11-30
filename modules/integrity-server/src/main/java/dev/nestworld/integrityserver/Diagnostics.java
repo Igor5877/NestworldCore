@@ -47,7 +47,8 @@ final class Diagnostics implements AutoCloseable {
     private static final long AUTO_INTERVAL_NS = Duration.ofMinutes(2).toNanos();
     private static final Gson JSON = new Gson();
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final Duration GRANT_LIFETIME = Duration.ofMinutes(15);
+    /** The report token lets the owner check status and add files from the game; only this report, 3 file kinds. */
+    private static final Duration GRANT_LIFETIME = Duration.ofDays(30);
 
     private final Path root;
     private final String bootId = UUID.randomUUID().toString();
