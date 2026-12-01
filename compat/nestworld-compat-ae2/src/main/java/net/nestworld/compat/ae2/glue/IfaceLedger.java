@@ -42,6 +42,10 @@ public final class IfaceLedger {
     static final LongAdder inMain = new LongAdder(), outMain = new LongAdder(), inWorker = new LongAdder(), outWorker = new LongAdder(),
             inRegion = new LongAdder(), outRegion = new LongAdder(), inOther = new LongAdder(), outOther = new LongAdder();
 
+    static final LongAdder craftPushes = new LongAdder(), craftPushUnits = new LongAdder();
+
+    public static void craftPush(long units) { craftPushes.increment(); craftPushUnits.add(units); }
+
     public static void register(Object inv) { ALL.put(inv, Boolean.TRUE); }
 
     /** depth bookkeeping per (thread, inventory): returns true when this call is the outermost on that inventory. */
@@ -85,6 +89,6 @@ public final class IfaceLedger {
                 + " invariant(claimed-stored)=" + (claimed - stored) + " funnel(observed-stored)=" + (observed - stored)
                 + " mismatchedInventories=" + bad + " volume{main in/out=" + inMain.sum() + "/" + outMain.sum() + " worker=" + inWorker.sum()
                 + "/" + outWorker.sum() + " region=" + inRegion.sum() + "/" + outRegion.sum() + " other=" + inOther.sum() + "/" + outOther.sum()
-                + "} samples=" + samples + "}";
+                + "} craftPush{calls=" + craftPushes.sum() + " units=" + craftPushUnits.sum() + "} samples=" + samples + "}";
     }
 }

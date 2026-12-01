@@ -18,7 +18,8 @@
     "CraftCalcCensusMixin",
     "CraftCalcDedupeMixin",
     "IfaceFlowCensusMixin",
-    "IfaceLedgerMixin"
+    "IfaceLedgerMixin",
+    "CraftPushCensusMixin"
   ],
   "injectors": {
     "defaultRequire": 1
