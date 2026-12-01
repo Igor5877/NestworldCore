@@ -193,7 +193,11 @@ west, filter cobblestone priority 10, storage bus → barrel, creative energy ce
 | PL3-U -142530 | pinned B + `/nestworld unpinmod ae2` (DEGRADED) | 0/24 | 1 | REJECTED (island bug reproduced) |
 | PL4-AU -143413 | model A + `unpinmod ae2` | 0/24 | 1 | REJECTED |
 | PL2-A -141624 | model A (pin kept as fallback) | 24/24 | 0 | placed (plane grid is never on the worker: `lastDenied=AnnihilationPlanePart`, runs on MAIN) |
-| PL5-B / PL6-A / PL7-9 | see AGENT-LOG (pinned reference; stone seed = activity proof) | | | |
+| PL5-B -144257 | pinned B (stock reference) | 24/24 | 0 | placed |
+| PL6-A -145136 | model A | 23/24 (one between-tick sample AIR, then placed) | 0 | placed |
+| PL7-B -150032 | pinned B, STONE seed | 20/24, then AIR | 0 → 1 at ~60 s | first cycle placed; stock itself rejects once after ~60 s |
+| PL8-A -150912 | model A, STONE seed | 24/24 | 0 | first cycle placed (stone harvested → cobblestone placed) |
+| PL9-U | pinned B + `unpinmod ae2`, STONE seed | 0/24 | 1 | first cycle REJECTED |
 
 Conclusion: the formation-plane bug is a property of UNCLAIMED grids whose hosts are off MAIN (pin-free / DEGRADED). Planes
 never run on the worker in model A, so the queue is not what keeps them correct — the pin is. For worker-owned grids the
