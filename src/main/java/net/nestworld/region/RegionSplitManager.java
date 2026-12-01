@@ -225,14 +225,14 @@ public class RegionSplitManager {
                 region.mergePressureChecks = 0;
                 mergeCandidates.remove(region);
                 if (++region.splitPressureChecks >= SPLIT_CHECKS_REQUIRED && region.canSplit()) {
-                    nestworldShadow(region, fillSplit ? "fill-cores(spare)" : tailHot ? String.format("p95-tail(%.1fms)", p95Ms)
+                    CutChoice[] nestworldShadowCut = nestworldShadow(region, fillSplit ? "fill-cores(spare)" : tailHot ? String.format("p95-tail(%.1fms)", p95Ms)
                             : String.format("avg-threshold(%.1fms)", costMs));
                     SplitObserver nestworldGuard = splitObserver;
                     if (!AUTO_SPLIT) {
                         logSuppressedAutoSplit(region, costMs, p95Ms);
                     } else if (nestworldGuard != null && nestworldGuard.enforcing()) {
                         // CORE-SPLIT-DENSE-BE-GUARD-001 Stage 2: the guard picks the line (or vetoes the split)
-                        CutChoice today = loadAwareCut(region), chosen = null;
+                        CutChoice today = nestworldShadowCut != null ? nestworldShadowCut[0] : loadAwareCut(region), chosen = null;
                         try {
                             chosen = nestworldGuard.decide(region, fillSplit ? "fill-cores(spare)" : tailHot ? "p95-tail" : "avg-threshold",
                                     today == null ? null : today.axis, today == null ? null : today.cut);
@@ -1100,14 +1100,18 @@ public class RegionSplitManager {
     }
 
     /** Stage 1 shadow scoring hook — measurement only; any failure is logged and ignored. */
-    private void nestworldShadow(WorldRegion region, String reason) {
+    /** Returns today's scorer line computed for the shadow (null when none / no observer), so the enforce path can
+     *  reuse it in the same evaluation instead of computing loadAwareCut a second time (same tick, same inputs). */
+    private CutChoice[] nestworldShadow(WorldRegion region, String reason) {
         SplitObserver obs = splitObserver;
-        if (obs == null) return;
+        if (obs == null) return null;
         try {
             CutChoice c = loadAwareCut(region);
             obs.wantsSplit(region, reason, c == null ? null : c.axis, c == null ? null : c.cut);
+            return new CutChoice[]{c};
         } catch (Throwable t) {
             LOGGER.warn("split-guard shadow failed (ignored, split unaffected): {}", t.toString());
+            return null;
         }
     }
 
