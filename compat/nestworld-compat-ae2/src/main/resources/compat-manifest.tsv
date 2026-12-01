@@ -87,3 +87,10 @@ IStorageProvider	com/glodblock/github/extendedae/common/tileentities/TileExDrive
 IStorageProvider	gripe/_90/appliede/part/EMCModulePart	appliede	0.14.3-fix	36d6b413513b49c579ce31bb89b7515a2190ffa0902327e0915f326139ec1a2d	BYTECODE-SCREEN-1
 IStorageProvider	net/oktawia/crazyae2addons/mobstorage/MobFormationPlane	crazyae2addons	2.6.2	6a0e023beefd183fc5995b3e65b1a3392b846d8a7ff3f56c17c9092201025e22	BYTECODE-SCREEN-1
 IStorageProvider	net/oktawia/crazyae2addons/parts/NBTStorageBusPart	crazyae2addons	2.6.2	6a0e023beefd183fc5995b3e65b1a3392b846d8a7ff3f56c17c9092201025e22	BYTECODE-SCREEN-1
+# AE2-COMPAT-DEVMODS-001 (dev islands, 2026-12-01): BYTECODE-SCREEN-1 + full decompiled diff vs the audited builds, all clean
+IGridServiceProvider	io/z23illucia/ae2_ftbquest_detector/blockentity/DetectorBlockEntity	ae2_ftbquest_detector	1.1-nestworld.1	d3d4dd2c05134ababccb24d18e993b72a110f05b04af24f26cb387364f71abd0	BYTECODE-SCREEN-1+DIFF(no IGridServiceProvider method declared)
+ICraftingProvider	com/aeinfinity/infinitycraft/blockentity/AutoRecipeAssemblerBlockEntity	aeinfinity	0.9.9	a02319c731c8dcf3ae284d6a8e9a19c99cf98b97876d2a84ec09761e32e036a4	BYTECODE-SCREEN-1+DIFF
+ICraftingProvider	com/aeinfinity/infinitycraft/blockentity/ExtremeAutoAssemblerBlockEntity	aeinfinity	0.9.9	a02319c731c8dcf3ae284d6a8e9a19c99cf98b97876d2a84ec09761e32e036a4	BYTECODE-SCREEN-1+DIFF
+ICraftingProvider	com/aeinfinity/infinitycraft/blockentity/FusionAssemblerBlockEntity	aeinfinity	0.9.9	a02319c731c8dcf3ae284d6a8e9a19c99cf98b97876d2a84ec09761e32e036a4	BYTECODE-SCREEN-1+DIFF
+ICraftingProvider	com/aeinfinity/infinitycraft/blockentity/SeedAssemblerBlockEntity	aeinfinity	0.9.9	a02319c731c8dcf3ae284d6a8e9a19c99cf98b97876d2a84ec09761e32e036a4	BYTECODE-SCREEN-1+DIFF
+ICraftingProvider	com/aeinfinity/infinitycraft/blockentity/SingularityAssemblerBlockEntity	aeinfinity	0.9.9	a02319c731c8dcf3ae284d6a8e9a19c99cf98b97876d2a84ec09761e32e036a4	BYTECODE-SCREEN-1+DIFF
