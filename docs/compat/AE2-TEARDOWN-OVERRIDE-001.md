@@ -99,11 +99,15 @@ QNB / pylon wrappers wrap the BE's own method, so overrides dispatch normally th
   10 iron ingot, then `setblock … air`): 110 items in 3 entities, dropped once.
   - Identical with no AE2 addon and on stock Forge.
   - WARN `trigger=block-removed`; counters dropTeardowns=1, dropItems=110, captured=delivered=110.
-- (c) Omni, removing structure casing 49,148,9 during play: no drop, job kept. Same on stock Forge and with no addon,
-  where the reloaded test world had no job by then. Removing the controller with `setblock air`: no drop on any variant.
+- (c) Omni, removing structure casing 49,148,9 during play with the job present: no drop, job kept.
+  Stock Forge 47.4.20 with the job present (`f-g-stockforge-omniremove`) gives exactly the same.
+  Removing the controller with `setblock air`: no drop with 0.9.14 and no drop on stock Forge.
 - (d) Chunk unload during play (`forceload remove`/`add`), 0.9.14:
   - No ground items. The override dispatch made no port call, so no `cancelJob`/`storeItems`.
   - After the reload the controller shows no job and no inventory in NBT. Stock Forge and Core without the addon show
     the same, so this is mod behaviour, identical across variants; its root cause is UNKNOWN.
   - Grid power and ME storage were not verified: netdiag needs a player.
+- Timings after 20:35 were taken while the test group was cgroup-throttled (6 MB/s write). They are not comparable
+  with the earlier runs: stock Forge took 144.5 s to stop in `f-g`. The pass/fail criteria (ground items, NBT, call
+  chain) are unaffected.
 - (e) Addon unit tests: 23/23 pass. "startup gate PASS". The status counters behaved as expected.
