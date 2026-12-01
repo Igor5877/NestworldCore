@@ -127,6 +127,19 @@ Final pair series and soak: see §8.
 8. Interface flow parity (UNKNOWN, see §4).
 9. Other grids on the live pack: only the rig pack was measured; the live world may contain uncovered class-2 targets.
 
+## 5a. Residual timing differences of model A — for the owner to accept or reject (each item: what a player could observe)
+
+| # | difference | size | what a player could observe | status |
+|---|---|---|---|---|
+| T1 | overlapStart: the worker's END phase of tick T (AE2 device ticks) runs concurrently with MAIN's block-entity phase of tick T+1 | AE2 device code reads world state that may already be partly T+1 | an AE2 bus/interface reacting to a machine's output one tick earlier or later than on pinned AE2; no item can be lost or duplicated (all transfers go through owner-executed transit / guards) | owner decision |
+| T2 | DeferredTickOps: wake/sleep/alert of a worker-owned device requested by another thread are applied at the grid's next phase | ≤ 1 tick | an interface/bus fed by a pipe may start working one tick later | owner decision (documented ≤1 tick) |
+| T3 | asyncMainService: MAIN-serviced device ticks (pattern providers, crafting-card interfaces, …) run on MAIN up to ~1 tick after their due tick | ≤ 1 tick | crafting pushes / pattern provider output one tick later | owner ACCEPTED 2026-11-30 (option B) |
+| T4 | Core worldOps: neighbour/comparator notifications caused by worker-side inventory changes are applied on MAIN after the phase (Core ExecutionDomains.domainNeighbor) | ≤ 1 tick | a comparator next to a chest that AE2 fills updates its redstone one tick later; a cable bus next to it sees the change at the next phase (BLOCK-CB-QUEUE) | Core proposal CORE-WORLDOPS-SAME-DOMAIN |
+| T5 | BLOCK-CB-QUEUE: cable-bus neighbour callbacks of owned hosts are delivered at the start of the next phase (98.5 % same tick, max 1 tick, PL2-A) | ≤ 1 tick | a storage bus re-scans a newly placed chest one tick later; an IO bus in redstone-pulse mode fires one tick later | measured; equivalent ordering relative to AE2 device ticks |
+| T6 | LATE-STORAGE-BUS: while its target chunk is below FULL, that storage bus ticks on MAIN for the worker | none (same code, same thread kind as pinned) | nothing | — |
+| T7 | CHEM-P2P-LANE (flag, untested): chemical P2P tunnel tax debited at the grid's next phase | ≤ 1 phase, energy only | grid energy display differs by the tax of one tick; transfers unchanged (AE2 ignores the tax result) | pending test |
+| T8 | inline-refused bus ops (`ownedInlineRefused`) and MainService refusals (`refusedOps`) skip one op | one op | one missed bus operation | gate: must stay 0 (0 in every run) |
+
 ## 6. Core proposals (not implemented — no Core edits in this work)
 
 - **CORE-WORLDOPS-SAME-DOMAIN**: `ExecutionDomains.domainNeighbor` (src/main/java/net/nestworld/region/ExecutionDomains.java):
@@ -203,3 +216,95 @@ Conclusion: the formation-plane bug is a property of UNCLAIMED grids whose hosts
 never run on the worker in model A, so the queue is not what keeps them correct — the pin is. For worker-owned grids the
 queue restores "callback before the next device tick"; same-phase delivery for owned hosts would be needed only if planes
 (or another part whose flag is cleared by a neighbour callback and read in the same tick) were admitted to the worker.
+
+## 9. Roadmap toward pin-free, not-single-thread AE2 (owner direction 2026-12-01)
+
+Owner: the direction is "maximum independence from one thread" (no pin, and not one serial worker either), reached
+gradually: every stage below is a separately shippable milestone with its own measurable gain. Nothing here beyond
+milestone 1 is implemented. Ordering = gain per effort as far as it is known today; sizes are rough (S ≤ 2 days, M ≤ 1
+week, L > 1 week of agent work incl. rig proof). "Unknown" means unknown.
+
+Where MAIN time goes today (rig, copy of the live world, MAIN samples attributed to the outermost frame of a pinned
+namespace, tools/NsAgg.java; pinned B pJ1-B -111340 / model A pJ1-A -112145): ae2 47.9 % → 21.8 %, mekanism 10.4 % →
+14.1 %, every other pinned AE2-ecosystem namespace < 0.5 % outer (extendedae 1.1–4.9 % inclusive, advanced_ae 0.9–2.4 %,
+crazyae2addons 0.6–0.8 %). The rig is one base; the owner's server may differ — re-measure there read-only first.
+
+### M1 — model A with the pin kept as fallback (THIS WORK, release candidate)
+- Independent of MAIN: the tick of every claimed grid (rig: 30 of 31 grids, grid #1 = 4,018 nodes) on the ae2 domain thread.
+- Gain: MAIN cpu −25 % (pairs-J), p95 −25 %.
+- Proof: §4, §8, conservation ledger (0.10.0e), heap/outlier/Core-569 checks (see report).
+- Remaining for release: §7 checklist.
+
+### M2 — claim the remaining refused grids (small, per adapter) — S each
+- What: adapters for the refusal reasons seen on the live pack (rig: storage bus → fission reactor port, condenser,
+  barrel on small grids; MM item/fluid port inputs via export buses on small grids). Each adapter = same patterns as now
+  (MAIN-serviced facade / guarded inventory / transit).
+- Gain: small on the rig (refused grids are tiny); unknown on the live pack — run the coverage census read-only there.
+- Proof: coverage census (`gridcensus coverage`) shows the reason gone; pairs.
+
+### M3 — unclaimed grids off MAIN safely (the island-bug class) — L
+Needed before the AE2 pin can go, because every grid model A refuses would otherwise run in "DEGRADED" mode (grid on MAIN,
+hosts on region threads) where PL3-U / PL4-AU reproduce the formation-plane rejection.
+1. NetworkStorage ingress serialised for every grid (today only claimed hosts' accessors take P(G) / local locks):
+   extend the ingress mixins from "worker-owned grid" to "any grid whose hosts are not all in the caller's domain".
+   Proof: island repro + chestguard fixture on an unclaimed grid. Size M.
+2. BLOCK callbacks for unowned hosts: deliver in the producer's exclusion. Recommended: when the producer thread holds
+   (or can tryLock) P(G) of the host's grid, run the callback inline (BLOCK-CB-SYNC generalised, which already handles MAIN
+   emitters safely); otherwise queue it to the grid's next phase start (BLOCK-CB-QUEUE generalised). Size M.
+3. World-touching parts (formation / annihilation planes, spatial IO, buses on world blocks): today they keep the grid
+   off the worker (GridWorkerEligibility.DENY). Options:
+   a. Owner packets with same-tick completion: the plane's world op (place / break) is sent to the target position's
+      owner thread and the plane waits for the answer inside its own device tick. Simple to reason about; costs a
+      cross-thread round trip per op and needs a no-deadlock proof (owner never waits for the grid).
+   b. Run the plane's placement on the target's owner thread with the grid lock held (the owner takes P(G) for the
+      duration of the op): one thread does both world and network side, like stock AE2. Stock-equivalent ordering
+      (the neighbour callback that clears the plane's `blocked` flag runs inside the same op); needs the owner to be
+      allowed to take P(G) (MAIN can today; region threads need the same no-wait rule as MainService).
+   c. MAIN-serviced planes (like pattern providers): the plane device tick runs on MAIN for the worker; network side
+      under P(G). Smallest change, keeps planes on MAIN (no MAIN gain for them).
+   Recommended order: (c) first (S, unblocks claiming grids that merely CONTAIN a plane), then (b) for planes that are
+   hot on the owner's server (M). (a) only if (b) cannot meet the no-deadlock rule.
+   Proof per option: the rebuilt island loop (PL-set: pinned / model A / unpinned), first-cycle placement with stone seed,
+   over ≥ 20 cycles, plus ledger 0.
+
+### M4 — per-grid parallelism instead of one serial ae2 worker — L (Core + addon)
+Today all claimed grids of all bases run on ONE domain thread (NestWorld-Domain-ae2); the bottleneck moved, it did not
+disappear (worker 23–29 ms/tick on one base). Core proposal for a Core agent (no Core edits were made here):
+- API: `ExecutionDomains.registerKeyedDomain(String name, int threads)` returning a handle with
+  `submitKeyed(Object key, Set<ResourceKey<Level>> levels, Runnable job)`: jobs with the same key run in FIFO order on one
+  thread at a time; different keys may run concurrently on a bounded pool. Key = grid identity (the addon passes the Grid).
+  Ownership claims stay per domain; `isDomainThread()` becomes "any thread of the keyed pool"; add
+  `currentKey()` so the addon can tell which grid the current thread serves.
+- Invariants: (1) one key never runs on two threads at once; (2) a job of key K only touches positions claimed for K
+  (claims become per key, not per domain — `claim(handle, key, dim, pos, type)`); (3) MAIN waits (beforeBlockEntities /
+  awaitLevel) wait for all keys of that level; (4) flushDiverted delivers diverted ticks per key, not one job per level.
+- Files: src/main/java/net/nestworld/region/ExecutionDomains.java (Domain.loop → per-key queues + pool; flushDiverted;
+  await), the claim map (per key), DomainTickMetrics (per key).
+- Addon changes FIRST (they block M4, independent of Core):
+  1. MainService.call assumes one serial worker (await skip, "current grid" ThreadLocal is fine, but the MAIN-side
+     service loop and delegation assume one parked requester) → make it per requester.
+  2. 17 `isWorkerThread` sites test the thread NAME "NestWorld-Domain-ae2" → use the Core handle (`isDomainThread`).
+  3. Cross-grid access: today two grids never run concurrently on the worker; with a pool, cross-grid tryLock misses
+     (PLocks.crossGridTryLockMiss → neutral answer) grow. Needs measurement and possibly a lock-order rule by grid id.
+  4. Unaudited addon statics: every static mutable in the addon (counters are LongAdders; caches like
+     GridOwnership.CACHE (MAIN only), CraftCalcDedupe EPOCH, DeferredTickOps QUEUE, OwnedBlockCallbacks PENDING,
+     GridIterationBuffer per thread) must be audited for multi-worker use. Size M.
+- Proof: two bases on the rig (or the live-world copy with ≥ 2 large grids), keyed pool on, worker time split across
+  threads, ledger 0, validity 0, pairs vs single worker.
+
+### M5 — remove the pins (per namespace) — after M3 (+M4 for gain)
+What still needs MAIN after M3/M4 for the 19 pinned namespaces of the owner's server (rig attribution above):
+| namespace | MAIN share on the rig (outer / incl) | why pinned / what is needed before unpinning | priority |
+|---|---|---|---|
+| ae2 | 47.9 % (B) → 21.8 % (A) | M3 (unclaimed grids), planes, crafting CPUs MAIN-serviced | 1 |
+| mekanism | 10.4–14.1 % | NOT AE2: pinned for its own races (registry race, flowingStacks, network writes into machine tanks — memory: mekanism-unpin-audit). Separate milestone with its own audit; biggest non-AE2 item | 2 (separate track) |
+| extendedae + expatternprovider | 1.1–4.9 % incl | interfaces/pattern providers already covered in model A (guarded / MAIN-serviced); wireless connector/hub deferred | 3 |
+| advanced_ae | 0.9–2.4 % incl | AdvancedIOBus / AdvPatternProvider adapters exist for claimed grids; quantum computer (crafting CPU) audit | 4 |
+| crazyae2addons | 0.6–0.8 % incl | research units / entropy cradle adapters exist; audit for unclaimed grids | 5 |
+| botania, botanicalmachinery, botanicalextramachinery, mythicbotany, libx | ≤ 0.4 % each | pinned for LibX BlockEntityUpdateQueue CME (2026-11-13), not for AE2 — separate audit | 6 |
+| megacells, mae2, ae2omnicells, aeallpattern, appflux, neoecoae, packagedauto | ≤ 0.1 % | cell / pattern types inside AE2 code paths; appflux FE distribution already MAIN-serviced | 7 |
+| molecularmanipulator | not on the rig | unknown | ? |
+Proof per namespace: unpin on a rig/clone copy, island-style repro for its world-touching devices, ledger 0, validity 0.
+
+### Residual timing differences
+See §5a (T1–T8, each with what a player could observe).
