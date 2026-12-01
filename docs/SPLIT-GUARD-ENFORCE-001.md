@@ -141,6 +141,21 @@ Method: `/root/perf1b-rig/ghostzones/tools/stallattr.py`; output `/root/perf1b-r
   - hyst2-orig (580/581, parent > 10 ms): the hold fired, and there were 7 regions from minute 5 to 25 with no split
     or merge after minute 4. STRONGLY INDICATED (one 25-min run).
 
+## Quiet-host confirmation (QUIET window 19:17–19:59, no other test JVM, load1 6–14, pi-smoke on CPUs 8-23, build 581)
+
+| run (single-region world, 15 min after Done) | MSPT avg | p95 (1 min) | TPS | ghost phase | ticks ≥ 250 ms (max) | largest cumulative lag | layout |
+|---|---|---|---|---|---|---|---|
+| quiet-1: autoSplit off (= the owner's server today) | 41.6 | 64 | 19.2 | 0.7 ms | 23 (1.9 s), all pinnedEntities | 8.2 s | 1 region |
+| quiet-2: autoSplit on + splitGuardEnforce | 40.2 | 70 | 19.4 | 3.3 ms (2.6 ms lock waits) | 27 (3.75 s), all pinnedEntities, none within ±2 s of a layout change | 9.5 s | 4 → 6 regions in 2 min (6 splits, 1 merge), then 1 split at minute 10; base never cut |
+
+**Answer to "does (ii) have stalls that (i) does not?"**
+- No layout-change-related stalls are visible: 0 of 27 long ticks were near a split or merge.
+- The same pinned-phase freezes occur with one region and auto-split off.
+- (ii) had 27 vs 23 long ticks and a larger maximum (3.75 vs 1.93 s). With n = 1 run each that difference is UNKNOWN,
+  not shown.
+- The one early merge (19:45:03) was of children of a freshly created region whose recorded parent cost was below
+  10 ms, so the merge hold did not apply. That gave one split/merge/split within the first two minutes after start.
+
 ## Relation to the 2026-11-09 live incident (memory live-watchdog-x23-split-2026-11-09)
 
 - Live: auto-split X=2\|3 through the base, ~3 300 block entities serialised, 21–30 ms per tick, 5 watchdog
