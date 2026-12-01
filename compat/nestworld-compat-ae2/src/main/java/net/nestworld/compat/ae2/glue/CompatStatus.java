@@ -28,10 +28,7 @@ public final class CompatStatus {
                 .append(" mode=").append(Ae2Compat.KERNEL.mode()).append(" manifest=")
                 .append(Ae2Compat.manifestEligible ? "ELIGIBLE" : "NOT ELIGIBLE (" + Ae2Compat.manifestProblems.size() + ")")
                 .append(" unauditedPaths=").append(Ae2Compat.KERNEL.metrics.unauditedPaths.sum()).append('\n');
-        if (DegradedSelfPin.logLine != null) sb.append(DegradedSelfPin.logLine).append('\n');
-        else if (!Ae2Compat.manifestEligible && !DegradedSelfPin.ENABLED) {
-            sb.append("AE2 self-pin DISABLED (-Dnestworld.compatAe2.degradedSelfPin=false): manifest not eligible, keep pins by hand\n");
-        }
+        if (MainThreadSelfPin.logLine != null) sb.append(MainThreadSelfPin.logLine).append('\n');
         List<String> supported = new ArrayList<>(), unknown = new ArrayList<>();
         for (ModFileInfo mf : FMLLoader.getLoadingModList().getModFiles()) {
             if (mf.getMods().isEmpty()) continue;

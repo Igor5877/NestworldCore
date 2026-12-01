@@ -155,8 +155,21 @@ public final class NetDiag {
         CompoundTag addon = out.getCompound("addon");
         boolean pinned = addon.getByte("ae2Pinned") != 0;
         if (addon.getByte("selfPinned") != 0) {
-            verdict.add(v("AE2_SELF_PINNED_DEGRADED " + addon.getList("selfPinnedNamespaces", Tag.TAG_STRING).size()
-                    + " namespaces (manifest not eligible: the addon keeps the AE2 ecosystem on the main thread for this run)"));
+            int n = addon.getList("selfPinnedNamespaces", Tag.TAG_STRING).size();
+            String r = addon.getString("selfPinReason");
+            if ("DEGRADED".equals(r)) {
+                verdict.add(v("AE2_SELF_PINNED_DEGRADED " + n
+                        + " namespaces (manifest not eligible: the addon keeps the AE2 ecosystem on the main thread for this run)"));
+            } else if ("GRID_WORKER_FALLBACK".equals(r)) {
+                verdict.add(v("AE2_SELF_PINNED_GRID_WORKER_FALLBACK " + n + " namespaces (information: the grid worker runs the AE2"
+                        + " networks it owns off the main thread; everything else of AE2 stays on the main thread, as intended)"));
+            } else {
+                verdict.add(v("AE2_SELF_PINNED_NO_PARALLEL_MODE " + n + " namespaces (information: AE2 runs on the main thread, as"
+                        + " intended; the faster parallel AE2 mode is not switched on on this server)"));
+            }
+        } else if (!pinned && addon.contains("selfPinDisabledBy")) {
+            verdict.add(v("AE2_NOT_PINNED_SELF_PIN_DISABLED (" + addon.getString("selfPinDisabledBy") + "): AE2 is off the main thread"
+                    + " without the grid worker; known to break formation planes and storage consistency — experiments only"));
         } else if ("DEGRADED".equals(addon.getString("kernelMode")) && !pinned) {
             verdict.add(v("KERNEL_DEGRADED_AND_AE2_NOT_PINNED"));
         }
@@ -662,17 +675,19 @@ public final class NetDiag {
         a.put("flags", flags);
         a.putByte("gridWorkerIngress", (byte) (GridWorker.ingressActive() ? 1 : 0));
         pins(a);
-        // AE2-DEGRADED-SELFPIN-001
-        a.putByte("selfPinned", (byte) (DegradedSelfPin.active() ? 1 : 0));
-        if (DegradedSelfPin.active()) {
+        // AE2-MAINTHREAD-SELFPIN-001
+        a.putByte("selfPinned", (byte) (MainThreadSelfPin.active() ? 1 : 0));
+        if (MainThreadSelfPin.reason != null) a.putString("selfPinReason", MainThreadSelfPin.reason.name());
+        a.putInt("selfPinAlreadyPinned", MainThreadSelfPin.alreadyPinned.size());
+        if (MainThreadSelfPin.active()) {
             ListTag sp = new ListTag();
-            for (String ns : DegradedSelfPin.pinned) if (sp.size() < 64) sp.add(StringTag.valueOf(ns));
+            for (String ns : MainThreadSelfPin.pinned) if (sp.size() < 64) sp.add(StringTag.valueOf(ns));
             a.put("selfPinnedNamespaces", sp);
-            a.putString("selfPinApi", String.valueOf(DegradedSelfPin.api));
-            a.putByte("selfPinPersisted", (byte) (DegradedSelfPin.persisted ? 1 : 0));
-        } else if (!Ae2Compat.manifestEligible && !DegradedSelfPin.ENABLED) {
-            a.putString("selfPinApi", "disabled(-Dnestworld.compatAe2.degradedSelfPin=false)");
+            a.putString("selfPinApi", String.valueOf(MainThreadSelfPin.api));
+            a.putByte("selfPinPersisted", (byte) (MainThreadSelfPin.persisted ? 1 : 0));
         }
+        String off = MainThreadSelfPin.disabledBy();
+        if (off != null) a.putString("selfPinDisabledBy", off);
         return a;
     }
 
