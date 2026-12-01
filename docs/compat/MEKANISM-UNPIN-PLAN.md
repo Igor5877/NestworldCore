@@ -693,7 +693,7 @@ Foreign BEs adjacent to `mekanism:` (MAIN-pinned) transmitters, unique positions
 `fluxnetworks:flux_point` 11 + 7, `ae2:sky_tank` 8, `morethermalevaporation:ultimate_thermal_evaporation_block` 8,
 `crazyae2addons:recipe_fabricator` 7, `rftoolsutility:crafter3` 6, MM ports 7, others ≤ 4. Of these, the ones not
 pinned that tick on a region and may call into the cable (IF fluid extractors and laser drills, cyclic placers,
-extrahnn chambers, sanguine sacrificers, rftools crafters) are the candidates for B-style position pins: ≈ 217
+extrahnn chambers, sanguine sacrificers, rftools crafters) are the candidates for B-style position pins: ≈ 213
 positions; their cost on MAIN is UNKNOWN (not attributed per position) — measure before choosing.
 
 **C — neighbour-callback routing:** applies to every transmitter next to a foreign ticking BE above (and to the 146
