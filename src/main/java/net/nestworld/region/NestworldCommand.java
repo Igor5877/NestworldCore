@@ -1754,7 +1754,9 @@ public final class NestworldCommand {
         net.nestworld.region.NestworldRegionSystem sys = net.nestworld.region.NestworldRegionSystem.get();
         net.nestworld.region.NestworldDimensionRegion dr = overworldRegion(sys);
         String result = dr.getBoundaryManager().nestworldGhostZoneStats();
-        src.sendSuccess(() -> Component.literal("NW Ghost Zone Sync: " + result), false);
+        String incremental = dr.getBoundaryManager().nestworldGhostIncrementalStats();   // GHOSTZONES-COST-001
+        String readDiag = BoundaryManager.nestworldGhostReadDiag();                       // GHOSTZONES-COST-001 diag
+        src.sendSuccess(() -> Component.literal("NW Ghost Zone Sync: " + result + "\n  " + incremental + "\n  " + readDiag), false);
         return 0;
     }
 
