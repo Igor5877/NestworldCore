@@ -2389,7 +2389,7 @@ project(':fast-transition-module') {
 project(':integrity-server-module') {
     apply plugin: 'java-library'
     group = 'dev.nestworld'
-    version = '1.0.0'
+    version = '1.1.0'
 
     dependencies {
         compileOnly project(':module-spi')
@@ -2429,7 +2429,7 @@ project(':forge') {
     }
     tasks.register('integrityServerModuleJar', Jar) {
         dependsOn reobfIntegrityServerModule
-        archiveFileName = 'integrity-server-1.0.0.jar'
+        archiveFileName = 'integrity-server-1.1.0.jar'
         destinationDirectory = layout.buildDirectory.dir('integrityServerModule')
         from(zipTree(reobfIntegrityServerModule.flatMap { it.output }))
         // ReobfuscateJar keeps classes only; the descriptor already declares "mappings": "srg".

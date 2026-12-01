@@ -63,3 +63,21 @@ public static CompletableFuture<Map<String, String>> collect(MinecraftServer ser
   parts it can read safely plus an `"error"` string; it never reads unsafely.
 - It must not mutate game state, load chunks or send packets.
 - Output is bounded by the provider (cap arrays; counts instead of item contents).
+
+## Report files (`report-<id>.json`)
+
+`net.nestworld.diagnostics.journal.IntegrityReports.exportSections(UUID player, Path directory)` turns the
+collected map into files of a player report folder. The `integrity-server` module (1.1.0) calls it from its
+report I/O worker ("NestWorld server diagnostics") after the item journal; `IntegrityReports.export` calls it too.
+
+- `collect(server, player, 50, 150, 65536)`; the I/O thread waits at most **400 ms** on the future
+  (`SECTIONS_WAIT_MS`). On the server thread itself collect runs inline, so nothing waits. It must not be called
+  from a region thread.
+- Timeout → **no file at all** and a debug log line (the section id is unknown in advance, so nothing can be
+  written "for" it). The site shows the section as missing; missing data is "unknown", never "fine".
+- File name: `report-` + key lowercased with every character outside `[a-z0-9._-]` removed + `.json`
+  (`ae2.netdiag` → `report-ae2.netdiag.json`, the Core error map → `report-_core.json`). Pattern
+  `report-[a-z0-9._-]{1,64}\.json` (`IntegrityReports.SECTION_FILE`).
+- At most 8 files, each at most 64 KiB (UTF-8); a larger value is skipped; an existing file is never replaced.
+- The value is written exactly as collected (JSON text, possibly `{"error": …}`); the module lists the names
+  in `summary.json` under `reportSections`.

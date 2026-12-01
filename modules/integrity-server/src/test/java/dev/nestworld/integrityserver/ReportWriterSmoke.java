@@ -104,6 +104,36 @@ public final class ReportWriterSmoke {
             JsonObject rollback = find(core, "TX_ROLLBACK");
             check(rollback != null && rollback.get("reason").getAsString().equals("invalid_slot"), "rollback reason kept");
             check(core.stream().noneMatch(r -> r.has("txId") && r.get("txId").getAsString().startsWith("t")), "no inferred transaction when Core bounds exist");
+
+            // 1.1.0: MENU_OPEN with the right-clicked block, an external AE2 event with source and detail.
+            JournalBuffer menus = new JournalBuffer(1000);
+            List<ItemJournalEvent> b4 = new ArrayList<>();
+            for (long t = 1000; t <= 1200; t += 20) b4.add(heartbeat(t));
+            b4.add(new ItemJournalEvent("MENU_OPEN", PLAYER, 1100, "Region 4", "minecraft:overworld", 10, 64, -20, 0, -2, null,
+                    "ae2:crafting_terminal", NONE, null, NONE, NONE, null, null, 7, NONE, NONE, null, null, null, null, null, null, null,
+                    null, "menu=ae2:crafting_terminal;class=CraftingTermMenu;block=ae2:cable_bus;be=CableBusBlockEntity;face=north"));
+            b4.add(new ItemJournalEvent("ae2:ME_INSERT", PLAYER, 1101, "Region 4", "minecraft:overworld", 10, 64, -20, 0, -2, null,
+                    "me_storage", NONE, "minecraft:iron_ingot", 64, 0, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null,
+                    "ae2", "thread=Region 4;grid=17;mounted=0"));
+            b4.add(new ItemJournalEvent("MENU_CLOSE", PLAYER, 1105, "Server thread", "minecraft:overworld", NONE, NONE, NONE, NONE, NONE, null,
+                    "ae2:crafting_terminal", NONE, null, NONE, NONE, null, null, 7, NONE, NONE, null, null, null, null, null, null, null,
+                    null, "menu=ae2:crafting_terminal;class=CraftingTermMenu"));
+            menus.deliver(b4, 0);
+            Path dir4 = Files.createTempDirectory("journal-smoke-menu");
+            new ReportWriter(menus).export(PLAYER, dir4);
+            List<JsonObject> m = new ArrayList<>();
+            for (String line : Files.readAllLines(dir4.resolve("item-journal.jsonl"))) m.add(JsonParser.parseString(line).getAsJsonObject());
+            JsonObject open = find(m, "MENU_OPEN");
+            check(open != null && open.get("container").getAsString().equals("ae2:crafting_terminal") && open.get("containerId").getAsInt() == 7
+                    && open.get("thread").getAsString().equals("Region 4") && open.getAsJsonArray("pos").get(0).getAsInt() == 10
+                    && open.get("detail").getAsString().contains("be=CableBusBlockEntity") && !open.has("source"), "MENU_OPEN row with block and detail");
+            JsonObject close = find(m, "MENU_CLOSE");
+            check(close != null && close.get("containerId").getAsInt() == 7 && !close.has("pos"), "MENU_CLOSE row without position");
+            JsonObject external = find(m, "ae2:ME_INSERT");
+            check(external != null && external.get("source").getAsString().equals("ae2") && external.get("detail").getAsString().equals("thread=Region 4;grid=17;mounted=0")
+                    && external.get("before").getAsInt() == 64 && external.get("after").getAsInt() == 0 && !external.has("txId"), "external event keeps source, detail and amounts");
+            check(m.stream().filter(r -> r.has("kind") && r.get("kind").getAsString().equals("HEARTBEAT")).noneMatch(r -> r.has("source") || r.has("detail")),
+                    "Core rows carry no source/detail");
         } finally {
             try (var walk = Files.walk(dir)) { walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete()); }
         }

@@ -23,6 +23,8 @@ import static net.nestworld.module.ItemJournalEvent.NONE;
 /**
  * Writes item-journal.jsonl (schema 2) and server-log.jsonl for one player report, in the format
  * the Azuriom plugin reads (azuriom/nestworld-integrity/README.md, "Файли діагностики у звіті").
+ * Since 1.1.0 rows may carry {@code source} and {@code detail} (external {@code <source>:<KIND>} events,
+ * MENU_OPEN / MENU_CLOSE with {@code containerId}); readers ignore unknown kinds and keys.
  *
  * Transaction bounds are INFERRED: an inventory action packet opens a transaction and the changes
  * the server showed for that player within {@link #WINDOW_TICKS} ticks belong to it. The header
@@ -206,6 +208,10 @@ final class ReportWriter {
         number(w, "before", e.before());
         number(w, "after", e.after());
         string(w, "nbtHash", e.nbtHash());
+        if (row.kind().startsWith("MENU_")) number(w, "containerId", e.containerId());
+        // External events ("<source>:<KIND>") and MENU_* rows; null on every other Core row.
+        string(w, "source", e.source());
+        string(w, "detail", e.detail());
     }
 
     // ---- server log ------------------------------------------------------------------------------

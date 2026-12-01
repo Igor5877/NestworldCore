@@ -26,6 +26,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -315,6 +316,7 @@ final class Diagnostics implements AutoCloseable {
             Files.deleteIfExists(stage.resolve("item-journal.jsonl"));
             Files.deleteIfExists(stage.resolve("client-freezes.json"));
             Files.deleteIfExists(stage.resolve("server-log.jsonl"));
+            deleteSections(stage);
             Files.deleteIfExists(jfrFile);
             Files.deleteIfExists(stage);
         }
@@ -367,6 +369,33 @@ final class Diagnostics implements AutoCloseable {
         Set<String> added = exportJournal(player, stage);
         if (added.contains("item-journal.jsonl")) metadata.put("itemJournal", "item-journal.jsonl");
         if (added.contains("server-log.jsonl")) metadata.put("serverLog", "server-log.jsonl");
+        Set<String> sections = exportSections(player, stage);
+        if (!sections.isEmpty()) metadata.put("reportSections", List.copyOf(sections));
+    }
+
+    /**
+     * Core's read-only report sections (report-<id>.json, e.g. report-ae2.netdiag.json). Runs on the I/O worker and
+     * waits at most 400 ms for the server thread (IntegrityReports.SECTIONS_WAIT_MS); a late result is left out.
+     * On a Core without ReportSections the report is saved as before.
+     */
+    private static Set<String> exportSections(UUID player, Path stage) {
+        try {
+            return net.nestworld.diagnostics.journal.IntegrityReports.exportSections(player, stage);
+        } catch (RuntimeException | LinkageError olderCore) {
+            LOG.debug("Report sections unavailable on this Core", olderCore);
+            return Set.of();
+        }
+    }
+
+    /** Removes report-*.json left in a stage directory that was not moved (failure path). */
+    private static void deleteSections(Path stage) throws IOException {
+        if (!Files.isDirectory(stage, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        try (var files = Files.list(stage)) {
+            for (Path file : files.toList()) {
+                String name = file.getFileName().toString();
+                if (name.startsWith("report-") && name.endsWith(".json")) Files.deleteIfExists(file);
+            }
+        }
     }
 
     /** Operator export of one player's journal without a report; written under journal-exports/. */

@@ -41,8 +41,10 @@ Build the SRG module JAR (server JFR and tick statistics, player reports, `/nwdi
 ./gradlew :forge:integrityServerModuleJar
 ```
 
-Copy `projects/forge/build/integrityServerModule/integrity-server-1.0.0.jar` to `<server>/nestworld-modules/`
-and restart. It replaces the Forge mod `nestworld_integrity_server` (remove it from `mods/`: Core now owns the
+Copy `projects/forge/build/integrityServerModule/integrity-server-1.1.0.jar` to `<server>/nestworld-modules/`
+(remove an older `integrity-server-1.0.0.jar`: two copies of one module id must not be installed) and restart.
+Since 1.1.0 the journal rows carry `source`/`detail` (MENU_OPEN/MENU_CLOSE, external `<source>:<KIND>` events) and
+player reports add Core's read-only report sections as `report-<id>.json`. It replaces the Forge mod `nestworld_integrity_server` (remove it from `mods/`: Core now owns the
 `nestworld_integrity:*` channels on dedicated servers) and the former `integrity-journal` module. Capabilities:
 `commands: 2`, `listeners`, `itemJournal`, `playerReports`. Contracts: `docs/contracts/ItemJournal.md`,
 `docs/contracts/PlayerReports.md`.

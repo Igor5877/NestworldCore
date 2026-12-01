@@ -1,7 +1,7 @@
 {
     "schema": 1,
     "id": "integrity-server",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "displayName": "NestWorld Integrity Server",
     "entrypoint": "dev.nestworld.integrityserver.IntegrityServerModule",
     "spi": "1.2",

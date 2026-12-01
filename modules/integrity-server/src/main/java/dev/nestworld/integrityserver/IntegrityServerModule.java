@@ -32,7 +32,7 @@ public final class IntegrityServerModule implements NestWorldModule {
     private JournalBuffer buffer;
 
     @Override public ModuleDescriptor descriptor() {
-        return new ModuleDescriptor(new ModuleId("integrity-server"), new ModuleVersion("1.0.0"), "NestWorld Integrity Server");
+        return new ModuleDescriptor(new ModuleId("integrity-server"), new ModuleVersion("1.1.0"), "NestWorld Integrity Server");
     }
 
     @Override public void onEnable(ModuleContext context) {
