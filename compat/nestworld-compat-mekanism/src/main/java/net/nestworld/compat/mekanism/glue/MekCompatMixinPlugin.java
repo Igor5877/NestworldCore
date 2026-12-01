@@ -9,6 +9,11 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 /** Fail-closed activation: both mixins apply after an ELIGIBLE gate, or none does. */
 public final class MekCompatMixinPlugin implements IMixinConfigPlugin {
     private static volatile boolean active;
+    /** MEK-COST-001: the three frequency mixins apply only together, only when requested and the gate allows it */
+    private static volatile boolean freqActive;
+    private static final String FREQ_MIXIN_PREFIX = "net.nestworld.compat.mekanism.mixin.";
+    private static final Set<String> FREQ_MIXINS = Set.of(FREQ_MIXIN_PREFIX + "TileEntityMekanismFreqMixin",
+            FREQ_MIXIN_PREFIX + "TileComponentFrequencyMixin", FREQ_MIXIN_PREFIX + "FrequencyDataAccessor");
 
     public static boolean isActive() {
         return active;
@@ -49,6 +54,19 @@ public final class MekCompatMixinPlugin implements IMixinConfigPlugin {
             MekCompat.compare = "decider=legacy " + MekCompat.compare;
             active = legacy.eligible();
         }
+        if (!FreqStats.REQUESTED) {
+            FreqStats.configure("OFF", "flag -Dnestworld.compatMek.frequencyTickFast not set");
+        } else if (!active || !r.freqProblems().isEmpty()) {
+            List<String> fp = active ? r.freqProblems() : List.of("M-A_GATE_NOT_ELIGIBLE");
+            FreqStats.configure("INELIGIBLE", fp.get(0).split(" ", 2)[0]);
+            MekCompat.LOG.error("[nestworld-compat-mekanism] MEK-COST-001 frequency fast path requested but INELIGIBLE; Mekanism "
+                    + "frequency tick runs unmodified. Problems: {}", fp);
+        } else {
+            freqActive = true;
+            FreqStats.configure("ACTIVE", "-");
+            MekCompat.LOG.info("[NW-MEK] MEK-COST-001 frequency fast path ACTIVE (verifyEvery={}{})", FreqStats.VERIFY_EVERY,
+                    FreqStats.TEST_IGNORE_TRACK ? ", TEST-ONLY testIgnoreTrack=true" : "");
+        }
         if (active) {
             MekCompat.mode = "ACTIVE";
             MekCompat.LOG.info("[NW-MEK] Gate ACTIVE in {} ms: M-A active for Mekanism {}", r.totalMs(), MekGate.VERSION);
@@ -63,6 +81,7 @@ public final class MekCompatMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (FREQ_MIXINS.contains(mixinClassName)) return active && freqActive;
         return active;
     }
 
@@ -80,6 +99,13 @@ public final class MekCompatMixinPlugin implements IMixinConfigPlugin {
         if (!active) return;
         for (String t : otherTargets) {
             String n = t.replace('.', '/');
+            if (freqActive && (n.equals(MekGate.FREQ_COMPONENT) || n.equals(MekGate.FREQ_DATA))) {
+                MekCompat.mode = "CONFLICT";
+                String msg = "[nestworld-compat-mekanism] foreign Mixin config targets " + n
+                        + " but the MEK-COST-001 frequency fast path was ACTIVE; refusing to start (fail-closed)";
+                MekCompat.LOG.error(msg);
+                throw new IllegalStateException(msg);
+            }
             if (n.equals(MekGate.CACHE) || n.equals(MekGate.REGISTRY)) {
                 MekCompat.mode = "CONFLICT";
                 String msg = "[nestworld-compat-mekanism] foreign Mixin config targets " + n

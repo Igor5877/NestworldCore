@@ -35,18 +35,19 @@ public final class MekCompat {
     public static String stats() {
         return "mode=" + mode + " problems=" + problems.size() + " audit=" + AUDIT + " produced=" + PRODUCED.sum()
                 + " published=" + PUBLISHED.sum() + " dropped=" + DROPPED.sum() + " mergedDuplicate=" + MERGED_DUPLICATE.sum()
-                + " generations=" + GENERATIONS.sum() + " gateMs=" + gateMillis;
+                + " generations=" + GENERATIONS.sum() + " gateMs=" + gateMillis + " | " + FreqStats.report();
     }
 
     public static String status() {
         MekGateV2.Result g = gate;
         String reason = problems.isEmpty() ? "-" : problems.get(0).split(" ", 2)[0];
-        if (g == null) return "state=" + mode + " reason=" + reason + " impl=" + MekGate.IMPL;
+        if (g == null) return "state=" + mode + " reason=" + reason + " impl=" + MekGate.IMPL + " | " + FreqStats.report();
         return "state=" + mode + " reason=" + reason + " mekanism=" + g.mekanismVersion()
                 + " jarSha=" + (g.jarShaMatch() ? "PASS" : "FAIL") + " classSha=" + (g.classShaMatch() ? "PASS" : "FAIL")
                 + " foreignMixins=" + g.foreignMixins() + " configs=" + g.configs() + " emptyConfigs=" + g.emptyConfigs()
                 + " mixinClassesRead=" + g.mixinClassesRead()
-                + " gateTime=" + g.totalMs() + "ms phases=" + g.timingsMs() + " impl=" + MekGate.IMPL + " compare=" + compare;
+                + " gateTime=" + g.totalMs() + "ms phases=" + g.timingsMs() + " impl=" + MekGate.IMPL + " compare=" + compare
+                + " | " + FreqStats.report() + (g.freqProblems().isEmpty() ? "" : " freqProblems=" + g.freqProblems());
     }
 
     public static List<String> problems() {

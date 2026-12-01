@@ -5,6 +5,6 @@
   "plugin": "net.nestworld.compat.mekanism.glue.MekCompatMixinPlugin",
   "compatibilityLevel": "JAVA_17",
   "refmap": "nestworld_compat_mekanism.refmap.json",
-  "mixins": ["NetworkAcceptorCacheMixin", "TransmitterNetworkRegistryMixin"],
+  "mixins": ["NetworkAcceptorCacheMixin", "TransmitterNetworkRegistryMixin", "TileEntityMekanismFreqMixin", "TileComponentFrequencyMixin", "FrequencyDataAccessor"],
   "injectors": { "defaultRequire": 1 }
 }

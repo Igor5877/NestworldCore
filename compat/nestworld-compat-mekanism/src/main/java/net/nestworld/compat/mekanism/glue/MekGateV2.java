@@ -43,8 +43,12 @@ public final class MekGateV2 {
     static final String OWN_CONFIG = "nestworld_compat_mekanism.mixins.json";
     private static final String MIXIN_DESC = "Lorg/spongepowered/asm/mixin/Mixin;";
 
+    /**
+     * @param freqProblems MEK-COST-001 only: non-empty = the frequency fast path stays off (M-A is unaffected)
+     */
     public record Result(List<String> problems, Map<String, Long> timingsMs, String mekanismVersion, boolean jarShaMatch,
-                         boolean classShaMatch, int foreignMixins, int configs, int emptyConfigs, int mixinClassesRead, long totalMs) {
+                         boolean classShaMatch, int foreignMixins, int configs, int emptyConfigs, int mixinClassesRead, long totalMs,
+                         List<String> freqProblems) {
         public boolean eligible() {
             return problems.isEmpty();
         }
@@ -59,6 +63,7 @@ public final class MekGateV2 {
         List<String> problems = new ArrayList<>();
         String version = "?";
         boolean jarOk = false, classOk = false;
+        List<String> freqProblems = new ArrayList<>();
 
         // A — resolve the single Mekanism artifact
         List<ModFileInfo> mekFiles = new ArrayList<>();
@@ -97,7 +102,18 @@ public final class MekGateV2 {
                     problems.add("TARGET_CLASS_UNREADABLE " + e.getKey() + ": " + ex);
                 }
             }
+            // C' — MEK-COST-001 target classes (frequency fast path only)
+            for (Map.Entry<String, String> e : MekGate.FREQ_CLASS_SHA256.entrySet()) {
+                try {
+                    String sha = hex(Files.readAllBytes(root.resolve(e.getKey() + ".class")));
+                    if (!e.getValue().equals(sha)) freqProblems.add("FREQ_TARGET_CLASS_SHA_MISMATCH " + e.getKey() + " sha256=" + sha);
+                } catch (IOException ex) {
+                    freqProblems.add("FREQ_TARGET_CLASS_UNREADABLE " + e.getKey() + ": " + ex);
+                }
+            }
             t = lap(timings, "classSha", t);
+        } else {
+            freqProblems.add("MEKANISM_ARTIFACT_NOT_RESOLVED");
         }
 
         // D — foreign mixins from the Mixin runtime's registered configs
@@ -159,7 +175,10 @@ public final class MekGateV2 {
                     for (Path p : (Iterable<Path>) files.filter(x -> x.toString().endsWith(".class"))::iterator) {
                         read++;
                         if (dump != null) dump.add(mf.getFile().getFilePath().getFileName() + "|" + root.relativize(p));
-                        String target = mixinTarget(Files.readAllBytes(p));
+                        byte[] bytes = Files.readAllBytes(p);
+                        String freqConflict = freqConflict(bytes);
+                        if (freqConflict != null) freqProblems.add("FREQ_FOREIGN_MIXIN mod=" + modId + " mixin=" + p + " " + freqConflict);
+                        String target = mixinTarget(bytes);
                         if (target != null) {
                             foreign++;
                             problems.add("FOREIGN_MIXIN mod=" + modId + " mixin=" + p + " target=" + target);
@@ -182,7 +201,9 @@ public final class MekGateV2 {
         }
         long total = (System.nanoTime() - t0) / 1_000_000;
         timings.put("total", total);
-        return new Result(List.copyOf(problems), timings, version, jarOk, classOk, foreign, configCount, emptyConfigs, read, total);
+        if (!problems.isEmpty()) freqProblems.add(0, "M-A_GATE_NOT_ELIGIBLE");
+        return new Result(List.copyOf(problems), timings, version, jarOk, classOk, foreign, configCount, emptyConfigs, read, total,
+                List.copyOf(freqProblems));
     }
 
     /** true if another prefix of the same jar is a strict ancestor of this one (its walk already covers it) */
@@ -242,6 +263,43 @@ public final class MekGateV2 {
             }
         }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         return hit[0];
+    }
+
+    private static final byte[] SIMPLE_FREQ = "TileComponentFrequency".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    private static final byte[] SIMPLE_TILE = "TileEntityMekanism".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    private static final byte[] TICK_SERVER = "tickServer".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+    /**
+     * MEK-COST-001 conflict check for a foreign mixin class: any @Mixin on TileComponentFrequency (or its FrequencyData),
+     * or a @Mixin on TileEntityMekanism whose class file mentions "tickServer" anywhere (conservative: an injector,
+     * redirect or overwrite of the tick that the fast path redirects). Accessors/other methods of TileEntityMekanism
+     * (seen on the audited packs: BlockBooster invoker, Evolved Mekanism load/save redirects, mekmm accessors) pass.
+     */
+    static String freqConflict(byte[] bytes) {
+        if (!contains(bytes, SIMPLE_FREQ) && !contains(bytes, SIMPLE_TILE)) return null;
+        List<String> targets = new ArrayList<>();
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public AnnotationVisitor visitAnnotation(String desc, boolean visible) {
+                if (!MIXIN_DESC.equals(desc)) return null;
+                return new AnnotationVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visit(String name, Object value) {
+                        targets.add(value instanceof Type type ? type.getInternalName() : String.valueOf(value).replace('.', '/'));
+                    }
+
+                    @Override
+                    public AnnotationVisitor visitArray(String name) {
+                        return this;
+                    }
+                };
+            }
+        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        for (String t : targets) {
+            if (t.equals(MekGate.FREQ_COMPONENT) || t.equals(MekGate.FREQ_DATA)) return "target=" + t;
+            if (t.equals(MekGate.TILE) && contains(bytes, TICK_SERVER)) return "target=" + t + " mentions tickServer";
+        }
+        return null;
     }
 
     private static boolean contains(byte[] haystack, byte[] needle) {

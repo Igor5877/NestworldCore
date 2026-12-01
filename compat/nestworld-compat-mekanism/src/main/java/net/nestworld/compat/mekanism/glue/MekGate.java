@@ -36,6 +36,15 @@ public final class MekGate {
             CACHE, "9b119c3b3e27485849f303d1d88fc06bba818e43e73ab7d8168c0a410f51168d",
             REGISTRY, "c932a16aa12af57f5740b122da23d42c94ea239d909873fcda96f1ff9b5e2d85");
     static final String OWN_MOD_ID = "nestworld_compat_mekanism";
+    /** MEK-COST-001 targets: TileComponentFrequency (+ nested FrequencyData) and TileEntityMekanism.tickServer */
+    static final String FREQ_COMPONENT = "mekanism/common/lib/frequency/TileComponentFrequency";
+    static final String FREQ_DATA = "mekanism/common/lib/frequency/TileComponentFrequency$FrequencyData";
+    static final String TILE = "mekanism/common/tile/base/TileEntityMekanism";
+    /** class-file SHA-256 of the audited 10.4.16.80 classes the MEK-COST-001 no-op proof reads */
+    static final Map<String, String> FREQ_CLASS_SHA256 = Map.of(
+            FREQ_COMPONENT, "c319acd0b3caf19b151541b9451ec48e3069aeb8d7aff96c1357fdafb660ad90",
+            FREQ_DATA, "09c014510cab99fa17e898de37b2264f0a9041eb4f0c593caf872ba67b922130",
+            TILE, "7d8e523033781f7a9602fe14bd5a135ee88e96e84ca40eb724aca834681690ac");
     private static final String MIXIN_DESC = "Lorg/spongepowered/asm/mixin/Mixin;";
 
     public record Result(List<String> problems, long millis) {

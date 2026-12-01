@@ -1,5 +1,19 @@
 # nestworld-compat-mekanism changelog
 
+## 0.2.0 — 2026-12-01 (MEK-COST-001)
+- New, default OFF: `-Dnestworld.compatMek.frequencyTickFast=true` skips `TileComponentFrequency.tickServer()` from
+  `TileEntityMekanism.tickServer` for tiles whose frequency component never had a frequency type tracked
+  (`track(..)` never called: multiblock parts, tanks without security, generators' fission/turbine parts, ...).
+  For those tiles the original call is a proven no-op (docs/compat/MEK-COST-001.md); every other tile runs the original.
+  The check reads one boolean on the tile instead of the separate component object.
+- Gated separately from M-A: jar SHA (as before) + class SHA of TileComponentFrequency, its FrequencyData and
+  TileEntityMekanism; no foreign Mixin on TileComponentFrequency/FrequencyData; a foreign Mixin on TileEntityMekanism
+  must not mention `tickServer`. When the flag is off the three new mixins are not applied at all.
+- `-Dnestworld.compatMek.frequencyTickVerify=N`: every N-th skipped call per thread also runs the original and compares
+  the component state; a difference logs ERROR and disables the fast path for the run.
+  TEST-ONLY negative control: `-Dnestworld.compatMek.testIgnoreTrack=true` (+ `frequencyTickVerifyInvariant=false`).
+- `/nwcompatmek freq` (also appended to `stats`/`status`): calls, fastExits, passes, verified, mismatches.
+
 ## 0.1.1 — 2026-10-27 (MEK-GATE-PERF-001)
 - Compatibility gate is ~28x faster (median 5795 ms → 204 ms on a 196-mod pack): it reads only the Mixin
   configs registered with the Mixin runtime and the classes under their packages, instead of every class of
