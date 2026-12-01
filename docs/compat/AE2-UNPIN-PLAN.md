@@ -361,3 +361,36 @@ rule), > 50 000 participants, planes / spatial IO in the grid (never on the work
 run since 0.10.0e, negative control detected). Not covered by a counter: MAIN-serviced device ticks, interface paths
 (pipes → interface; interface tick on the worker), crafting CPU pushes, soul adapter ops, chemical P2P forwarding — all
 run stock AE2 code under P(G) / local locks, but no ledger checks them. Residual timing differences: §5a.
+
+## 11. Item conservation — what is covered (2026-12-01)
+
+**Finding.** Every model A run before addon 0.10.0e lost items while all validity counters read 0: the transit ledger
+(in − out − held) was 607 (CV1-A), 894 (CV2-AL minus the 1 test unit), 337 (chestguard fixture run), 759 (emptycfg run),
+2185 (LK1-A) units per run, out of 4.0–5.2 M units moved by transit per 180 s window (≈ 0.01–0.05 %). Named items from
+the records that terminated while still holding: 36 Prismalium Ingot (import into an Evolved Mekanism alloying factory
+neighbour), 45 + 30 Terrasteel Essence and 6 Fertilized Essence (entangled:tile). The rest vanished after the record had
+terminated (no per-item breakdown). Pinned mode was exact in every run (282,072 / 238,688 / 240,480 / 230,864 units).
+Cause: BusImportContinuation.onReady set `ready=true` before running the owner-side import suffix (model A only); the
+worker's commit pass could finalize the record while MAIN still extracted into it. Fixed in 9f9f1cd63 (+ safety net
+`terminalHeldRescued`). After the fix: invariant 0 in every run (A and B), and the TEST-ONLY one-unit loss is detected
+(invariant 1 + per-record census names the record).
+Shipped versions: live 0.9.7 / 0.9.13 contain the same ordering, but `gs.workerOwned` is only set by grid-worker
+promotion (flags gridWorker + gridOwnership), which live does not run — the suffix then runs on MAIN inside the commit
+pass (same thread). Not affected.
+
+**Covered by a counter:** bus transit (import/export records; ledger exact at stop, gate 0); BLOCK-CB-QUEUE callbacks
+(queued = drained + stale + pending, not items); harness fixtures chestguard / emptycfg (station-local inventories).
+
+**Not covered (stock AE2 code under P(G) / local locks, no ledger):**
+| path | volume on the rig | existing counter |
+|---|---|---|
+| pipes / MM ports → AE2 interface inventories; interface tick on the worker pushes to the network | ≈ 30 k items / tick (ifaceFlow census, insert side only) | ifaceFlowCensus (one side only) |
+| MAIN-serviced device ticks (pattern providers, crafting-card interfaces, …), AsyncMainDevices | unknown | none |
+| crafting CPU pushes / crafted-item inserts | unknown | none |
+| soul adapter ops (MAIN calls) | small | none |
+| chemical P2P forwarding | ~10 k ops / 180 s | none |
+| NetworkStorage insert/extract by any accessor | all AE2 traffic | none (stock AE2) |
+Cheapest extension for the largest (interfaces): an interface ledger in the existing guard wrappers of GenericStackInv —
+count per interface inventory external insert / extract (by caller thread kind) and the interface's own network moves
+(InterfaceLogic push / pull), and compare with the stored-amount delta at stop: Δstored = in − out. Uses the wrappers that
+already exist (no new hot-path hook), exact at quiescence like the transit ledger. Size S–M.
