@@ -19,12 +19,16 @@ import java.util.UUID;
  *
  * @param kind one of PACKET, SLOT, DROP, PICKUP, CRAFT, CHUNK, LOG, COMMAND, HEARTBEAT,
  *             TX_START, TX_COMMIT, TX_ROLLBACK, RESYNC (Core click hook), MUTATE (block entity changed),
- *             MAILBOX_SEND, MAILBOX_RECEIVE (item entity ownership transfer between regions)
+ *             MAILBOX_SEND, MAILBOX_RECEIVE (item entity ownership transfer between regions), or
+ *             {@code <source>:<KIND>} for external observation-only events (see docs/contracts/ItemJournal.md)
  * @param txId Core transaction id when the row was observed inside a hooked click, else null
  * @param reason TX_ROLLBACK reason, or null
  * @param player the player the observation belongs to, or null for global rows (CHUNK, LOG, HEARTBEAT)
  * @param tick server tick counter when Core observed the event
  * @param thread name of the observing thread, at most 64 characters
+ * @param source for external events ({@code <source>:<KIND>} rows offered through Core's ExternalJournal facade) the
+ *               offering mod's source id ([a-z0-9_]{1,32}); null for every Core row
+ * @param detail external events only: {@code key=value;key=value} text, at most 1000 characters; null otherwise
  * Absent int fields hold {@link #NONE}; absent strings are null.
  */
 public record ItemJournalEvent(String kind, UUID player, long tick, String thread,
@@ -32,7 +36,8 @@ public record ItemJournalEvent(String kind, UUID player, long tick, String threa
                                String container, int slot, String item, int before, int after, String nbtHash,
                                String packetType, int containerId, int stateId, int button, String clickType,
                                String level, String logger, String actor, String message,
-                               String txId, String reason) {
+                               String txId, String reason,
+                               String source, String detail) {
     /** Sentinel for an absent int field. */
     public static final int NONE = Integer.MIN_VALUE;
 

@@ -122,28 +122,28 @@ public final class ReportWriterSmoke {
 
     private static ItemJournalEvent core(String kind, UUID player, long tick, String tx, String reason, int state, int slot) {
         return new ItemJournalEvent(kind, player, tick, "Server thread", null, NONE, NONE, NONE, NONE, NONE, null,
-                null, slot, null, NONE, NONE, null, "CONTAINER_CLICK", 0, state, 0, "QUICK_MOVE", null, null, null, null, tx, reason);
+                null, slot, null, NONE, NONE, null, "CONTAINER_CLICK", 0, state, 0, "QUICK_MOVE", null, null, null, null, tx, reason, null, null);
     }
 
     private static ItemJournalEvent mutate(long tick, int x, int y, int z, String thread) {
         return new ItemJournalEvent("MUTATE", null, tick, thread, "minecraft:overworld", x, y, z, x >> 4, z >> 4, null,
-                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null);
+                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null, null, null);
     }
 
     private static ItemJournalEvent withTx(ItemJournalEvent e, String tx) {
         return new ItemJournalEvent(e.kind(), e.player(), e.tick(), e.thread(), e.dim(), e.x(), e.y(), e.z(), e.chunkX(), e.chunkZ(),
                 e.chunkState(), e.container(), e.slot(), e.item(), e.before(), e.after(), e.nbtHash(), e.packetType(), e.containerId(),
-                e.stateId(), e.button(), e.clickType(), e.level(), e.logger(), e.actor(), e.message(), tx, e.reason());
+                e.stateId(), e.button(), e.clickType(), e.level(), e.logger(), e.actor(), e.message(), tx, e.reason(), e.source(), e.detail());
     }
 
     private static ItemJournalEvent heartbeat(long tick) {
         return new ItemJournalEvent("HEARTBEAT", null, tick, "Server thread", null, NONE, NONE, NONE, NONE, NONE, null,
-                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null);
+                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null, null, null);
     }
 
     private static ItemJournalEvent packet(UUID player, long tick, String type, int state, String click) {
         return new ItemJournalEvent("PACKET", player, tick, "Netty Server IO #1", null, NONE, NONE, NONE, NONE, NONE, null,
-                null, 3, null, NONE, NONE, null, type, 2, state, 0, click, null, null, null, null, null, null);
+                null, 3, null, NONE, NONE, null, type, 2, state, 0, click, null, null, null, null, null, null, null, null);
     }
 
     private static ItemJournalEvent slot(UUID player, long tick, String container, int x, int y, int z, int slot,
@@ -151,21 +151,21 @@ public final class ReportWriterSmoke {
         boolean pos = x != NONE;
         return new ItemJournalEvent("SLOT", player, tick, thread, pos ? "minecraft:overworld" : null, x, y, z,
                 pos ? x >> 4 : NONE, pos ? z >> 4 : NONE, null, container, slot, item, before, after, null,
-                null, NONE, NONE, NONE, null, null, null, null, null, null, null);
+                null, NONE, NONE, NONE, null, null, null, null, null, null, null, null, null);
     }
 
     private static ItemJournalEvent chunk(long tick, int cx, int cz, String state) {
         return new ItemJournalEvent("CHUNK", null, tick, "Region 4", "minecraft:overworld", NONE, NONE, NONE, cx, cz, state,
-                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null);
+                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null, null, null);
     }
 
     private static ItemJournalEvent log(long tick, String level, String logger, String message) {
         return new ItemJournalEvent("LOG", null, tick, "Region 4", null, NONE, NONE, NONE, NONE, NONE, null,
-                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, level, logger, null, message, null, null);
+                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, level, logger, null, message, null, null, null, null);
     }
 
     private static ItemJournalEvent command(long tick, UUID player, String actor, String text) {
         return new ItemJournalEvent("COMMAND", player, tick, "Server thread", null, NONE, NONE, NONE, NONE, NONE, null,
-                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, actor, text, null, null);
+                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, actor, text, null, null, null, null);
     }
 }

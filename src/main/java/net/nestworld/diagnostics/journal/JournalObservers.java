@@ -226,7 +226,7 @@ final class JournalObservers implements AutoCloseable {
             tap.offer(new ItemJournalEvent("PACKET", player, server.getTickCount(), thread(), null,
                     NONE, NONE, NONE, NONE, NONE, null, null, slot, stack == null ? null : itemId(stack),
                     NONE, stack == null ? NONE : stack.getCount(), null, type, containerId, stateId, button, click,
-                    null, null, null, null, null, null));
+                    null, null, null, null, null, null, null, null));
         }
     }
 
@@ -353,7 +353,7 @@ final class JournalObservers implements AutoCloseable {
         ClickTx click = CLICK.get();
         String txId = click != null && click.player.equals(player) ? click.id : null;
         tap.offer(new ItemJournalEvent(kind, player, server.getTickCount(), thread(), dim, x, y, z, cx, cz, null,
-                container, slot, item, before, after, nbt, null, NONE, NONE, NONE, null, null, null, null, null, txId, null));
+                container, slot, item, before, after, nbt, null, NONE, NONE, NONE, null, null, null, null, null, txId, null, null, null));
     }
 
     // ---- stage B hooks (called through JournalHooks from patched Minecraft and region code) -------
@@ -385,7 +385,7 @@ final class JournalObservers implements AutoCloseable {
         CLICK.set(click);
         tap.offer(new ItemJournalEvent("TX_START", player.getUUID(), server.getTickCount(), thread(), null,
                 NONE, NONE, NONE, NONE, NONE, null, null, slot, null, NONE, NONE, null,
-                "CONTAINER_CLICK", containerId, stateId, button, clickType, null, null, null, null, id, null));
+                "CONTAINER_CLICK", containerId, stateId, button, clickType, null, null, null, null, id, null, null, null));
         return id;
     }
 
@@ -402,12 +402,12 @@ final class JournalObservers implements AutoCloseable {
         if (outcome.equals("RESYNC")) {
             tap.offer(new ItemJournalEvent("RESYNC", click.player, server.getTickCount(), thread(), null,
                     NONE, NONE, NONE, NONE, NONE, null, null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null,
-                    null, null, null, null, id, "stale_state_id"));
+                    null, null, null, null, id, "stale_state_id", null, null));
         }
         boolean commit = outcome.equals("COMMITTED") || outcome.equals("RESYNC");
         tap.offer(new ItemJournalEvent(commit ? "TX_COMMIT" : "TX_ROLLBACK", click.player, server.getTickCount(), thread(), null,
                 NONE, NONE, NONE, NONE, NONE, null, null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null,
-                null, null, null, null, id, commit ? null : outcome.toLowerCase(Locale.ROOT)));
+                null, null, null, null, id, commit ? null : outcome.toLowerCase(Locale.ROOT), null, null));
     }
 
     /** Hot path: one map lookup when the position had no recent SLOT row. */
@@ -427,7 +427,7 @@ final class JournalObservers implements AutoCloseable {
         ClickTx click = CLICK.get();
         tap.offer(new ItemJournalEvent("MUTATE", null, now, thread, dim, pos.getX(), pos.getY(), pos.getZ(),
                 pos.getX() >> 4, pos.getZ() >> 4, null, null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null,
-                null, null, null, null, click == null ? null : click.id, null));
+                null, null, null, null, click == null ? null : click.id, null, null, null));
     }
 
     void transferSent(net.minecraft.world.entity.Entity entity, long auditId, String from, String to) {
@@ -438,7 +438,7 @@ final class JournalObservers implements AutoCloseable {
         pendingTransfers.put(auditId, new String[]{id, dim});
         tap.offer(new ItemJournalEvent("MAILBOX_SEND", null, server.getTickCount(), thread(), dim, pos.getX(), pos.getY(), pos.getZ(),
                 pos.getX() >> 4, pos.getZ() >> 4, null, "item_entity", NONE, itemId(item.getItem()), NONE, item.getItem().getCount(), null,
-                null, NONE, NONE, NONE, null, null, null, null, clean(from + " -> " + to), id, null));
+                null, NONE, NONE, NONE, null, null, null, null, clean(from + " -> " + to), id, null, null, null));
     }
 
     void transferApplied(long auditId, String region) {
@@ -446,7 +446,7 @@ final class JournalObservers implements AutoCloseable {
         if (pending == null) return;
         tap.offer(new ItemJournalEvent("MAILBOX_RECEIVE", null, server.getTickCount(), thread(), pending[1], NONE, NONE, NONE,
                 NONE, NONE, null, "item_entity", NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null,
-                clean(region), pending[0], null));
+                clean(region), pending[0], null, null, null));
     }
 
     // ---- world ---------------------------------------------------------------------------------
@@ -457,7 +457,7 @@ final class JournalObservers implements AutoCloseable {
         Long seen = interestingChunks.get(dim + "|" + pos.x + "|" + pos.z);
         if (seen == null || server.getTickCount() - seen > INTERESTING_TICKS) return;
         tap.offer(new ItemJournalEvent("CHUNK", null, server.getTickCount(), thread(), dim, NONE, NONE, NONE, pos.x, pos.z,
-                state, null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null));
+                state, null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null, null, null));
     }
 
     private void heartbeat() {
@@ -466,7 +466,7 @@ final class JournalObservers implements AutoCloseable {
         interestingBlocks.values().removeIf(seen -> now - seen.tick() > INTERESTING_TICKS);
         if (lastMutation.size() > 8192) lastMutation.clear();
         tap.offer(new ItemJournalEvent("HEARTBEAT", null, now, thread(), null, NONE, NONE, NONE, NONE, NONE, null,
-                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null));
+                null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null, null, null));
     }
 
     private void command(CommandEvent event) {
@@ -482,7 +482,7 @@ final class JournalObservers implements AutoCloseable {
         if (actor.isEmpty()) actor = "console";
         tap.offer(new ItemJournalEvent("COMMAND", player, server.getTickCount(), thread(), null, NONE, NONE, NONE, NONE, NONE,
                 null, null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null,
-                actor.length() > 40 ? actor.substring(0, 40) : actor, clean("/" + text), null, null));
+                actor.length() > 40 ? actor.substring(0, 40) : actor, clean("/" + text), null, null, null, null));
     }
 
     /** WARN and ERROR lines from every logger. Re-entrant calls (logging from inside) are ignored. */
@@ -502,7 +502,7 @@ final class JournalObservers implements AutoCloseable {
                 tap.offer(new ItemJournalEvent("LOG", null, server.getTickCount(), clip(event.getThreadName(), 64), null,
                         NONE, NONE, NONE, NONE, NONE, null, null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null,
                         event.getLevel().isMoreSpecificThan(org.apache.logging.log4j.Level.ERROR) ? "ERROR" : "WARN", clip(event.getLoggerName(), 120),
-                        null, clean(message), null, null));
+                        null, clean(message), null, null, null, null));
             } catch (RuntimeException ignored) {
                 // logging must keep working
             } finally {

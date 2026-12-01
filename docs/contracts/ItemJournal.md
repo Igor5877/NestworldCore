@@ -141,3 +141,35 @@ stale stateId (`RESYNC stale_state_id`, `MUTATE` by `Server thread`), click back
 Item-entity ownership transfers appeared as MAILBOX_SEND/RECEIVE pairs.
 
 Not verified: two region threads changing one container in one tick (needs a multi-region world).
+
+## External events
+
+Compat addons may add observation-only rows through the Core facade
+`net.nestworld.diagnostics.journal.ExternalJournal` (an addon binds it reflectively, so it keeps
+loading on Cores without it):
+
+```java
+public static boolean active();   // one volatile read: true iff a journal subscriber is live (same condition as JournalHooks)
+public static void offer(String source, String kind, java.util.UUID player, String item,
+                         long requested, long accepted, String dim, long posAsLong,
+                         String target, String detail);
+public static long rejected();    // events dropped for an invalid source/kind format
+```
+
+Rules:
+
+- `offer` may be called from any thread; it never blocks and never throws (RuntimeException and
+  LinkageError are caught). Callers check `active()` first and build their strings only after it.
+- `source` must match `[a-z0-9_]{1,32}` and `kind` `[A-Z0-9_]{1,48}`; otherwise the event is dropped
+  and counted in `rejected()`. The row kind written is `"<source>:<kind>"`, so external kinds are
+  namespaced by source and can never collide with Core kinds.
+- `item`, `dim` and `target` are truncated to 200 characters, `detail` (`key=value;key=value`) to
+  1000 characters with control characters removed.
+- `posAsLong` is `BlockPos.asLong` or `Long.MIN_VALUE` for "no position" (then x/y/z/chunkX/chunkZ
+  are `ItemJournalEvent.NONE`).
+- Record mapping: `item` → `item`, `requested` → `before`, `accepted` → `after` (clamped to int),
+  `target` → `container`, plus the record components `source` and `detail` (null on every Core
+  row). `thread` is the calling thread's name and `tick` the current server tick, like other rows.
+- The event goes through the normal `JournalTap.offer` path (no second queue): a full queue drops
+  it and counts it in the existing dropped counter.
+- External events are observation-only: they describe what a mod saw and never change gameplay.
