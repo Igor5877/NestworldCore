@@ -1248,8 +1248,19 @@ public final class NestworldDimensionRegion {
                 int cz = player.getBlockZ() >> 4;
                 WorldRegion owner = grid.getRegionForChunk(cx, cz);
                 if (owner != null) {
+                    // PLAYER-TICK-MENU-SPLIT-001: the player's menu (broadcastChanges + stillValid/close) is ticked
+                    // HERE on MAIN, at the point of the player's tick where vanilla runs it (start of
+                    // ServerPlayer.tick); the routed tick below skips it (no-op with -Dnestworld.playerTickMenuOnMain=false).
+                    try {
+                        NestworldPlayerMenuDeferral.preRunOnMain(player);
+                    } catch (Throwable t) {
+                        LOGGER.warn("[PLAYER-TICK-MENU-SPLIT] menu tick of {} on main failed: {}",
+                                player.getGameProfile().getName(), t.toString());
+                        pins.noteCallbackError(t);
+                    }
                     if (playerTickBuckets == null) playerTickBuckets = new IdentityHashMap<>();
                     playerTickBuckets.computeIfAbsent(owner, r -> new ArrayList<>()).add(() -> {
+                        NestworldPlayerMenuDeferral.enterRouted(player);
                         try {
                             level.tickNonPassenger(player);
                         } catch (Throwable t) {
@@ -1262,6 +1273,8 @@ public final class NestworldDimensionRegion {
                                         t.getClass().getSimpleName(), t.getMessage());
                             }
                             pins.noteCallbackError(t);
+                        } finally {
+                            NestworldPlayerMenuDeferral.exitRouted();
                         }
                     });
                     continue;
@@ -1284,6 +1297,9 @@ public final class NestworldDimensionRegion {
         if (playerTickBuckets != null) {
             pool.runWorkRound(playerTickBuckets, RegionPhase.PLAYER_TICK_EXPERIMENT);
         }
+        // PLAYER-TICK-MENU-SPLIT-001: other broadcastChanges() calls reached inside a routed player tick (queued
+        // there) run here on MAIN, right after the round. Empty-queue no-op for everyone else.
+        NestworldPlayerMenuDeferral.drainOnMain();
         long t2p = System.nanoTime();   // TICKPHASE-SPLIT-001: end of playerTick
         // 3c. Tick pinned entity types on the main thread (mod-compat escape hatch).
         if (!pins.isEmpty()) tickPinnedEntitiesOnMain(pins);

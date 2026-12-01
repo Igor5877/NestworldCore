@@ -1,5 +1,35 @@
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -432,10 +_,9 @@
+          --this.f_19802_;
+       }
+ 
+-      this.f_36096_.m_38946_();
+-      if (!this.m_9236_().f_46443_ && !this.f_36096_.m_6875_(this)) {
+-         this.m_6915_();
+-         this.f_36096_ = this.f_36095_;
++      // NestWorld PLAYER-TICK-MENU-SPLIT-001: when this tick was routed to a region thread, MAIN already ran the menu unit.
++      if (!net.nestworld.region.NestworldPlayerMenuDeferral.skipInRoutedTick(this)) {
++         this.nestworldTickContainerMenu();
+       }
+ 
+       Entity entity = this.m_8954_();
+@@ -461,6 +_,15 @@
+       this.f_8909_.m_135992_(this);
+    }
+ 
++   /** NestWorld PLAYER-TICK-MENU-SPLIT-001: the vanilla menu unit of {@link #tick()}, unchanged. */
++   public void nestworldTickContainerMenu() {
++      this.f_36096_.m_38946_();
++      if (!this.m_9236_().f_46443_ && !this.f_36096_.m_6875_(this)) {
++         this.m_6915_();
++         this.f_36096_ = this.f_36095_;
++      }
++   }
++
+    public void m_9240_() {
+       try {
+          if (!this.m_5833_() || !this.m_146899_()) {
 @@ -570,6 +_,7 @@
  
     public void m_6667_(DamageSource p_9035_) {

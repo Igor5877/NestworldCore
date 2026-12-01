@@ -549,7 +549,8 @@ public final class NestworldCommand {
                                 .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word())
                                         .executes(ctx -> playerTickExperimentRemove(ctx.getSource(),
                                                 com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name")))))
-                        .then(Commands.literal("list").executes(ctx -> playerTickExperimentList(ctx.getSource()))))
+                        .then(Commands.literal("list").executes(ctx -> playerTickExperimentList(ctx.getSource())))
+                        .then(Commands.literal("status").executes(ctx -> playerTickExperimentStatus(ctx.getSource()))))
                 .then(Commands.literal("playerattackexperiment")
                         .then(Commands.literal("add")
                                 .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word())
@@ -798,6 +799,7 @@ public final class NestworldCommand {
                 .then(Commands.literal("connectionadmissionbudget")
                         .then(Commands.argument("n", IntegerArgumentType.integer(1))
                                 .executes(ctx -> connectionAdmissionBudget(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "n")))))
+                .then(Commands.literal("serialkpi").executes(ctx -> serialKpiReport(ctx.getSource())))
                 .then(Commands.literal("cpuplanner").executes(ctx -> cpuPlannerReport(ctx.getSource()))
                         .then(Commands.literal("recommend").executes(ctx -> cpuPlannerRecommend(ctx.getSource())))
                         .then(Commands.literal("apply").executes(ctx -> cpuPlannerApply(ctx.getSource()))))
@@ -1976,6 +1978,17 @@ public final class NestworldCommand {
         return 1;
     }
 
+    /** PLAYER-TICK-MENU-SPLIT-001 counters (menus ticked on MAIN vs on the routed thread, by menu class). */
+    private static int playerTickExperimentStatus(CommandSourceStack src) {
+        String masterFlag = net.nestworld.region.NestworldTuning.PLAYER_TICK_REGION_EXECUTION ? "ON" : "OFF";
+        src.sendSuccess(() -> Component.literal("NW #31.3 player-tick experiment: masterFlag=" + masterFlag
+                + " size=" + net.nestworld.region.PlayerTickExperiment.size()), false);
+        for (String line : net.nestworld.region.NestworldPlayerMenuDeferral.statusLines()) {
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return 1;
+    }
+
     /** Phase 11 #31.4 — staged rollout control: add/remove a named player from the region-attack
      *  opt-in set. No effect unless -Dnestworld.playerAttackRegionExecution=true is also set. */
     private static int playerAttackExperimentAdd(CommandSourceStack src, String name) {
@@ -3126,6 +3139,18 @@ public final class NestworldCommand {
     private static int cpuPlannerReport(CommandSourceStack src) {
         String report = net.nestworld.region.CpuCapacityPlanner.buildFullReport().format();
         for (String line : report.split("\n")) {
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        // SERIAL-KPI-001: appended section only; the lines above are unchanged (tools grep them).
+        for (String line : net.nestworld.region.SerialKpi.workloadSection()) {
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return 1;
+    }
+
+    /** SERIAL-KPI-001: serial vs parallel milliseconds per tick (docs/SERIAL-KPI-001.md). */
+    private static int serialKpiReport(CommandSourceStack src) {
+        for (String line : net.nestworld.region.SerialKpi.report()) {
             src.sendSuccess(() -> Component.literal(line), false);
         }
         return 1;
