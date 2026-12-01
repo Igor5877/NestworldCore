@@ -24,6 +24,8 @@
     "GenericStackItemStorageAccessor",
     "ItemHandlerBatchLockMixin",
     "GenericStackInvLockFieldMixin",
+    "P2PServiceLaneMixin",
+    "P2PTunnelTaxDeferMixin",
     "SoulStorageMainServiceMixin",
     "InterfaceConfigInvGuardMixin",
     "AppFluxDistributeMainServiceMixin",

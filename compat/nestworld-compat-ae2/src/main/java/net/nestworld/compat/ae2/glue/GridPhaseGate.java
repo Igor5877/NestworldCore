@@ -115,6 +115,7 @@ public final class GridPhaseGate {
                 n.nw$lastPhase(Thread.currentThread().getName(), System.currentTimeMillis());   // AE2-NETDIAG-001 observation
                 OwnedBlockCallbacks.drain(g, true);      // AE2-UNPIN-001 BLOCK-CB-QUEUE: before any device tick
                 DeferredTickOps.drain(g);
+                P2PLane.drain(g);                       // CHEM-P2P-LANE deferred tunnel tax
             }
             try {
                 if (drain) Staging.point("phase-active", g);

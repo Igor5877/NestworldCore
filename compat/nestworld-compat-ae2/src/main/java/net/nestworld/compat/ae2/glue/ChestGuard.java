@@ -86,6 +86,7 @@ public final class ChestGuard {
         enterLocal(logic);          // inside the scope: held until endScope
     }
     static final class LocalLock extends ReentrantLock {
+        LocalLock() {}
         Thread ownerThread() { return getOwner(); }
     }
     static final LongAdder localDelegated = new LongAdder(), localServiced = new LongAdder();

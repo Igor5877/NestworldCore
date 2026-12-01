@@ -978,9 +978,16 @@ public final class BusTransit {
         }
         for (var e : take) {
             long n = 0;
+            long lose = 0;
+            if (TEST_LOSE_ONE && ok && r.export && e.getValue() > 1 && TEST_LOST_DONE.compareAndSet(false, true)) {
+                lose = 1;
+                TEST_LOST.add(1);
+                Ae2Compat.LOG.warn("[nestworld-compat-ae2] TEST-ONLY testTransitLoseOne: one unit of {} lost at {}", e.getKey(), r.nPos.toShortString());
+            }
+            final long want = e.getValue() - lose;
             if (ok) {
                 try {
-                    n = Math.max(0, Math.min(e.getValue(), facade.push(e.getKey(), e.getValue(), Actionable.MODULATE)));
+                    n = Math.max(0, Math.min(want, facade.push(e.getKey(), want, Actionable.MODULATE)));
                 } catch (Throwable t) {
                     C.regionFailures.increment();
                     Ae2Compat.LOG.error("[nestworld-compat-ae2] bus transit push failed at {}", r.nPos.toShortString(), t);
@@ -997,7 +1004,7 @@ public final class BusTransit {
                     C.impBackToSource.add(n);
                 }
                 if (r.orphan || r.recoveryFromNbt) C.recoveredNeighbour.add(n);
-                long left = e.getValue() - n;
+                long left = e.getValue() - lose - n;
                 if (left > 0) r.addHeld(e.getKey(), left, tickNow(r));
             }
         }
@@ -1645,6 +1652,7 @@ public final class BusTransit {
         long t0 = System.nanoTime(), deadline = t0 + 5_000_000_000L;
         while (REGION_STEPS.get() > 0 && System.nanoTime() < deadline) Thread.onSpinWait();
         C.stopWaitNanos.add(System.nanoTime() - t0);
+        Ae2Compat.LOG.info("[nestworld-compat-ae2] CONSERVATION at stop (no region step running={}): {}", REGION_STEPS.get() == 0, ledger());
         if (REGION_STEPS.get() > 0) {
             C.stopWaitTimeout.increment();
             Ae2Compat.LOG.error("[nestworld-compat-ae2] bus transit: {} region step(s) still running at the final save; their "
@@ -1834,6 +1842,27 @@ public final class BusTransit {
                 + c.mainOpNsTransit.sum() / 1000 + "us/" + c.mainOpsTransit.sum() + " commit=" + c.commitNs.sum() / 1000
                 + "us region=" + c.regionNs.sum() / 1000 + "us grids=" + gl.size();
     }
+
+    /** AE2-UNPIN-001 CONSERVATION: whole-run transit ledger. Every amount a transit record takes (import from the source,
+     *  export from the network, held amounts adopted from NBT) leaves through exactly one accounted exit (to network, back
+     *  to source, to neighbour, back to network, dropped as item entity, sealed to NBT) or is still held / in flight.
+     *  invariant = in - out - heldNow; exact at quiescence (server stop: no region step, no MAIN op). voidedHeld is the
+     *  fixture-only loss path and must stay 0. */
+    public static String ledger() {
+        var c = C;
+        long in = c.impFromSource.sum() + c.expFromNetwork.sum() + c.loadedHeld.sum();
+        long out = c.impToNetwork.sum() + c.impBackToSource.sum() + c.expToNeighbour.sum() + c.expBackToNetwork.sum()
+                + c.dropped.sum() + c.sealedHeld.sum();
+        long held = heldNow();
+        return "transitLedger{in=" + in + " out=" + out + " heldNow=" + held + " invariant(in-out-held)=" + (in - out - held)
+                + " voidedHeld(must be 0)=" + c.voidedHeld.sum() + " testLost=" + TEST_LOST.sum() + "}";
+    }
+
+    /** TEST-ONLY negative control (-Dnestworld.compatAe2.testTransitLoseOne=true): ONE export push silently loses one unit
+     *  (neither pushed, held nor counted) — the ledger must show invariant 1. Never on live. */
+    static final boolean TEST_LOSE_ONE = Boolean.getBoolean("nestworld.compatAe2.testTransitLoseOne");
+    static final java.util.concurrent.atomic.AtomicBoolean TEST_LOST_DONE = new java.util.concurrent.atomic.AtomicBoolean();
+    static final LongAdder TEST_LOST = new LongAdder();
 
     /** Sum of held + in-flight amounts over all live records (MAIN read; region writes under the record monitor). */
     public static long heldNow() {

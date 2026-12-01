@@ -17,7 +17,11 @@ import org.spongepowered.asm.mixin.Shadow;
 public abstract class ChemicalP2PInputGuardMixin {
     @Shadow @Final private me.ramidzkh.mekae2.ae2.ChemicalP2PTunnelPart part;
 
-    private ReentrantLock nw$enter() { return ChestGuard.enterNode(part.getGridNode()); }
+    private ReentrantLock nw$enter() {
+        // AE2-UNPIN-001 CHEM-P2P-LANE: the P2PService lane instead of P(G) (see P2PLane); exit() unlocks it (LocalLock)
+        if (net.nestworld.compat.ae2.glue.P2PLane.ON) return net.nestworld.compat.ae2.glue.P2PLane.enter(part.getGridNode());
+        return ChestGuard.enterNode(part.getGridNode());
+    }
 
     @WrapMethod(method = "getTanks()I")
     private int nw$tanks(Operation<Integer> op) {
