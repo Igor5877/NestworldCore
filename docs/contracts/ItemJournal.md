@@ -58,6 +58,7 @@ Evidence:
 | CHUNK | `ChunkEvent.Load/Unload`, `ChunkDataEvent.Save`, only for chunks with a SLOT change in the last 1200 ticks | event thread |
 | LOG / COMMAND | log4j appender on the root logger (WARN and ERROR); `CommandEvent` with arguments removed for private-message and login commands | logging / command thread |
 | HEARTBEAT | `ServerTickEvent` END every 20 ticks | server thread |
+| MENU_OPEN / MENU_CLOSE | `PlayerContainerEvent.Open` / `Close` (see "Menu rows") | thread that opened / closed the menu |
 
 Does NOT:
 - cancel or change any event, packet or menu;
@@ -70,12 +71,37 @@ Does NOT:
 to the queue, so they are safe on region threads. `addSlotListener` calls `broadcastChanges()`
 once, exactly as vanilla does when it adds its own listener in `initMenu`.
 
+## Menu rows (MENU_OPEN / MENU_CLOSE)
+
+Observation only, REGION_SAFE like the other observers: they copy values and offer to the queue.
+
+| Field | Value |
+|---|---|
+| `kind` | `MENU_OPEN` (`PlayerContainerEvent.Open`) or `MENU_CLOSE` (`PlayerContainerEvent.Close`); the client's `ServerboundContainerClosePacket` stays a PACKET `CONTAINER_CLOSE` row |
+| `container` | menu type registry key (`ForgeRegistries.MENU_TYPES`), or `unknown` |
+| `containerId` | the menu's `containerId` |
+| `thread` | the thread that handled the open / close (with region threading: which thread served the menu) |
+| `dim` | the player's dimension |
+| `x/y/z`, chunk | the block the menu belongs to, when known (see below); otherwise absent |
+| `detail` | `menu=<type>;class=<menu class simple name>[;block=<block id>;be=<BlockEntity simple name>;face=<face>]` (`blockDim=` when the click was in another dimension; then no position) |
+
+The block is known when the player's last `PlayerInteractEvent.RightClickBlock` (server side, any outcome)
+happened in the same or the previous server tick before `MENU_OPEN`. That event's handler records the position,
+the block id, the class of the **existing** block entity (`getExistingBlockEntity`: a map lookup that never
+creates one) and the face. `MENU_CLOSE` repeats the block of the open menu with the same `containerId`. Menus
+opened by items, commands or keybinds carry no position. Values in `detail` have `;` and `=` replaced by `_`.
+
 ## IntegrityReports
 
 `IntegrityReports.export(UUID player, Path directory)` is the only entry for mods. It calls the
 module's exporter on the caller's thread, then keeps only `item-journal.jsonl` (≤ 256 KiB) and
 `server-log.jsonl` (≤ 128 KiB) that the exporter reported, and deletes any other new file. Any
 failure returns an empty set; the report is saved without journal files.
+
+After the exporter it adds Core's read-only report sections (`IntegrityReports.exportSections`, also called
+directly by the `integrity-server` module 1.1.0): `ReportSections.collect(server, player, 50, 150, 65536)`,
+waited for at most 400 ms, each entry written as `report-<id>.json` (see docs/contracts/ReportSections.md,
+"Report files"). A file the exporter writes under such a name is deleted like any other unknown file.
 
 ## Module `integrity-journal` 1.0.0
 

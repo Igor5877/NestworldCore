@@ -27,6 +27,7 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.item.ItemTossEvent;
 import net.minecraftforge.event.entity.player.PlayerContainerEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.ChunkDataEvent;
 import net.minecraftforge.event.level.ChunkEvent;
 import net.minecraftforge.registries.ForgeRegistries;
@@ -60,6 +61,9 @@ import static net.nestworld.module.ItemJournalEvent.NONE;
  *   SLOT     ContainerListener on the player's inventory menu and on every opened menu; it runs
  *            where the menu compares its slots, so {@code thread} is the OBSERVING thread
  *   DROP / PICKUP / CRAFT  Forge item events
+ *   MENU_OPEN / MENU_CLOSE  PlayerContainerEvent.Open / Close: menu type, containerId, menu class, handling
+ *            thread, dim and, when the player right-clicked a block in the same or previous tick, that block
+ *            (pos, block id, block entity class, face) in {@code detail}
  *   CHUNK    load / unload / save, only for chunks where a SLOT change was seen in the last minute
  *   LOG      WARN and ERROR log lines; COMMAND executed commands, private-message arguments removed
  *   HEARTBEAT every 20 server ticks
@@ -100,6 +104,7 @@ final class JournalObservers implements AutoCloseable {
         });
         observers.listen(PlayerContainerEvent.Close.class, e -> {
             if (e.getEntity() instanceof ServerPlayer player) {
+                observers.menuRow("MENU_CLOSE", player, e.getContainer());
                 SlotTap inventory = observers.inventoryTaps.get(player.getUUID());
                 if (inventory != null) observers.currentTaps.put(player.getUUID(), inventory);
                 else observers.currentTaps.remove(player.getUUID());
@@ -108,9 +113,17 @@ final class JournalObservers implements AutoCloseable {
         observers.listen(PlayerEvent.PlayerLoggedOutEvent.class, e -> {
             observers.currentTaps.remove(e.getEntity().getUUID());
             observers.inventoryTaps.remove(e.getEntity().getUUID());
+            observers.lastClicks.remove(e.getEntity().getUUID());
+            observers.openMenus.remove(e.getEntity().getUUID());
+        });
+        observers.listen(PlayerInteractEvent.RightClickBlock.class, e -> {
+            if (e.getEntity() instanceof ServerPlayer player) observers.rightClick(player, e.getLevel(), e.getPos(), e.getFace());
         });
         observers.listen(PlayerContainerEvent.Open.class, e -> {
-            if (e.getEntity() instanceof ServerPlayer player) observers.attachMenu(player, e.getContainer());
+            if (e.getEntity() instanceof ServerPlayer player) {
+                observers.menuRow("MENU_OPEN", player, e.getContainer());
+                observers.attachMenu(player, e.getContainer());
+            }
         });
         observers.listen(TickEvent.PlayerTickEvent.class, e -> {
             if (e.phase == TickEvent.Phase.END && e.player instanceof ServerPlayer player) {
@@ -449,6 +462,87 @@ final class JournalObservers implements AutoCloseable {
                 clean(region), pending[0], null, null, null));
     }
 
+    // ---- menus ---------------------------------------------------------------------------------
+
+    /** The block a player last right-clicked: copied values only. */
+    private record BlockClick(long tick, String dim, BlockPos pos, String block, String blockEntity, String face) {}
+    /** The block attached to a player's open menu, so MENU_CLOSE can carry it too. */
+    private record OpenMenu(int containerId, BlockClick block) {}
+    private final Map<UUID, BlockClick> lastClicks = new ConcurrentHashMap<>();
+    private final Map<UUID, OpenMenu> openMenus = new ConcurrentHashMap<>();
+
+    /**
+     * Runs on the thread handling the click. Reads the block state and the EXISTING block entity
+     * (Forge getExistingBlockEntity: a map lookup, never creates or promotes one); stores copies.
+     */
+    private void rightClick(ServerPlayer player, Level level, BlockPos pos, net.minecraft.core.Direction face) {
+        if (level == null || pos == null) return;
+        BlockPos at = pos.immutable();
+        String block = null;
+        String blockEntity = null;
+        if (level.hasChunkAt(at)) {
+            var key = ForgeRegistries.BLOCKS.getKey(level.getBlockState(at).getBlock());
+            block = key == null ? null : key.toString();
+            BlockEntity be = level.getExistingBlockEntity(at);
+            blockEntity = be == null ? null : be.getClass().getSimpleName();
+        }
+        lastClicks.put(player.getUUID(), new BlockClick(server.getTickCount(), level.dimension().location().toString(), at,
+                block, blockEntity, face == null ? null : face.getSerializedName()));
+    }
+
+    private void menuRow(String kind, ServerPlayer player, AbstractContainerMenu menu) {
+        if (menu == null) return;
+        UUID id = player.getUUID();
+        long now = server.getTickCount();
+        String type;
+        try {
+            var key = ForgeRegistries.MENU_TYPES.getKey(menu.getType());
+            type = key == null ? "unknown" : key.toString();
+        } catch (UnsupportedOperationException noType) {
+            type = "unknown";
+        }
+        BlockClick block = null;
+        if (kind.equals("MENU_OPEN")) {
+            BlockClick click = lastClicks.remove(id);
+            if (click != null && now - click.tick() >= 0 && now - click.tick() <= 1) block = click;
+            openMenus.put(id, new OpenMenu(menu.containerId, block));
+        } else {
+            OpenMenu open = openMenus.remove(id);
+            if (open != null && open.containerId() == menu.containerId) block = open.block();
+        }
+        StringBuilder detail = new StringBuilder();
+        pair(detail, "menu", type);
+        pair(detail, "class", menu.getClass().getSimpleName());
+        String dim = player.level().dimension().location().toString();
+        int x = NONE, y = NONE, z = NONE, cx = NONE, cz = NONE;
+        if (block != null) {
+            pair(detail, "block", block.block());
+            pair(detail, "be", block.blockEntity());
+            pair(detail, "face", block.face());
+            if (block.dim().equals(dim)) {
+                x = block.pos().getX(); y = block.pos().getY(); z = block.pos().getZ();
+                cx = x >> 4; cz = z >> 4;
+            } else {
+                pair(detail, "blockDim", block.dim());
+            }
+        }
+        tap.offer(new ItemJournalEvent(kind, id, now, thread(), dim, x, y, z, cx, cz, null,
+                type, NONE, null, NONE, NONE, null, null, menu.containerId, NONE, NONE, null,
+                null, null, null, null, null, null, null, clip(detail.toString(), 1000)));
+    }
+
+    /** Appends {@code key=value}; ';' and '=' in values become '_', control characters are dropped. */
+    private static void pair(StringBuilder out, String key, String value) {
+        if (value == null || value.isEmpty()) return;
+        if (out.length() > 0) out.append(';');
+        out.append(key).append('=');
+        for (int i = 0; i < value.length() && i < 200; i++) {
+            char c = value.charAt(i);
+            if (c == ';' || c == '=') out.append('_');
+            else if (c >= 0x20 && c != 0x7f) out.append(c);
+        }
+    }
+
     // ---- world ---------------------------------------------------------------------------------
 
     private void chunk(net.minecraft.world.level.LevelAccessor accessor, ChunkPos pos, String state) {
@@ -465,6 +559,7 @@ final class JournalObservers implements AutoCloseable {
         interestingChunks.values().removeIf(tick -> now - tick > INTERESTING_TICKS);
         interestingBlocks.values().removeIf(seen -> now - seen.tick() > INTERESTING_TICKS);
         if (lastMutation.size() > 8192) lastMutation.clear();
+        lastClicks.values().removeIf(click -> now - click.tick() > 20);
         tap.offer(new ItemJournalEvent("HEARTBEAT", null, now, thread(), null, NONE, NONE, NONE, NONE, NONE, null,
                 null, NONE, null, NONE, NONE, null, null, NONE, NONE, NONE, null, null, null, null, null, null, null, null, null));
     }

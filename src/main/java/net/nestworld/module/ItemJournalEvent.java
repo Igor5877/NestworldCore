@@ -17,7 +17,7 @@ import java.util.UUID;
  *   Created on whichever game, network or logging thread observed the event; immutable afterwards.
  * </pre>
  *
- * @param kind one of PACKET, SLOT, DROP, PICKUP, CRAFT, CHUNK, LOG, COMMAND, HEARTBEAT,
+ * @param kind one of PACKET, SLOT, DROP, PICKUP, CRAFT, CHUNK, LOG, COMMAND, HEARTBEAT, MENU_OPEN, MENU_CLOSE,
  *             TX_START, TX_COMMIT, TX_ROLLBACK, RESYNC (Core click hook), MUTATE (block entity changed),
  *             MAILBOX_SEND, MAILBOX_RECEIVE (item entity ownership transfer between regions), or
  *             {@code <source>:<KIND>} for external observation-only events (see docs/contracts/ItemJournal.md)
@@ -28,7 +28,8 @@ import java.util.UUID;
  * @param thread name of the observing thread, at most 64 characters
  * @param source for external events ({@code <source>:<KIND>} rows offered through Core's ExternalJournal facade) the
  *               offering mod's source id ([a-z0-9_]{1,32}); null for every Core row
- * @param detail external events only: {@code key=value;key=value} text, at most 1000 characters; null otherwise
+ * @param detail {@code key=value;key=value} text, at most 1000 characters: external events and MENU_OPEN / MENU_CLOSE
+ *               ({@code menu=…;class=…;block=…;be=…;face=…}); null on other Core rows
  * Absent int fields hold {@link #NONE}; absent strings are null.
  */
 public record ItemJournalEvent(String kind, UUID player, long tick, String thread,
