@@ -152,8 +152,12 @@ final class BusImportContinuation {
             return;
         }
         lease = acquired;
-        ready = true;
+        // AE2-UNPIN-001 CONSERVATION (2026-12-01, LK1-A): in model A the suffix runs HERE and only then may the worker's
+        // commit pass see the record as processable. ready=true before the suffix let the worker finalize the record
+        // (left == 0) while this thread was still adding extracted items to its buffer -> those items left the ledger
+        // with the terminated record (lost). Model B keeps the old order (resume() runs the suffix on this thread later).
         if (record.gs.workerOwned) runSuffixOnOwnerModelA();
+        ready = true;
         BusTransit.publish(record);
     }
 

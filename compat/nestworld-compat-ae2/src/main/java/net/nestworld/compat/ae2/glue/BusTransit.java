@@ -216,6 +216,7 @@ public final class BusTransit {
         final LinkedHashMap<AEKey, Long> held = new LinkedHashMap<>();
         final LinkedHashMap<AEKey, Long> inflight = new LinkedHashMap<>();
         long extracted, committed, returned, droppedAmt;
+        long loadedAmt, sealedAmt;   // CONSERVATION per record: adopted from NBT / sealed to NBT
 
         Rec(long id, boolean export, IOBusPart bus, BusState bs, Grid grid, GridState gs, ServerLevel level, BlockPos hostPos,
             Direction busSide, String nType, IActionSource source, long opTick, int opServerTick, TickTracker tt, long ttGen,
@@ -1554,7 +1555,24 @@ public final class BusTransit {
 
     static void terminal(Rec r, int tick) {
         BusState bs = ((NwTransitBus) r.bus).nw$transit();
+        boolean rescued = false, inflight = false;
+        synchronized (r) {
+            // CONSERVATION safety net: a record never terminates while it still holds or has in flight anything
+            // (that amount would leave every ledger = loss). Back to the network side; counted (gate: 0).
+            if (!r.held.isEmpty() || !r.inflight.isEmpty()) {
+                terminalHeldRescued.increment();
+                RESCUE_LOG.set(r.nPos.toShortString() + " " + (r.export ? "export" : "import") + " held=" + r.held + " inflight=" + r.inflight);
+                inflight = !r.inflight.isEmpty();
+                if (!inflight) { r.phase = HELD_MAIN; r.result = R_NONE; }
+                rescued = true;
+            }
+        }
+        if (rescued) {
+            if (!inflight) publish(r);     // inflight: the region step that owns it publishes on completion
+            return;
+        }
         if (!bs.live.remove(r)) return;   // already terminal (duplicate queue entry)
+        recordBalance(r);
         if (r.importContinuation != null) {
             // Core handoff leases close on MAIN only; model A reaches terminal() on the AE2 worker.
             var server = r.level.getServer();
@@ -1693,6 +1711,7 @@ public final class BusTransit {
                     // NBT owns exactly this record's held amounts (written by the last save, untouched since)
                     C.sealedToNbt.increment();
                     C.sealedHeld.add(r.heldTotal());
+                    r.sealedAmt += r.heldTotal();
                     r.held.clear();
                     r.orphan = true;
                     r.phase = DONE;
@@ -1780,6 +1799,7 @@ public final class BusTransit {
             total += amt;
         }
         C.loadedHeld.add(total);
+        r.loadedAmt = total;
         r.phase = total > 0 ? HELD_MAIN : DONE;
         r.result = total > 0 ? R_NONE : R_CANCELLED;
         r.modDone = true;
@@ -1855,7 +1875,32 @@ public final class BusTransit {
                 + c.dropped.sum() + c.sealedHeld.sum();
         long held = heldNow();
         return "transitLedger{in=" + in + " out=" + out + " heldNow=" + held + " invariant(in-out-held)=" + (in - out - held)
-                + " voidedHeld(must be 0)=" + c.voidedHeld.sum() + " testLost=" + TEST_LOST.sum() + "}";
+                + " voidedHeld(must be 0)=" + c.voidedHeld.sum() + " testLost=" + TEST_LOST.sum() + " terminalHeldRescued(must be 0)=" + terminalHeldRescued.sum() + " lastRescue=" + RESCUE_LOG.get() + "} recordLeaks=" + new java.util.TreeMap<>(
+                LEAKS.entrySet().stream().collect(java.util.stream.Collectors.toMap(e -> e.getKey(), e -> e.getValue()[0] + "x/" + e.getValue()[1])))
+                + " samples=" + LEAK_SAMPLES;
+    }
+
+    /** CONSERVATION per record at terminal: extracted + adopted - (committed + returned + dropped + sealed) - still held. */
+    static final LongAdder terminalHeldRescued = new LongAdder();
+    static final java.util.concurrent.atomic.AtomicReference<String> RESCUE_LOG = new java.util.concurrent.atomic.AtomicReference<>("-");
+    static final java.util.Map<String, long[]> LEAKS = new ConcurrentHashMap<>();
+    static final java.util.List<String> LEAK_SAMPLES = Collections.synchronizedList(new ArrayList<>());
+
+    static void recordBalance(Rec r) {
+        long leak;
+        String held;
+        synchronized (r) {
+            leak = r.extracted + r.loadedAmt - r.committed - r.returned - r.droppedAmt - r.sealedAmt - r.heldTotal() - r.inflightTotal();
+            held = r.held.isEmpty() && r.inflight.isEmpty() ? "" : " held=" + r.held + " inflight=" + r.inflight;
+        }
+        if (leak == 0 && held.isEmpty()) return;
+        String k = (r.export ? "export" : "import") + " result=" + r.result + (r.orphan ? " orphan" : "") + (r.recoveryFromNbt ? " fromNbt" : "")
+                + (r.importContinuation != null ? " cursor" : "");
+        long[] v = LEAKS.computeIfAbsent(k, x -> new long[2]);
+        synchronized (v) { v[0]++; v[1] += leak; }
+        if (LEAK_SAMPLES.size() < 12) LEAK_SAMPLES.add(k + " leak=" + leak + " extracted=" + r.extracted + " loaded=" + r.loadedAmt
+                + " committed=" + r.committed + " returned=" + r.returned + " dropped=" + r.droppedAmt + " sealed=" + r.sealedAmt + held
+                + " at " + r.nPos.toShortString() + " nType=" + r.nType);
     }
 
     /** TEST-ONLY negative control (-Dnestworld.compatAe2.testTransitLoseOne=true): ONE export push silently loses one unit
