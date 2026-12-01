@@ -131,7 +131,9 @@ public final class OwnedBlockCallbacks {
         var q = PENDING.get(g);
         if (q == null || q.isEmpty() || !GridPhaseGate.holds(g)) return;
         for (Pending e; (e = q.poll()) != null; ) {
-            if (e.host.isRemoved() || e.level.getBlockEntity(e.pos) != e.host) { queuedStale.increment(); continue; }
+            // lifecycle only — never read the world here (an off-thread getBlockEntity can block on a chunk load while MAIN
+            // waits for this domain: pH2-A 2026-12-01 hang). A replaced / unloaded host is marked removed by its own lifecycle.
+            if (e.host.isRemoved() || (e.host instanceof NwAeBlockEntity life && life.nw$removed())) { queuedStale.increment(); continue; }
             long[] now = GridWorker.phaseState(g);
             // delivered before any device tick of the phase that has just started (phaseStart) = stock order
             if (now[0] > e.atEmit[0] + (phaseStart ? 1 : 0)) late.increment(); else onTime.increment();

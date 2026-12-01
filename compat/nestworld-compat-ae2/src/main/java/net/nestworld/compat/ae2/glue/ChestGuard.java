@@ -56,7 +56,17 @@ public final class ChestGuard {
     /** MAIN (ownership computation): guard this handler for this storage bus. */
     static void register(Object wrapper, Object nodeSource) {
         if (GUARDED.put(wrapper, nodeSource) != nodeSource) registered.increment();
+        anyGuarded = true;
+        // GUARD-NEG-CACHE: a "not guarded" answer cached on the object before this registration must be re-resolved
+        if (wrapper instanceof LocalLockHolder h && h.nw$localLock() == NOT_GUARDED) h.nw$localLock(null);
     }
+
+    /** GUARDED is never emptied: a volatile flag instead of ConcurrentHashMap.isEmpty() (sumCount) on every guarded call. */
+    private static volatile boolean anyGuarded;
+    /** GUARD-NEG-CACHE (flag guardNegCache, default OFF, needs guardLockField): sentinel cached on an inventory object that is
+     *  not registered — its guarded calls return at once; {@link #register} clears it. */
+    public static final boolean NEG_CACHE = Boolean.getBoolean("nestworld.compatAe2.guardNegCache");
+    static final ReentrantLock NOT_GUARDED = new ReentrantLock();
 
     static boolean isGuarded(Object wrapper) { return wrapper != null && GUARDED.containsKey(wrapper); }
 
@@ -171,15 +181,21 @@ public final class ChestGuard {
     public static ReentrantLock enter(Object wrapper) {
         if (LOCK_FIELD && wrapper instanceof LocalLockHolder h) {
             ReentrantLock l = h.nw$localLock();
-            if (l != null) return enterLocalLock((LocalLock) l);
+            if (l != null) return l == NOT_GUARDED ? null : enterLocalLock((LocalLock) l);
         }
-        if (wrapper == null || GUARDED.isEmpty()) return null;
+        if (wrapper == null || !(NEG_CACHE ? anyGuarded : !GUARDED.isEmpty())) return null;
         if (LOCAL || LOCAL_IFACE) {
             Object k = LOCAL_KEY.get(wrapper);
             if (k != null) return enterLocal(cacheLock(wrapper, k));
         }
         Object src = GUARDED.get(wrapper);
-        if (src == null) return null;
+        if (src == null) {
+            if (NEG_CACHE && LOCK_FIELD && wrapper instanceof LocalLockHolder h && h.nw$localLock() == null) {
+                h.nw$localLock(NOT_GUARDED);
+                if (GUARDED.containsKey(wrapper)) h.nw$localLock(null);   // registered concurrently: undo
+            }
+            return null;
+        }
         if (LOCAL && src instanceof appeng.parts.storagebus.StorageBusPart) { LOCAL_KEY.put(wrapper, wrapper); return enterLocal(cacheLock(wrapper, wrapper)); }
         if (LOCAL_IFACE && src instanceof appeng.helpers.InterfaceLogic logic) { LOCAL_KEY.put(wrapper, logic); return enterLocal(cacheLock(wrapper, logic)); }
         IGridNode node = nodeOf(src);
