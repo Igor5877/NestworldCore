@@ -371,6 +371,37 @@ public final class NetDiag {
         cached.putLong("types", cachedInv.size());
         cached.putLong("count", total);
         storage.put("cached", cached);
+        // 0.9.10: top-20 of the cached inventory (same P(G) exclusion as the totals above)
+        List<Map.Entry<AEKey, Long>> all = new ArrayList<>();
+        for (var e : cachedInv) all.add(Map.entry(e.getKey(), e.getLongValue()));
+        all.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
+        ListTag top = new ListTag();
+        for (int i = 0; i < all.size() && i < 20; i++) {
+            CompoundTag t = new CompoundTag();
+            t.putString("item", String.valueOf(all.get(i).getKey().getId()));
+            t.putString("nbtHash", DiagJournal.nbtHash(all.get(i).getKey()));
+            t.putLong("count", all.get(i).getValue());
+            top.add(t);
+        }
+        storage.put("top", top);
+
+        // 0.9.10: hosts of this grid whose block callbacks were deferred to another domain in the last 5 minutes
+        int deferredHosts = 0;
+        long lastDeferred = 0;
+        java.util.Set<Long> seenHosts = new java.util.HashSet<>();
+        for (IGridNode n : grid.getNodes()) {
+            BlockEntity be = hostBe(n.getOwner());
+            if (be == null || !seenHosts.add(be.getBlockPos().asLong())) continue;
+            long t = DiagWindows.deferredWithinWindow(be.getLevel(), be.getBlockPos().asLong());
+            if (t > 0) {
+                deferredHosts++;
+                lastDeferred = Math.max(lastDeferred, t);
+            }
+        }
+        if (deferredHosts > 0) {
+            storage.putLong("hostsWithDeferredBlockCallbacks5m", deferredHosts);
+            storage.putLong("lastDeferredBlockCallbackAgoMs", System.currentTimeMillis() - lastDeferred);
+        }
 
         // storage hosts (drives / ME chests, nearest first) and other storage providers on the grid
         List<Object[]> hosts = new ArrayList<>();      // {distance, IChestOrDrive, BlockEntity, IGridNode}
@@ -399,6 +430,18 @@ public final class NetDiag {
                             o.putString("lastReason", String.valueOf(fd.nw$diagLastReason()));
                             o.putLong("lastResultTick", fd.nw$diagLastResultTick());
                             o.putLong("notPlacedInARow", fd.nw$diagNotPlaced());
+                        }
+                        String lr = fd.nw$diagLastResult();
+                        boolean rejecting = "REJECTED".equals(lr) || "NO_SPACE".equals(lr)
+                                || (Boolean.TRUE.equals(blocked) && fd.nw$diagNotPlaced() > 0);   // blocked right after a placement is normal
+                        if (rejecting && deferredHosts > 0) {
+                            verdict.add(v("FORMATION_PLANE_BLOCKED_CALLBACK_DEFERRED " + posStr(hostBe(ow)) + " " + ((AEBasePart) ow).getSide()
+                                    + ": the formation plane " + (Boolean.TRUE.equals(blocked) ? "is marked 'target occupied' (blocked)"
+                                    : "last refused to place (" + lr + ")") + ", and the 'neighbour changed' signal that clears this is "
+                                    + "being delivered late: " + deferredHosts + " AE2 block(s) of this network had their block update "
+                                    + "handed to another thread in the last 5 minutes (last " + (System.currentTimeMillis() - lastDeferred) / 1000
+                                    + " s ago). Typical cause: AE2 not pinned to the main thread. Effect: items meant to be placed may go "
+                                    + "into other network storage instead, or the plane stops placing"));
                         }
                         if (fd.nw$diagNotPlaced() >= 3) {
                             verdict.add(v("FORMATION_PLANE_NOT_PLACING " + posStr(hostBe(ow)) + " " + ((AEBasePart) ow).getSide()
@@ -617,6 +660,20 @@ public final class NetDiag {
         return a;
     }
 
+    /** True when AE2 is pinned to MAIN (namespace pin, or both drive and cable bus BE pins); null when unknown. */
+    static Boolean ae2Pinned() {
+        try {
+            ClassLoader cl = NetDiag.class.getClassLoader();
+            Class<?> sys = Class.forName("net.nestworld.region.NestworldRegionSystem", true, cl);
+            Object pins = sys.getMethod("getPins").invoke(sys.getMethod("get").invoke(null));
+            @SuppressWarnings("unchecked") List<String> mods = (List<String>) pins.getClass().getMethod("modList").invoke(pins);
+            var isBe = pins.getClass().getMethod("isBePinned", String.class);
+            return mods.contains("ae2") || ((boolean) isBe.invoke(pins, "ae2:drive") && (boolean) isBe.invoke(pins, "ae2:cable_bus"));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     private static void pins(CompoundTag a) {
         try {
             ClassLoader cl = NetDiag.class.getClassLoader();
@@ -652,7 +709,13 @@ public final class NetDiag {
         put(c, "gridWorker.ingressContended", GridWorker.ingressContended.sum());
         put(c, "journal.emitted", DiagJournal.emitted.sum());
         put(c, "journal.failed", DiagJournal.failed.sum());
-        return c;                                   // non-zero counters only
+        // 0.9.10 sliding 5-minute windows (per JVM, always present)
+        c.putLong("formationPlaced5m", DiagWindows.formationPlaced.sum());
+        c.putLong("formationRejected5m", DiagWindows.formationRejected.sum());
+        c.putLong("annihilationInserted5m", DiagWindows.annihilationInserted.sum());
+        c.putLong("blockCallbacksDeferred5m", DiagWindows.blockCallbacksDeferred.sum());
+        c.putLong("blockCallbacksInline5m", DiagWindows.blockCallbacksInline.sum());
+        return c;                                   // other counters: non-zero only
     }
 
     private static void addFields(CompoundTag c, String prefix, Object holder) {

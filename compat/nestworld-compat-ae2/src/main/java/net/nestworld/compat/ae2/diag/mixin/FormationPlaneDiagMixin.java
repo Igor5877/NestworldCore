@@ -119,6 +119,8 @@ public abstract class FormationPlaneDiagMixin implements FormationPlaneDiag {
         ServerLevel level = s == null ? null : s.nw$diagLevel();
         long tick = level == null || level.getServer() == null ? 0 : level.getServer().getTickCount();
         if (!"SIMULATE_ONLY".equals(result)) {
+            if (placed > 0) net.nestworld.compat.ae2.glue.DiagWindows.formationPlaced.add(1);
+            else net.nestworld.compat.ae2.glue.DiagWindows.formationRejected.add(1);
             nw$lastResult = result;
             nw$lastReason = reason;
             nw$lastResultTick = tick;
@@ -137,8 +139,8 @@ public abstract class FormationPlaneDiagMixin implements FormationPlaneDiag {
         nw$lastEmitTick = tick;
         BlockPos target = s == null ? null : s.nw$diagPos();
         BlockState st = s == null ? null : nw$stateIfLoaded(level, target);
-        DiagJournal.formationAttempt(self, item, nw$amount, placed, result, reason, level, target,
-                st, repeats);
+        DiagJournal.formationAttempt(self, what != null ? what : nw$what, item, nw$amount, placed, result, reason, level, target,
+                st, repeats, nw$blockedBefore);
     }
 
 

@@ -10,7 +10,7 @@ plugins {
     id 'org.spongepowered.mixin' version '0.7.38'
 }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
-version = '0.9.9'
+version = '0.9.10'
 group = 'net.nestworld.compat'
 
 def ae2Jar = file('libs/appliedenergistics2-forge-15.4.10.jar')
@@ -68,3 +68,9 @@ tasks.named('jar', Jar).configure {
     finalizedBy 'reobfJar'
 }
 tasks.named('jarJar').configure { archiveBaseName = 'nestworld-compat-ae2' }
+// The Forge metadata version comes from `version` above (single source of truth: a stale literal in mods.toml made
+// 0.9.7 jars report 0.9.1 in /nwcompatae2 status and to Forge).
+tasks.named('processResources', ProcessResources).configure {
+    inputs.property 'addon_version', project.version
+    filesMatching('META-INF/mods.toml') { expand addon_version: project.version }
+}

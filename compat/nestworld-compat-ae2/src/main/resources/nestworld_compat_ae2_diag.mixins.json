@@ -19,7 +19,13 @@
     "StorageHelperDiagMixin",
     "FormationPlaneDiagMixin",
     "PlacementStrategyFacadeDiagAccessor",
-    "ItemPlacementStrategyDiagAccessor"
+    "ItemPlacementStrategyDiagAccessor",
+    "BasicCellInventoryDiagAccessor",
+    "DelegatingMEInventoryDiagAccessor",
+    "NetworkStorageDiagMixin",
+    "MEStorageMenuDiagMixin",
+    "CraftingTermSlotDiagMixin",
+    "ItemPickupStrategyDiagMixin"
   ],
   "injectors": { "defaultRequire": 0 },
   "mixinextras": { "minVersion": "0.4.1" }
