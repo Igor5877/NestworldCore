@@ -26,7 +26,9 @@ public final class StopSave {
 
     // ---- TEST-ONLY flags (default off; never on a real server)
     /** Sleep this many ms after every chunk written once the stop sequence has begun (slow-save test). */
-    static final long TEST_SLOW_STOP_CHUNK_MS = Long.getLong("nestworld.test.slowStopSaveChunkMs", 0L);
+    static volatile long TEST_SLOW_STOP_CHUNK_MS = Long.getLong("nestworld.test.slowStopSaveChunkMs", 0L);
+    /** Slow-save test: at stop, mark the loaded spawn-area chunks dirty and spread this many ms of sleep over their writes. */
+    static final long TEST_SLOW_STOP_TOTAL_MS = Long.getLong("nestworld.test.slowStopSaveTotalMs", 0L);
 
     /** A ServerStoppingEvent handler (Core's own) that never returns (hung-handler test). */
     static final boolean TEST_HANG_STOPPING_HANDLER = Boolean.getBoolean("nestworld.test.hangStoppingHandler");
@@ -72,6 +74,7 @@ public final class StopSave {
             LOGGER.info("[NestWorld/StopSave] pre-stop save disabled (-Dnestworld.stopSaveFirst=false)");
             return;
         }
+        if (TEST_SLOW_STOP_TOTAL_MS > 0) testMarkSpawnChunksDirty(server);
         long t0 = System.nanoTime();
         long c0 = CHUNKS_WRITTEN.get();
         int players = server.getPlayerList() != null ? server.getPlayerList().getPlayerCount() : 0;
@@ -84,6 +87,24 @@ public final class StopSave {
             LOGGER.error("[NestWorld/StopSave] pre-stop save failed after {} ms (chunks {}); continuing the normal stop",
                     (System.nanoTime() - t0) / 1_000_000L, CHUNKS_WRITTEN.get() - c0, t);
         }
+    }
+
+    /** TEST ONLY (Server thread, at stop): make the save slow AND progressing — every loaded chunk within 16 chunks of
+     *  spawn is marked unsaved and the configured total is spread as a per-chunk sleep over their writes. */
+    private static void testMarkSpawnChunksDirty(MinecraftServer server) {
+        net.minecraft.server.level.ServerLevel ow = server.overworld();
+        net.minecraft.core.BlockPos spawn = ow.getSharedSpawnPos();
+        int n = 0;
+        for (int dx = -16; dx <= 16; dx++) {
+            for (int dz = -16; dz <= 16; dz++) {
+                net.minecraft.world.level.chunk.LevelChunk c =
+                        ow.getChunkSource().getChunkNow((spawn.getX() >> 4) + dx, (spawn.getZ() >> 4) + dz);
+                if (c != null) { c.setUnsaved(true); n++; }
+            }
+        }
+        if (n > 0) TEST_SLOW_STOP_CHUNK_MS = Math.max(1, TEST_SLOW_STOP_TOTAL_MS / n);
+        LOGGER.warn("[NestWorld/StopSave] TEST: slow save -- {} spawn-area chunks marked dirty, {} ms sleep per chunk write",
+                n, TEST_SLOW_STOP_CHUNK_MS);
     }
 
     /** TEST ONLY: NestworldRegionSystem.onServerStopping calls this first; hangs forever when the test flag is set. */
