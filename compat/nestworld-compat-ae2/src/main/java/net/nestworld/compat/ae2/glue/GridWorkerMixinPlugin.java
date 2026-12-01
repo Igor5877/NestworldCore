@@ -20,7 +20,7 @@ public final class GridWorkerMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".FacadeInterfaceTickMixin")) return Boolean.getBoolean("nestworld.compatAe2.interfaceLocalLocks");   // AE2-UNPIN-001
         if (mixinClassName.contains(".Facade")) return Boolean.getBoolean("nestworld.compatAe2.guardLocalLocks");   // AE2-UNPIN-001
         // optional foreign targets (ExtendedAE): apply only when the target class exists
-        if (mixinClassName.contains(".ExtendedAe") || mixinClassName.contains(".Sophisticated") || mixinClassName.contains(".ChemicalP2P")
+        if (mixinClassName.contains(".ExtendedAe") || mixinClassName.contains(".SoulStorage") || mixinClassName.contains(".Sophisticated") || mixinClassName.contains(".ChemicalP2P")
                 || mixinClassName.contains(".Mekanism") || mixinClassName.contains(".Titanium") || mixinClassName.contains(".AppFlux")) {
             return GridWorkerMixinPlugin.class.getClassLoader().getResource(targetClassName.replace('.', '/') + ".class") != null;
         }

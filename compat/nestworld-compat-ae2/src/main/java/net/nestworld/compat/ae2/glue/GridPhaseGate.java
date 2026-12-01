@@ -104,7 +104,7 @@ public final class GridPhaseGate {
             }
             boolean outer = n.nw$phaseDepth() == 0;
             n.nw$phaseDepth(n.nw$phaseDepth() + 1);
-            if (outer) { PHASE_OWNER.put(g, Thread.currentThread()); LAST_ACQUIRE.get()[0] = System.nanoTime(); DeferredTickOps.drain(g); }
+            if (outer) { PHASE_OWNER.put(g, Thread.currentThread()); LAST_ACQUIRE.get()[0] = System.nanoTime(); OwnedBlockCallbacks.drain(g, true); DeferredTickOps.drain(g); }
             try {
                 if (drain) Staging.point("phase-active", g);
                 return body.get();

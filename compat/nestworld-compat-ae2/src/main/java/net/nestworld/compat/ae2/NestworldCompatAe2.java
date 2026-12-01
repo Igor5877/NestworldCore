@@ -107,6 +107,8 @@ public final class NestworldCompatAe2 {
                                 net.nestworld.compat.ae2.glue.GridCoverageCommand.grid1(c.getSource().getServer()))))
                         .then(Commands.literal("worker").executes(c -> say(c.getSource(),
                                 net.nestworld.compat.ae2.glue.GridWorker.status())))
+                        .then(Commands.literal("blockcbfx").executes(c -> say(c.getSource(),
+                                net.nestworld.compat.ae2.glue.BlockCallbackFixture.run(c.getSource().getServer()))))
                         .then(Commands.literal("ingress")
                                 .then(Commands.literal("start").executes(c -> say(c.getSource(),
                                         net.nestworld.compat.ae2.glue.IngressCensus.start())))

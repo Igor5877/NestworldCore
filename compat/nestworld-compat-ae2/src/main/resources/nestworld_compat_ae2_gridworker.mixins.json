@@ -24,6 +24,7 @@
     "GenericStackItemStorageAccessor",
     "ItemHandlerBatchLockMixin",
     "GenericStackInvLockFieldMixin",
+    "SoulStorageMainServiceMixin",
     "InterfaceConfigInvGuardMixin",
     "AppFluxDistributeMainServiceMixin",
     "FacadeScopeMixin",

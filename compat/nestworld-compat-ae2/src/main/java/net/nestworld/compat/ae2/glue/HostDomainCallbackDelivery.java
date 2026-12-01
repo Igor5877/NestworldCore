@@ -48,6 +48,11 @@ public final class HostDomainCallbackDelivery {
         return null;
     }
 
+    /** AE2-UNPIN-001 BLOCK-CB-QUEUE: same delivery marker for callbacks drained at a grid phase start. */
+    static void runMarkedPublic(Runnable call) {
+        runMarked(call);
+    }
+
     private static void runMarked(Runnable call) {
         boolean[] d = DELIVERING.get();
         boolean prev = d[0];
@@ -96,6 +101,30 @@ public final class HostDomainCallbackDelivery {
             if (obs != null) obs.delivered(ch, node, label, host);
             return;
         }
+        // AE2-UNPIN-001 BLOCK-CB-SYNC: a host claimed by a worker-owned grid — inline under P(G) (flag), else census
+        boolean ownedHost = false;
+        int emitTick = 0;
+        appeng.me.Grid ownedGridAt = null;
+        long[] phAt = null;
+        if (ch == Channel.BLOCK && GridWorker.ENABLED) {
+            if (OwnedBlockCallbacks.tryInline(level, pos, host, label, call)) {
+                c(ch, k.cbInDomain, k.stInDomain, k.bkInDomain, k.clInDomain).increment();
+                return;
+            }
+            ownedGridAt = OwnedBlockCallbacks.ownedGrid(level, pos, host);
+            ownedHost = ownedGridAt != null;
+            if (ownedHost) { OwnedBlockCallbacks.deferredOwned.increment(); emitTick = OwnedBlockCallbacks.nowTick(); phAt = OwnedBlockCallbacks.emitState(ownedGridAt); }
+            if (ownedHost && OwnedBlockCallbacks.QUEUE) {
+                c(ch, k.cbDeferred, k.stDeferred, k.bkDeferred, k.clDeferred).increment();
+                if (obs != null) obs.emitted(ch, node, label, host, true);
+                OwnedBlockCallbacks.enqueue(ownedGridAt, level, pos, host, call, phAt);
+                return;
+            }
+        }
+        final boolean owned0 = ownedHost;
+        final int emit0 = emitTick;
+        final appeng.me.Grid og0 = ownedGridAt;
+        final long[] ph0 = phAt;
         c(ch, k.cbDeferred, k.stDeferred, k.bkDeferred, k.clDeferred).increment();
         if (obs != null) obs.emitted(ch, node, label, host, true);
         Consumer<Object> onTerminal = kind -> {
@@ -104,7 +133,10 @@ public final class HostDomainCallbackDelivery {
                     ch, label, type, pos.toShortString(), kind);
         };
         try {
-            BeDomainReady.enqueueTo(level, pos, type, () -> runInDomain(ch, node, label, host, level, pos, type, call), onTerminal);
+            BeDomainReady.enqueueTo(level, pos, type, () -> {
+                if (owned0) { OwnedBlockCallbacks.deliveredDeferred(emit0); OwnedBlockCallbacks.deliveredOrder(og0, ph0); }
+                runInDomain(ch, node, label, host, level, pos, type, call);
+            }, onTerminal);
         } catch (Throwable t) {
             c(ch, k.cbEnqueueFailed, k.stEnqueueFailed, k.bkEnqueueFailed, k.clEnqueueFailed).increment();
             Ae2Compat.LOG.warn("[nestworld-compat-ae2] BE-domain enqueue failed for an AE2 {} callback at {}: {} -- delivered inline",

@@ -72,6 +72,8 @@ final class GridOwnership {
             // AE2-UNPIN-001 stage 2 (bereach.py 2026-11-30): NO-TOUCH — crazyae2addons research-unit frame (node + controller
             // ref only); AE2 energy acceptor (no neighbour access; its FE ingress is the audited energy domain)
             "ResearchUnitFrameBE", "EnergyAcceptorBlockEntity");
+    static final boolean SOUL_ADAPTER = Boolean.getBoolean("nestworld.compatAe2.soulAdapter");
+    static final LongAdder soulAdapter = new LongAdder();
     static volatile String lastRefusal = "-";
     static final Set<String> TEST_ONLY_COVERED = Set.of(System.getProperty("nestworld.compatAe2.unpinTestCoveredTypes", "")
             .split(",")).stream().filter(x -> !x.isBlank()).collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -168,6 +170,11 @@ final class GridOwnership {
                 // objects are P(G)-guarded by identity (Mekanism/Forge/Titanium tank guard mixins)
                 if (part instanceof appeng.parts.storagebus.StorageBusPart sb2 && grid.size() >= ChestGuard.MIN_NODES) {
                     if ("mekanism:radioactive_waste_barrel".equals(type)) { mainServiced++; continue; }
+                    // AE2-UNPIN-001 SOUL-ADAPTER: soul laser base facade ops are synchronous MAIN calls (SoulStorageMainServiceMixin);
+                    // valid only while the laser base itself is ticked by MAIN
+                    if (SOUL_ADAPTER && "industrialforegoingsouls:soul_laser_base".equals(type) && BusTransit.domainIsMain(level, np, type)) {
+                        mainServiced++; soulAdapter.increment(); continue;
+                    }
                     if (("mekanism:thermal_evaporation_valve".equals(type) || "industrialforegoing:fluid_laser_base".equals(type))
                             && registerTanks(nb, d.getOpposite(), sb2)) { chestGuarded++; continue; }
                 }
@@ -332,6 +339,6 @@ final class GridOwnership {
                 + " | last claimable set: positions=" + lastTotal + " claimedByReason{nodeHost=" + lastHosts + " MM-group=" + lastGroupMembers
                 + "} class-2 via transit (not claimed)=" + lastTransitCovered + " MAIN-serviced (MVP-001)=" + lastMainServiced + " P(G)-guarded chests=" + lastChestGuarded + " uncovered class-2 (keeps grid B)=" + lastForeign
                 + " | unloadedNeighbour{refusals=" + unloadedNeighbourRefusals.sum() + " lastPart=" + lastUnloadedNeighbourPart
-                + " skippedNoTouchSides=" + unloadedNeighbourSkipped.sum() + "} " + LateNeighbours.status();
+                + " skippedNoTouchSides=" + unloadedNeighbourSkipped.sum() + "} " + LateNeighbours.status() + " soulAdapter{on=" + SOUL_ADAPTER + " accepted=" + soulAdapter.sum() + " testOnlyCovered=" + TEST_ONLY_COVERED + "}";
     }
 }

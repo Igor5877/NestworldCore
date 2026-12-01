@@ -159,6 +159,12 @@ public final class ChestGuard {
         return l;
     }
 
+    /** Slow path only (not per guarded call): does the current thread hold any local inventory lock? */
+    static boolean holdsAnyLocal() {
+        for (LocalLock l : LOCAL_LOCKS.values()) if (l.isHeldByCurrentThread()) return true;
+        return false;
+    }
+
     /** wrapper → its local lock key, resolved once (registrations are never removed): one map probe per guarded call. */
     private static final java.util.concurrent.ConcurrentHashMap<Object, Object> LOCAL_KEY = new java.util.concurrent.ConcurrentHashMap<>();
 

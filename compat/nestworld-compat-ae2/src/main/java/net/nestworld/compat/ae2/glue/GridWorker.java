@@ -164,6 +164,15 @@ public final class GridWorker {
         return c != null && c.get() > 0;
     }
 
+    /** AE2-UNPIN-001 BLOCK-CB census: per grid {phases started on the worker, phases running}. */
+    private static final Map<Grid, long[]> PHASES = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    static long[] phaseState(Grid g) {
+        long[] ph = PHASES.get(g);
+        if (ph == null) return new long[2];
+        synchronized (ph) { return ph.clone(); }
+    }
+
     public static boolean submit(Grid grid, Runnable body0) {
         if (!ENABLED || SUBMIT == null || !Ae2Compat.onMainThread() || !GridWorkerEligibility.eligible(grid)) return false;
         Object h = handle();
@@ -171,7 +180,11 @@ public final class GridWorker {
         Set<ResourceKey<Level>> levels = levelsOf(grid);
         if (levels.isEmpty()) return false;
         var pc = PENDING_JOBS.computeIfAbsent(grid, k -> new java.util.concurrent.atomic.AtomicInteger());
-        Runnable body = () -> { try { body0.run(); } finally { pc.decrementAndGet(); } };
+        long[] ph = PHASES.computeIfAbsent(grid, k -> new long[2]);   // {started, running} (BLOCK-CB census)
+        Runnable body = () -> {
+            synchronized (ph) { ph[0]++; ph[1]++; }
+            try { body0.run(); } finally { synchronized (ph) { ph[1]--; } pc.decrementAndGet(); }
+        };
         return submitCounted(h, grid, levels, body, pc);
     }
 
@@ -348,6 +361,8 @@ public final class GridWorker {
     /** Any-thread view of promoted (model A) grids — AE2-UNPIN-001 DeferredTickOps. */
     private static final java.util.Set<Grid> PROMOTED = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
+    static java.util.Set<Grid> promotedGrids() { return PROMOTED; }
+
     public static boolean isOwned(Grid g) {
         return g != null && PROMOTED.contains(g);
     }
@@ -362,6 +377,7 @@ public final class GridWorker {
         var server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
         int tick = server == null ? 0 : server.getTickCount();
         sweep(h, tick);
+        OwnedBlockCallbacks.drainIfNotOwned(grid);      // BLOCK-CB-QUEUE: a demoted grid never leaves callbacks behind
         String late = LateNeighbours.recheck(grid);   // AE2-UNPIN-001 LATE-STORAGE-BUS: a target chunk is FULL again
         if (late != null) GridOwnership.invalidate(grid);
         GridOwnership.Participants p = GridOwnership.participants(grid, tick);
@@ -445,7 +461,7 @@ public final class GridWorker {
                 + releaseRequests.sum() + " ownedGrids=" + OWNED.size() + " promotions=" + promotions.sum() + " demotions=" + demotions.sum()
                 + " demotionRequests=" + demotionRequests.sum() + " inline="
                 + inline.sum() + " awaits=" + awaits.sum() + " ingressLocked=" + ingressLocked.sum() + " ingressContended="
-                + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + " " + IfaceFlowCensus.status() + "\n" + CraftCalcOffMain.status() + "\n" + awaitSites() + "\n" + DeferredTickOps.status() + " transitCrafting{planned=" + BusTransit.C.craftingPlanned.sum() + " requests=" + BusTransit.craftRequests.sum() + " accepted=" + BusTransit.craftRequestsAccepted.sum() + "} inlineUnowned=" + inlineUnowned.sum() + " " + ChestGuard.waitsByClass() + " localDelegated=" + ChestGuard.localDelegated.sum() + " localServiced=" + ChestGuard.localServiced.sum() + " localLocked=" + ChestGuard.localLocked.sum() + " localScoped=" + ChestGuard.localScoped.sum() + " batchLocks=" + ChestGuard.batches.sum() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
+                + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + " " + IfaceFlowCensus.status() + "\n" + OwnedBlockCallbacks.status() + "\n" + CraftCalcOffMain.status() + "\n" + awaitSites() + "\n" + DeferredTickOps.status() + " transitCrafting{planned=" + BusTransit.C.craftingPlanned.sum() + " requests=" + BusTransit.craftRequests.sum() + " accepted=" + BusTransit.craftRequestsAccepted.sum() + "} inlineUnowned=" + inlineUnowned.sum() + " " + ChestGuard.waitsByClass() + " localDelegated=" + ChestGuard.localDelegated.sum() + " localServiced=" + ChestGuard.localServiced.sum() + " localLocked=" + ChestGuard.localLocked.sum() + " localScoped=" + ChestGuard.localScoped.sum() + " batchLocks=" + ChestGuard.batches.sum() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
                 + "\ndemotion reasons: " + DEMOTION_REASONS.entrySet().stream().map(e -> e.getValue().sum() + "× " + e.getKey()).toList();
     }
 
