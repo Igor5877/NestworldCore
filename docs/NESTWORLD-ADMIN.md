@@ -92,6 +92,41 @@ FTBChunks-подібні моди) залишай `chunkGenAdmitInflightCap` н�
 Текстові піни-файли можна редагувати вручну (застосуються при старті) або через
 команди (записуються одразу).
 
+## Піни: світ, config і сесія (CORE-PINS-CONFIG-001 / CORE-PINS-SESSION-001)
+
+Ефективний набір пінів = **world ∪ config ∪ session**. Планувальник бачить їх однаково (той самий шлях, що
+й `pinmod` на живому сервері: ефект із наступного тіку, той самий bump `pinsVersion`/кешу BE-політики).
+
+| Джерело | Де | Хто змінює | Зберігається |
+|---|---|---|---|
+| world | `<world>/data/nestworld-pinned-mods.txt`, `nestworld-be-pins.txt`, `nestworld-pins.txt` | команди, авто-пін, руками | так (як і раніше) |
+| config (базові) | `config/nestworld/pinned-mods.txt`, `pinned-block-entities.txt`, `pinned-entities.txt` | лише руками / кампанія оновлення `config/` | файл read-only для ядра |
+| session | `NestworldApi.pinModForSession(ns, reason)` з аддона | аддон | ніколи (лише цей JVM) |
+
+- Формат config-файлів той самий, що й у world-файлів: один id/неймспейс на рядок, порожні рядки й `#` пропускаються,
+  рядки обрізаються (`trim`); неймспейси модів — як є, id типів — через `ResourceLocation` (невалідні → WARN, пропуск).
+  Немає файлу → немає базових пінів і жодного рядка в лозі. Є файл → один INFO-рядок:
+  `Loaded N base pinned mod namespace(s) from config: [...]` (а також `… block-entity type(s) …`, `… entity type(s) …`).
+  Читаються в тій самій точці старту, що й world-файли (`loadMods`/`loadBe`/`load`). Так шаблонні флоти серверів
+  отримують піни через звичайну роздачу `config/`, не чіпаючи `world/`.
+- Config- і session-піни **ніколи не записуються** у world-файли (авто-пін, `pinmod`, `unpin*` пишуть лише
+  world-записи, як і раніше).
+- `unpinmod <ns>` / `unpin <type>` на базовому піні: відмова «stays pinned: it comes from config/nestworld/… and cannot be
+  removed at runtime». На session-піні: «stays pinned: it is a session pin requested by <reason> and stays for this run».
+  Якщо пін і з world, і з config/session — world-запис видаляється, пін лишається (відповідь це каже).
+- `/nestworld pins` додає походження в кінці кожного рядка: `  ae2 [world]`, `  mekanism [config]`,
+  `  foo [world+session: myaddon]`. Рядок `Loaded N pinned mod namespace(s): [...]` (world-файл) тепер закінчується
+  на ` (origin=world)`; так само для entity/BE.
+- Session API (`net.nestworld.api.NestworldApi`):
+  `pinModForSession(String ns, String reason)` — ідемпотентний, з будь-якого потоку, ніколи не кидає; виклик до
+  завантаження пінів ставиться в чергу й застосовується при `loadMods` (повертає `true`); якщо неймспейс уже запінений
+  world/config — `true`, походження не змінюється. При першому застосуванні: INFO
+  `Session pin: mod '<ns>' ticks on main for this run (<reason>)`. `isModPinned(ns)` — будь-яке походження;
+  `sessionPinnedMods()` — незмінний знімок `ns → reason`. Ядро не знає, хто викликає (правило 7).
+  `CORE_API_LEVEL` = 2 (`nestworld.coreApiLevel`).
+- Self-test: `NESTWORLD_AUTOPIN_TEST` / `-Dnestworld.autoPinTest` → `[BASE/SESSION PINS SELF-TEST] PASS/FAIL` (тимчасові
+  файли й приватний реєстр сесії; неймспейси `nwselftest_*` у лозі — це тест).
+
 ## Безпечна зупинка (важливо для важких паків)
 
 На важкому модпаку `stop` іноді доводить сервер до збереження світу й друку "Stopped",

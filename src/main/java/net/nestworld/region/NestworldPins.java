@@ -121,6 +121,159 @@ public final class NestworldPins {
     private Path modFile;
     private Path errorCountsFile;
 
+    // -----------------------------------------------------------------------
+    // CORE-PINS-CONFIG-001 / CORE-PINS-SESSION-001: pin ORIGINS.
+    // The effective sets above (pinnedIds/pinnedTypes, pinnedBeIds, pinnedMods) stay the ONLY thing scheduling reads;
+    // origins are bookkeeping on top: world = the <world>/data files (persisted, mutable by commands/auto-pin),
+    // config = read-only base pins from config/nestworld/*.txt, session = NestworldApi.pinModForSession (this JVM only).
+    // notPersisted* holds every effective entry that has NO world origin — the world-file savers skip exactly those,
+    // so config/session pins are never written back into the world.
+    // -----------------------------------------------------------------------
+    public static final String BASE_MODS_FILE = "pinned-mods.txt";
+    public static final String BASE_BE_FILE = "pinned-block-entities.txt";
+    public static final String BASE_ENTITIES_FILE = "pinned-entities.txt";
+    private final Set<String> baseMods = ConcurrentHashMap.newKeySet();
+    private final Set<String> baseBeIds = ConcurrentHashMap.newKeySet();
+    private final Set<String> baseEntityIds = ConcurrentHashMap.newKeySet();
+    private final Set<String> notPersistedMods = ConcurrentHashMap.newKeySet();
+    private final Set<String> notPersistedBeIds = ConcurrentHashMap.newKeySet();
+    private final Set<String> notPersistedEntityIds = ConcurrentHashMap.newKeySet();
+    /** Self-test only: replaces config/nestworld. */
+    private Path baseConfigDirOverride;
+
+    /**
+     * CORE-PINS-SESSION-001: JVM-wide registry of session mod pins requested through
+     * {@code NestworldApi.pinModForSession}. Requests are recorded here first (so a request made before any pins
+     * instance has loaded is simply queued), then applied to the live instance — immediately if one has loaded its
+     * mod pins, otherwise by {@link #loadMods} when it does. Never persisted.
+     */
+    static final class SessionPinRegistry {
+        final ConcurrentHashMap<String, String> requested = new ConcurrentHashMap<>();
+        volatile NestworldPins live;
+
+        boolean request(String namespace, String reason) {
+            if (namespace == null) return false;
+            String ns = namespace.trim();
+            if (ns.isEmpty() || !ResourceLocation.isValidNamespace(ns)) return false;
+            String why = reason == null || reason.isBlank() ? "unspecified" : clean(reason.trim());
+            requested.putIfAbsent(ns, why);
+            NestworldPins p = live;
+            if (p != null) p.applySessionPin(ns, requested.getOrDefault(ns, why));
+            return true;
+        }
+
+        boolean isPinned(String namespace) {
+            if (namespace == null) return false;
+            String ns = namespace.trim();
+            NestworldPins p = live;
+            return p != null ? p.pinnedMods.contains(ns) : requested.containsKey(ns);
+        }
+    }
+
+    static final SessionPinRegistry SESSION_PINS = new SessionPinRegistry();
+    private SessionPinRegistry sessionPins = SESSION_PINS;
+
+    /** {@code NestworldApi.pinModForSession}: see there. Never throws. */
+    public static boolean requestSessionModPin(String namespace, String reason) {
+        try {
+            return SESSION_PINS.request(namespace, reason);
+        } catch (Throwable t) {
+            LOGGER.warn("Session pin request for '{}' failed: {}", namespace, t.toString());
+            return false;
+        }
+    }
+
+    /** {@code NestworldApi.isModPinned}: pinned by any origin (before pins are loaded: only queued session pins). */
+    public static boolean isModPinnedAnyOrigin(String namespace) {
+        try {
+            return SESSION_PINS.isPinned(namespace);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Unmodifiable snapshot of accepted session pin requests, namespace → reason. */
+    public static Map<String, String> sessionModPins() {
+        return java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(SESSION_PINS.requested));
+    }
+
+    /** Applies one session pin to this instance (same path as a runtime {@code /nestworld pinmod}: the effective
+     *  {@link #pinnedMods} set, which bumps the policy version; takes effect from the next tick). Not persisted. */
+    private void applySessionPin(String ns, String reason) {
+        synchronized (this) {
+            if (pinnedMods.contains(ns)) {
+                return; // already pinned (world/config, or this session pin) — origin unchanged, nothing to log
+            }
+            notPersistedMods.add(ns); // BEFORE the effective add, under the same lock saveMods takes
+            pinnedMods.add(ns);
+        }
+        LOGGER.info("Session pin: mod '{}' ticks on main for this run ({})", ns, reason);
+    }
+
+    private Path baseConfigDir() {
+        if (baseConfigDirOverride != null) return baseConfigDirOverride;
+        try {
+            return net.minecraftforge.fml.loading.FMLPaths.CONFIGDIR.get().resolve("nestworld");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Reads one optional config/nestworld file: same syntax as the world files (trimmed, blank and {@code #}
+     *  lines skipped). Missing file → empty list, no log. */
+    private List<String> readBaseFile(String name) {
+        Path dir = baseConfigDir();
+        if (dir == null) return List.of();
+        Path f = dir.resolve(name);
+        if (!Files.isRegularFile(f)) return List.of();
+        List<String> out = new ArrayList<>();
+        try {
+            for (String line : Files.readAllLines(f)) {
+                String t = line.trim();
+                if (!t.isEmpty() && !t.startsWith("#")) out.add(t);
+            }
+        } catch (IOException e) {
+            LOGGER.warn("Could not read base pins file {}: {}", f, e.toString());
+        }
+        return out;
+    }
+
+    /** Origins of a mod pin, e.g. {@code "world"}, {@code "config"}, {@code "world+session"}; empty when not pinned. */
+    public String modPinOrigins(String namespace) {
+        String ns = namespace.trim();
+        if (!pinnedMods.contains(ns)) return "";
+        return origins(!notPersistedMods.contains(ns), baseMods.contains(ns), sessionPins.requested.containsKey(ns));
+    }
+
+    /** Origins of a block-entity type pin ({@code "world"}, {@code "config"}, {@code "world+config"}); empty when not pinned. */
+    public String bePinOrigins(String typeId) {
+        ResourceLocation rl = ResourceLocation.tryParse(typeId.trim());
+        String id = rl == null ? typeId.trim() : rl.toString();
+        if (!pinnedBeIds.contains(id)) return "";
+        return origins(!notPersistedBeIds.contains(id), baseBeIds.contains(id), false);
+    }
+
+    /** Origins of an entity type pin ({@code "world"}, {@code "config"}, {@code "world+config"}); empty when not pinned. */
+    public String entityPinOrigins(String idStr) {
+        ResourceLocation id = ResourceLocation.tryParse(idStr.trim());
+        if (id == null || !pinnedIds.contains(id)) return "";
+        String s = id.toString();
+        return origins(!notPersistedEntityIds.contains(s), baseEntityIds.contains(s), false);
+    }
+
+    /** Reason given by the addon that requested a session pin for {@code namespace}, or null. */
+    public String sessionPinReason(String namespace) {
+        return sessionPins.requested.get(namespace.trim());
+    }
+
+    private static String origins(boolean world, boolean config, boolean session) {
+        StringBuilder sb = new StringBuilder();
+        if (world) sb.append("world");
+        if (config) sb.append(sb.length() > 0 ? "+" : "").append("config");
+        if (session) sb.append(sb.length() > 0 ? "+" : "").append("session");
+        return sb.toString();
+    }
+
     // Auto-pin: when an entity type repeatedly throws on a region thread, pin it
     // to main so one bad mod can't keep crashing a region. OFF by default — a
     // transient race (e.g. the historical "tick error: null") could otherwise
@@ -358,21 +511,43 @@ public final class NestworldPins {
         return removed;
     }
 
-    /** Sorted pinned mod namespaces, for {@code /nestworld pins} and the file. */
+    /** Auto-pin: adds a WORLD-origin mod pin and persists it; false when the namespace was already pinned. */
+    private synchronized boolean addWorldModPin(String ns) {
+        if (!pinnedMods.add(ns)) return false;
+        saveMods();
+        return true;
+    }
+
+    /** Sorted pinned mod namespaces (effective: all origins), for {@code /nestworld pins} and the file. */
     public List<String> modList() {
         return new ArrayList<>(new TreeSet<>(pinnedMods));
     }
 
-    /** Pins every entity and block entity from {@code namespace}. */
+    /** Pins every entity and block entity from {@code namespace} (world origin: persisted to the world file). A
+     *  namespace already pinned only by config/session gains a world entry; scheduling is unchanged. */
     public void pinMod(String namespace) {
-        if (pinnedMods.add(namespace.trim())) saveMods();
+        String ns = namespace.trim();
+        synchronized (this) {
+            boolean changed = notPersistedMods.remove(ns);
+            changed |= pinnedMods.add(ns);
+            if (changed) saveMods();
+        }
     }
 
-    /** Unpins a mod namespace; returns true if it was pinned. */
+    /** Removes the WORLD-origin pin of a mod namespace; returns true if a world entry was removed. A config (base)
+     *  or session pin is never removed here: the namespace stays pinned (check {@link #modPinOrigins} afterwards). */
     public boolean unpinMod(String namespace) {
-        boolean removed = pinnedMods.remove(namespace.trim());
-        if (removed) saveMods();
-        return removed;
+        String ns = namespace.trim();
+        synchronized (this) {
+            if (!pinnedMods.contains(ns) || notPersistedMods.contains(ns)) return false; // not pinned / no world entry
+            if (baseMods.contains(ns) || sessionPins.requested.containsKey(ns)) {
+                notPersistedMods.add(ns); // world entry gone, still pinned by config/session
+            } else {
+                pinnedMods.remove(ns);
+            }
+            saveMods();
+            return true;
+        }
     }
 
     /** Sorted block-entity pin ids, for {@code /nestworld pins} and the file. */
@@ -397,12 +572,14 @@ public final class NestworldPins {
         if (id == null) return "Not a valid id: " + idStr;
         EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(id).orElse(null);
         if (type != null) {
+            notPersistedEntityIds.remove(id.toString()); // a config-only pin gains a world entry
             pinnedIds.add(id);
             pinnedTypes.add(type);
             save();
             return null;
         }
         if (BuiltInRegistries.BLOCK_ENTITY_TYPE.getOptional(id).isPresent()) {
+            notPersistedBeIds.remove(id.toString());
             pinnedBeIds.add(id.toString());
             saveBe();
             return null;
@@ -493,8 +670,7 @@ public final class NestworldPins {
         int count = modCallbackErrorCounts.computeIfAbsent(modId, k -> new AtomicInteger()).incrementAndGet();
         saveErrorCountsThrottled();
         if (count < Math.min(autoPinThreshold, CALLBACK_AUTO_PIN_THRESHOLD)) return false;
-        if (!pinnedMods.add(modId)) return false; // pinned concurrently
-        saveMods();
+        if (!addWorldModPin(modId)) return false; // pinned concurrently
         recordPinReason("mod", modId, "caught-elsewhere (cross-thread callback, not own tick)", count, t);
         LOGGER.warn("AUTO-PINNED mod {} to the main thread after {} errors attributed to its "
                 + "code via caught-elsewhere stack traces (not its own entity/BE tick -- a "
@@ -569,13 +745,31 @@ public final class NestworldPins {
     public boolean unpin(String idStr) {
         ResourceLocation id = ResourceLocation.tryParse(idStr);
         if (id == null) return false;
-        boolean removed = pinnedIds.remove(id);
-        BuiltInRegistries.ENTITY_TYPE.getOptional(id).ifPresent(pinnedTypes::remove);
-        if (removed) {
-            save();
-            return true;
+        String s = id.toString();
+        // CORE-PINS-CONFIG-001: only the WORLD-origin entry is removable; a config (base) pin stays pinned.
+        if (pinnedIds.contains(id)) {
+            if (baseEntityIds.contains(s)) {
+                if (notPersistedEntityIds.add(s)) { // had a world entry: drop it, base keeps the type pinned
+                    save();
+                    return true;
+                }
+            } else {
+                boolean removed = pinnedIds.remove(id);
+                BuiltInRegistries.ENTITY_TYPE.getOptional(id).ifPresent(pinnedTypes::remove);
+                if (removed) {
+                    save();
+                    return true;
+                }
+            }
         }
-        boolean removedBe = pinnedBeIds.remove(id.toString());
+        if (baseBeIds.contains(s)) {
+            if (pinnedBeIds.contains(s) && notPersistedBeIds.add(s)) {
+                saveBe();
+                return true;
+            }
+            return false;
+        }
+        boolean removedBe = pinnedBeIds.remove(s);
         if (removedBe) saveBe();
         return removedBe;
     }
@@ -589,6 +783,15 @@ public final class NestworldPins {
         this.file = file;
         pinnedIds.clear();
         pinnedTypes.clear();
+        notPersistedEntityIds.clear();
+        try {
+            loadWorldEntityPins(file);
+        } finally {
+            loadBaseEntityPins();
+        }
+    }
+
+    private void loadWorldEntityPins(Path file) {
         if (!Files.isRegularFile(file)) return;
         try {
             for (String line : Files.readAllLines(file)) {
@@ -606,7 +809,7 @@ public final class NestworldPins {
                                 + "(mod absent?) — kept but inactive", id));
             }
             if (!pinnedIds.isEmpty()) {
-                LOGGER.info("Loaded {} pinned entity type(s): {}", pinnedIds.size(), list());
+                LOGGER.info("Loaded {} pinned entity type(s): {} (origin=world)", pinnedIds.size(), list());
             }
         } catch (IOException e) {
             LOGGER.warn("Could not read pins file {}: {}", file, e.toString());
@@ -689,6 +892,119 @@ public final class NestworldPins {
                 !beBelow, beAt, beIsPinned, beIdem);
 
         selfTestPersistence();
+        selfTestBaseAndSessionPins();
+    }
+
+    private static List<String> pinFileEntries(Path f) throws IOException {
+        List<String> out = new ArrayList<>();
+        if (!Files.isRegularFile(f)) return out;
+        for (String l : Files.readAllLines(f)) {
+            String t = l.trim();
+            if (!t.isEmpty() && !t.startsWith("#")) out.add(t);
+        }
+        return out;
+    }
+
+    /**
+     * CORE-PINS-CONFIG-001 / CORE-PINS-SESSION-001 self-test (same NESTWORLD_AUTOPIN_TEST flag): temp world files +
+     * temp config/nestworld dir + a PRIVATE session registry (never the JVM-wide one, so the running server is not
+     * touched). Namespaces are prefixed {@code nwselftest_} so their log lines are recognisable.
+     */
+    private static void selfTestBaseAndSessionPins() {
+        Path dir = null;
+        try {
+            dir = Files.createTempDirectory("nestworld-basepins-selftest");
+            Path cfg = Files.createDirectories(dir.resolve("config-nestworld"));
+            Files.write(cfg.resolve(BASE_MODS_FILE), List.of("# base pins", "", "  nwselftest_cfg  ", "nwselftest_both"));
+            Files.write(cfg.resolve(BASE_BE_FILE), List.of("minecraft:hopper"));
+            Files.write(cfg.resolve(BASE_ENTITIES_FILE), List.of("minecraft:armor_stand"));
+            Path wMods = dir.resolve("world-mods.txt"), wBe = dir.resolve("world-be.txt"), wEnt = dir.resolve("world-ent.txt");
+            Files.write(wMods, List.of("nwselftest_world", "nwselftest_both"));
+            Files.write(wBe, List.of("minecraft:furnace"));
+            Files.write(wEnt, List.of("minecraft:zombie"));
+
+            SessionPinRegistry reg = new SessionPinRegistry();
+            // queued before any pins instance has loaded
+            boolean queued = reg.request("nwselftest_sess", "selftest-addon") && reg.isPinned("nwselftest_sess")
+                    && reg.live == null && reg.request("nwselftest_world", "selftest-addon");
+            boolean invalidRejected = !reg.request(null, "x") && !reg.request("  ", "x") && !reg.request("Bad NS", "x");
+
+            NestworldPins p = new NestworldPins(false, 3);
+            p.baseConfigDirOverride = cfg;
+            p.sessionPins = reg;
+            long v0 = p.bePolicyVersion();
+            p.load(wEnt);
+            p.loadBe(wBe);
+            p.loadMods(wMods);
+            boolean union = p.modList().equals(List.of("nwselftest_both", "nwselftest_cfg", "nwselftest_sess", "nwselftest_world"))
+                    && p.beList().equals(List.of("minecraft:furnace", "minecraft:hopper"))
+                    && p.list().equals(List.of("minecraft:armor_stand", "minecraft:zombie"))
+                    && p.isPinned(EntityType.ARMOR_STAND) && p.isBePinned("minecraft:hopper")
+                    && p.isBePinned("nwselftest_cfg:any_machine") && p.isBePinned("nwselftest_sess:any_machine")
+                    && p.bePolicyVersion() > v0;
+            boolean origins = p.modPinOrigins("nwselftest_both").equals("world+config")
+                    && p.modPinOrigins("nwselftest_cfg").equals("config")
+                    && p.modPinOrigins("nwselftest_sess").equals("session")
+                    && p.modPinOrigins("nwselftest_world").equals("world+session")
+                    && p.bePinOrigins("minecraft:hopper").equals("config") && p.bePinOrigins("minecraft:furnace").equals("world")
+                    && p.entityPinOrigins("minecraft:armor_stand").equals("config")
+                    && p.entityPinOrigins("minecraft:zombie").equals("world")
+                    && reg.live == p && "selftest-addon".equals(p.sessionPinReason("nwselftest_sess"));
+
+            // a world save (pinmod) must write world-origin entries only
+            p.pinMod("nwselftest_extra");
+            boolean notWritten = pinFileEntries(wMods).equals(List.of("nwselftest_both", "nwselftest_extra", "nwselftest_world"));
+
+            // session pin: idempotent (no version bump, first reason kept), applied immediately when live, never saved
+            long v1 = p.bePolicyVersion();
+            boolean idem = reg.request("nwselftest_sess", "other-reason") && p.bePolicyVersion() == v1
+                    && "selftest-addon".equals(p.sessionPinReason("nwselftest_sess"));
+            boolean live = reg.request("nwselftest_live", "selftest-addon") && p.modPinOrigins("nwselftest_live").equals("session")
+                    && p.bePolicyVersion() > v1 && reg.isPinned("nwselftest_live")
+                    && reg.request("nwselftest_cfg", "selftest-addon") && p.modPinOrigins("nwselftest_cfg").equals("config+session");
+            p.pinMod("nwselftest_extra2");
+            boolean sessionNotSaved = !pinFileEntries(wMods).contains("nwselftest_live")
+                    && !pinFileEntries(wMods).contains("nwselftest_sess");
+
+            // unpin: config / session pins refuse, world entries removed (pin kept when another origin remains)
+            boolean unpin = !p.unpinMod("nwselftest_cfg") && p.modPinOrigins("nwselftest_cfg").equals("config+session")
+                    && !p.unpinMod("nwselftest_sess") && p.modPinOrigins("nwselftest_sess").equals("session")
+                    && p.unpinMod("nwselftest_both") && p.modPinOrigins("nwselftest_both").equals("config")
+                    && p.unpinMod("nwselftest_world") && p.modPinOrigins("nwselftest_world").equals("session")
+                    && p.unpinMod("nwselftest_extra") && p.modPinOrigins("nwselftest_extra").isEmpty()
+                    && !p.unpinMod("nwselftest_nope")
+                    && pinFileEntries(wMods).equals(List.of("nwselftest_extra2"))
+                    && !p.unpin("minecraft:hopper") && p.isBePinned("minecraft:hopper")
+                    && p.unpin("minecraft:furnace") && !p.isBePinned("minecraft:furnace") && pinFileEntries(wBe).isEmpty()
+                    && !p.unpin("minecraft:armor_stand") && p.isPinned(EntityType.ARMOR_STAND)
+                    && p.unpin("minecraft:zombie") && !p.isPinned(EntityType.ZOMBIE) && pinFileEntries(wEnt).isEmpty();
+
+            // a fresh instance (restart of the region system in the same JVM) re-applies base + session pins
+            NestworldPins p2 = new NestworldPins(false, 3);
+            p2.baseConfigDirOverride = cfg;
+            p2.sessionPins = reg;
+            p2.load(wEnt);
+            p2.loadBe(wBe);
+            p2.loadMods(wMods);
+            boolean reload = p2.modList().equals(List.of("nwselftest_both", "nwselftest_cfg", "nwselftest_extra2",
+                    "nwselftest_live", "nwselftest_sess", "nwselftest_world"))
+                    && p2.modPinOrigins("nwselftest_world").equals("session") && reg.live == p2;
+
+            boolean ok = queued && invalidRejected && union && origins && notWritten && idem && live && sessionNotSaved
+                    && unpin && reload;
+            LOGGER.info("[BASE/SESSION PINS SELF-TEST] {} (queuedBeforeLoad={} invalidRejected={} union={} origins={} "
+                    + "configNotWritten={} sessionIdempotent={} sessionLive={} sessionNotSaved={} unpinRefusal={} reload={})",
+                    ok ? "PASS" : "FAIL", queued, invalidRejected, union, origins, notWritten, idem, live, sessionNotSaved,
+                    unpin, reload);
+        } catch (Exception e) {
+            LOGGER.warn("[BASE/SESSION PINS SELF-TEST] FAIL with exception", e);
+        } finally {
+            if (dir != null) {
+                try (var walk = Files.walk(dir)) {
+                    walk.sorted(java.util.Comparator.reverseOrder()).forEach(f -> f.toFile().delete());
+                } catch (IOException ignored) { }
+            }
+        }
     }
 
     /**
@@ -763,7 +1079,7 @@ public final class NestworldPins {
         }
     }
 
-    private void save() {
+    private synchronized void save() {
         if (file == null) return;
         try {
             Path parent = file.getParent();
@@ -771,7 +1087,7 @@ public final class NestworldPins {
             List<String> lines = new ArrayList<>();
             lines.add("# NestWorld entity-type pins — one registry id per line.");
             lines.add("# These types tick on the main thread (vanilla parity) for mod compatibility.");
-            lines.addAll(list());
+            for (String id : list()) if (!notPersistedEntityIds.contains(id)) lines.add(id); // world origin only
             Files.write(file, lines);
         } catch (IOException e) {
             LOGGER.warn("Could not write pins file {}: {}", file, e.toString());
@@ -782,6 +1098,15 @@ public final class NestworldPins {
     public void loadBe(Path beFile) {
         this.beFile = beFile;
         pinnedBeIds.clear();
+        notPersistedBeIds.clear();
+        try {
+            loadWorldBePins(beFile);
+        } finally {
+            loadBaseBePins();
+        }
+    }
+
+    private void loadWorldBePins(Path beFile) {
         if (!Files.isRegularFile(beFile)) return;
         try {
             for (String line : Files.readAllLines(beFile)) {
@@ -799,14 +1124,14 @@ public final class NestworldPins {
                 }
             }
             if (!pinnedBeIds.isEmpty()) {
-                LOGGER.info("Loaded {} pinned block-entity type(s): {}", pinnedBeIds.size(), beList());
+                LOGGER.info("Loaded {} pinned block-entity type(s): {} (origin=world)", pinnedBeIds.size(), beList());
             }
         } catch (IOException e) {
             LOGGER.warn("Could not read block-entity pins file {}: {}", beFile, e.toString());
         }
     }
 
-    private void saveBe() {
+    private synchronized void saveBe() {
         if (beFile == null) return;
         try {
             Path parent = beFile.getParent();
@@ -814,7 +1139,7 @@ public final class NestworldPins {
             List<String> lines = new ArrayList<>();
             lines.add("# NestWorld block-entity-type pins — one registry id per line.");
             lines.add("# These BE types tick on the main thread (vanilla parity) for mod compatibility.");
-            lines.addAll(beList());
+            for (String id : beList()) if (!notPersistedBeIds.contains(id)) lines.add(id); // world origin only
             Files.write(beFile, lines);
         } catch (IOException e) {
             LOGGER.warn("Could not write block-entity pins file {}: {}", beFile, e.toString());
@@ -921,7 +1246,23 @@ public final class NestworldPins {
     /** Loads pinned mod namespaces (one per line). */
     public void loadMods(Path modFile) {
         this.modFile = modFile;
-        pinnedMods.clear();
+        synchronized (this) {
+            pinnedMods.clear();
+            notPersistedMods.clear();
+            try {
+                loadWorldModPins(modFile);
+            } finally {
+                loadBaseModPins();
+            }
+        }
+        // CORE-PINS-SESSION-001: this instance now serves session pins; apply every request queued so far.
+        // live is published BEFORE the replay, so a request racing with it is applied by one side or the other
+        // (applySessionPin is idempotent).
+        sessionPins.live = this;
+        sessionPins.requested.forEach(this::applySessionPin);
+    }
+
+    private void loadWorldModPins(Path modFile) {
         if (!Files.isRegularFile(modFile)) return;
         try {
             for (String line : Files.readAllLines(modFile)) {
@@ -930,14 +1271,14 @@ public final class NestworldPins {
                 pinnedMods.add(trimmed);
             }
             if (!pinnedMods.isEmpty()) {
-                LOGGER.info("Loaded {} pinned mod namespace(s): {}", pinnedMods.size(), modList());
+                LOGGER.info("Loaded {} pinned mod namespace(s): {} (origin=world)", pinnedMods.size(), modList());
             }
         } catch (IOException e) {
             LOGGER.warn("Could not read pinned-mods file {}: {}", modFile, e.toString());
         }
     }
 
-    private void saveMods() {
+    private synchronized void saveMods() {
         if (modFile == null) return;
         try {
             Path parent = modFile.getParent();
@@ -945,10 +1286,76 @@ public final class NestworldPins {
             List<String> lines = new ArrayList<>();
             lines.add("# NestWorld pinned mod namespaces — one per line.");
             lines.add("# Every entity and block entity from these mods ticks on the main thread.");
-            lines.addAll(modList());
+            for (String ns : modList()) if (!notPersistedMods.contains(ns)) lines.add(ns); // world origin only
             Files.write(modFile, lines);
         } catch (IOException e) {
             LOGGER.warn("Could not write pinned-mods file {}: {}", modFile, e.toString());
+        }
+    }
+
+    /** CORE-PINS-CONFIG-001: base mod pins from config/nestworld/pinned-mods.txt (read-only, never saved). */
+    private void loadBaseModPins() {
+        baseMods.clear();
+        List<String> lines = readBaseFile(BASE_MODS_FILE);
+        if (lines.isEmpty()) return;
+        for (String ns : lines) {
+            baseMods.add(ns);
+            if (!pinnedMods.contains(ns)) {
+                notPersistedMods.add(ns); // before the effective add: a concurrent saveMods must never see it as world
+                pinnedMods.add(ns);
+            }
+        }
+        LOGGER.info("Loaded {} base pinned mod namespace(s) from config: {}", baseMods.size(), new TreeSet<>(baseMods));
+    }
+
+    /** CORE-PINS-CONFIG-001: base block-entity pins from config/nestworld/pinned-block-entities.txt. */
+    private void loadBaseBePins() {
+        baseBeIds.clear();
+        List<String> lines = readBaseFile(BASE_BE_FILE);
+        if (lines.isEmpty()) return;
+        for (String raw : lines) {
+            ResourceLocation id = ResourceLocation.tryParse(raw);
+            if (id == null) {
+                LOGGER.warn("Ignoring malformed base block-entity pin id: {}", raw);
+                continue;
+            }
+            String s = id.toString();
+            baseBeIds.add(s);
+            if (!pinnedBeIds.contains(s)) {
+                notPersistedBeIds.add(s);
+                pinnedBeIds.add(s);
+            }
+            if (BuiltInRegistries.BLOCK_ENTITY_TYPE.getOptional(id).isEmpty()) {
+                LOGGER.warn("Base pinned block-entity id {} matches no loaded type (mod absent?) — kept but inactive", id);
+            }
+        }
+        if (!baseBeIds.isEmpty()) {
+            LOGGER.info("Loaded {} base pinned block-entity type(s) from config: {}", baseBeIds.size(), new TreeSet<>(baseBeIds));
+        }
+    }
+
+    /** CORE-PINS-CONFIG-001: base entity-type pins from config/nestworld/pinned-entities.txt. */
+    private void loadBaseEntityPins() {
+        baseEntityIds.clear();
+        List<String> lines = readBaseFile(BASE_ENTITIES_FILE);
+        if (lines.isEmpty()) return;
+        for (String raw : lines) {
+            ResourceLocation id = ResourceLocation.tryParse(raw);
+            if (id == null) {
+                LOGGER.warn("Ignoring malformed base entity pin id: {}", raw);
+                continue;
+            }
+            String s = id.toString();
+            baseEntityIds.add(s);
+            if (!pinnedIds.contains(id)) {
+                notPersistedEntityIds.add(s);
+                pinnedIds.add(id);
+            }
+            BuiltInRegistries.ENTITY_TYPE.getOptional(id).ifPresentOrElse(pinnedTypes::add,
+                    () -> LOGGER.warn("Base pinned entity id {} matches no loaded entity type (mod absent?) — kept but inactive", id));
+        }
+        if (!baseEntityIds.isEmpty()) {
+            LOGGER.info("Loaded {} base pinned entity type(s) from config: {}", baseEntityIds.size(), new TreeSet<>(baseEntityIds));
         }
     }
 
@@ -1036,8 +1443,7 @@ public final class NestworldPins {
             }
         });
         modCallbackErrorCounts.forEach((modId, counter) -> {
-            if (counter.get() >= autoPinThreshold && pinnedMods.add(modId)) {
-                saveMods();
+            if (counter.get() >= autoPinThreshold && addWorldModPin(modId)) {
                 recordPinReason("mod", modId,
                         "caught-elsewhere, carried over across a restart/crash "
                                 + "(likely what was crashing/kicking players before this boot)",

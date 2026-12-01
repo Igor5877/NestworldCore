@@ -58,7 +58,7 @@ public final class AddonRecommendations {
     private AddonRecommendations() {}
 
     /** Bumped only when the Core API used by addons changes (new primitive / changed contract) — not per build. */
-    public static final int CORE_API_LEVEL = 1;
+    public static final int CORE_API_LEVEL = 2; // 2: NestworldApi session pins + config/nestworld base pins (CORE-PINS-*-001)
 
     private static final Logger LOG = LogManager.getLogger("NestWorld/Addons");
     private static final String PUBKEY_B64 = "MCowBQYDK2VwAyEA/Mz3CM5ld4iOKEr6N0CJoV2JlDOhCWJrguYViJgHcRY=";

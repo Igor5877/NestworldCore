@@ -187,6 +187,36 @@ public final class NestworldApi {
         return new TickSnapshot(avg, p50, p95, p99, max, tps);
     }
 
+    /**
+     * CORE-PINS-SESSION-001: pins mod {@code namespace} to the MAIN thread for the lifetime of this JVM only — exactly
+     * like {@code /nestworld pinmod} on a running server (every entity and block entity of the namespace ticks on
+     * main from the next tick; same cache invalidation), but never written to any file. For a compat addon that
+     * needs a mod pinned for safety in this run without writing it into the world forever. The Core does not know
+     * or care who calls this.
+     *
+     * <p>Idempotent; callable from any thread at any time — a call made before the region system has loaded its
+     * pins is queued and applied when the pins load. Returns true when the namespace is (or, if queued, will be)
+     * pinned after the call; a namespace already pinned by the world file or config/nestworld counts as true and
+     * keeps that origin. Returns false only for a null/blank/invalid namespace. Never throws.
+     * {@code /nestworld unpinmod} cannot remove a session pin.
+     *
+     * @param reason shown in the log and in {@code /nestworld pins} / {@code unpinmod} replies (e.g. the addon id)
+     */
+    public static boolean pinModForSession(String namespace, String reason) {
+        return net.nestworld.region.NestworldPins.requestSessionModPin(namespace, reason);
+    }
+
+    /** True if mod {@code namespace} is pinned to main by any origin (world file, config/nestworld, session). Before
+     *  the pins are loaded only queued session pins are known. Never throws. */
+    public static boolean isModPinned(String namespace) {
+        return net.nestworld.region.NestworldPins.isModPinnedAnyOrigin(namespace);
+    }
+
+    /** Unmodifiable snapshot of the session pins requested in this JVM: namespace → reason. */
+    public static java.util.Map<String, String> sessionPinnedMods() {
+        return net.nestworld.region.NestworldPins.sessionModPins();
+    }
+
     /** "Хто винен": top-N mods by cumulative measured tick time (exact instrumentation,
      *  not sampled) for one kind ("entity" or "blockentity"), since server boot.
      *  See {@code net.nestworld.region.TickAttribution}. Empty (not null) if inactive. */
