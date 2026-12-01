@@ -151,6 +151,8 @@ public class RegionSplitManager {
      * consistent rate in wall-clock time, recovering region count faster
      * specifically during/after the degraded-TPS episodes where it matters.
      */
+    private long mergeHysteresisBlocks;
+
     public void onTick() {
         long nestworldNow = System.nanoTime();
         if (nestworldLastEvalNanos == 0L) nestworldLastEvalNanos = nestworldNow;
@@ -501,6 +503,22 @@ public class RegionSplitManager {
                 SplitMergeEventLog.recordRejectedBeforeLock();
                 continue;
             }
+            // SPLIT-GUARD-ENFORCE-001 (only with -Dnestworld.splitGuardEnforce=true): children of a split whose parent
+            // was over the split threshold are not merged back while together they still cost >= the merge threshold:
+            // the merged region would just be the hot parent again (pi-smoke soak: 35 ms parent -> 3.6 + 7.6 ms
+            // children -> merged after 27 s -> re-split ~13 min later, three times in 47 min).
+            if (SplitGuardTelemetry.BUDGET_ENFORCE
+                    && Math.max(a.nestworldSplitParentCostMs, sibling.nestworldSplitParentCostMs) > SPLIT_MS_THRESHOLD
+                    && a.getAvgTickMs() + sibling.getAvgTickMs() >= MERGE_MS_THRESHOLD) {
+                mergeHysteresisBlocks++;
+                if (mergeHysteresisBlocks == 1 || mergeHysteresisBlocks % 50 == 0) {
+                    LOGGER.info("SPLIT_GUARD_MERGE_HOLD {} + {}: parent was {} ms when split, children together {} ms >= {} ms"
+                                    + " -> not merged back ({} holds so far)", a, sibling,
+                            String.format("%.1f", Math.max(a.nestworldSplitParentCostMs, sibling.nestworldSplitParentCostMs)),
+                            String.format("%.1f", a.getAvgTickMs() + sibling.getAvgTickMs()), MERGE_MS_THRESHOLD, mergeHysteresisBlocks);
+                }
+                continue;
+            }
             attemptedThisPass.add(a);
             attemptedThisPass.add(sibling);
             if (doMerge(a, sibling, String.format("sustained-low-load(<%.0fms, %d checks)",
@@ -622,6 +640,9 @@ public class RegionSplitManager {
                 owner.addEntity(uuid);
             }
 
+            // SPLIT-GUARD-ENFORCE-001 merge hysteresis: remember what the parent cost when it was split
+            children[0].nestworldSplitParentCostMs = region.getAvgTickMs();
+            children[1].nestworldSplitParentCostMs = region.getAvgTickMs();
             pool.spawn(children[0]);
             pool.spawn(children[1]);
 
