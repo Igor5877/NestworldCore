@@ -9,16 +9,18 @@ plugins {
     id 'org.spongepowered.mixin' version '0.7.38'
 }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
-version = '0.2.0'
+version = '0.3.0'
 group = 'net.nestworld.compat'
 
 def mekJar = file('libs/Mekanism-1.20.1-10.4.16.80.jar')
 def mekSha256 = '3b0d191fa4a45e662f9725991d76a30192f30186abb2ba694b873b5f7b9358d2'
 
 minecraft { mappings channel: 'official', version: '1.20.1' }
+jarJar.enable()
 mixin {
     add sourceSets.main, 'nestworld_compat_mekanism.refmap.json'
     config 'nestworld_compat_mekanism.mixins.json'
+    config 'nestworld_compat_mekanism_foreign.mixins.json'
 }
 repositories {
     mavenCentral()
@@ -28,6 +30,9 @@ dependencies {
     minecraft 'net.minecraftforge:forge:1.20.1-47.4.20'
     compileOnly fg.deobf('blank:Mekanism-1.20.1:10.4.16.80')
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    // MEK-FOREIGN-THREAD-001: @WrapMethod (MixinExtras >= 0.4)
+    compileOnly(annotationProcessor('io.github.llamalad7:mixinextras-common:0.4.1'))
+    implementation(jarJar('io.github.llamalad7:mixinextras-forge:0.4.1')) { jarJar.ranged(it, '[0.4.1,)') }
 }
 tasks.register('verifyMekanismJar') {
     doLast {
@@ -39,6 +44,8 @@ tasks.register('verifyMekanismJar') {
 tasks.named('compileJava') { dependsOn 'verifyMekanismJar' }
 tasks.named('jar', Jar).configure {
     archiveBaseName = 'nestworld-compat-mekanism'
-    manifest.attributes('MixinConfigs': 'nestworld_compat_mekanism.mixins.json')
+    manifest.attributes('MixinConfigs': 'nestworld_compat_mekanism.mixins.json,nestworld_compat_mekanism_foreign.mixins.json')
     finalizedBy 'reobfJar'
 }
+
+tasks.named('jarJar').configure { archiveBaseName = 'nestworld-compat-mekanism' }

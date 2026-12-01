@@ -1,5 +1,16 @@
 # nestworld-compat-mekanism changelog
 
+## 0.3.0 — 2026-12-02 (MEK-FOREIGN-THREAD-001)
+- New, default OFF: `-Dnestworld.compatMek.foreignGuard=true` — one global reentrant Mekanism guard taken on every
+  thread by the network tick, transmitter ticks / neighbour callbacks / lifecycle, connection refresh, ticks of
+  Mekanism-family tiles that own capability containers (or are a formed multiblock master), every capability proxy
+  mutator and the logistical transporter insert. Removes the main-thread vs region-thread races on network buffers,
+  transmitter state and tile containers (docs/compat/MEK-FOREIGN-THREAD-001.md). Nothing is deferred or skipped.
+- Diagnostics: `-Dnestworld.compatMek.foreignDetect=true` (foreign-thread container mutations per path, guarded /
+  UNGUARDED, overlaps), `-Dnestworld.compatMek.foreignLedger=true` (energy / fluid / chemical conservation ledger, exact
+  at stop), TEST-ONLY `-Dnestworld.compatMek.testLoseOne=true`. `/nwcompatmek foreign [stacks]`; report logged at stop.
+- Needs MixinExtras >= 0.4 (bundled via jarJar: use the `-all` jar).
+
 ## 0.2.0 — 2026-12-01 (MEK-COST-001)
 - New, default OFF: `-Dnestworld.compatMek.frequencyTickFast=true` skips `TileComponentFrequency.tickServer()` from
   `TileEntityMekanism.tickServer` for tiles whose frequency component never had a frequency type tracked

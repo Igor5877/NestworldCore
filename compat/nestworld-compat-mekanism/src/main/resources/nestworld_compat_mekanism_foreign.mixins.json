@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "package": "net.nestworld.compat.mekanism.mixin.foreign",
+  "plugin": "net.nestworld.compat.mekanism.glue.ForeignMixinPlugin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "nestworld_compat_mekanism.refmap.json",
+  "mixins": ["EnergyContainerForeignMixin", "ChemicalTankForeignMixin", "FluidTankForeignMixin", "VariableChemicalTankForeignMixin", "VariableFluidTankForeignMixin", "InventorySlotForeignMixin",
+             "MultiblockDataForeignMixin", "TileEntityMekanismForeignMixin", "TileEntityTransmitterForeignMixin", "TransmitterForeignMixin",
+             "TransporterForeignMixin", "ProxyEnergyForeignMixin", "ProxyChemicalForeignMixin",
+             "ProxyFluidForeignMixin", "ProxyItemForeignMixin", "ProxyHeatForeignMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
