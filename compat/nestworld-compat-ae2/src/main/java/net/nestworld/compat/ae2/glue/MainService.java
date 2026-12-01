@@ -64,7 +64,10 @@ public final class MainService {
         Grid g = CURRENT.get();
         if (g == null) { noGridRefused.increment(); throw new Refused("no current grid"); }
         try {
-            return (T) CALL.invokeExact(key, (Object) g, (Supplier<?>) body);
+            // IFACE-LEDGER: a serviced call may run on MAIN nested inside an unrelated MAIN operation (MAIN services calls
+            // while it waits for a lock) — it is its own logical operation for the per-inventory "outermost" bookkeeping
+            Supplier<T> run = IfaceLedger.ON ? () -> { Object ctx = IfaceLedger.suspend(); try { return body.get(); } finally { IfaceLedger.resume(ctx); } } : body;
+            return (T) CALL.invokeExact(key, (Object) g, (Supplier<?>) run);
         } catch (RuntimeException | Error e) {
             throw e;
         } catch (Throwable t) {

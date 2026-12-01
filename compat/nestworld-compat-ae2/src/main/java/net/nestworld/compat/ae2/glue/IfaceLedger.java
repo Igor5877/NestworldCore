@@ -48,6 +48,34 @@ public final class IfaceLedger {
 
     public static void register(Object inv) { ALL.put(inv, Boolean.TRUE); }
 
+    /** Start a fresh outermost-context on this thread (serviced call); returns the previous one for {@link #resume}. */
+    public static Object suspend() {
+        var prev = DEPTH.get();
+        DEPTH.set(new IdentityHashMap<>());
+        return prev;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static void resume(Object prev) {
+        DEPTH.set((IdentityHashMap<Object, int[]>) prev);
+    }
+
+    /** per outermost API call: claimed result vs measured stored change (same inventory, same lock) — first mismatches with stacks */
+    static final LongAdder callMismatches = new LongAdder(), nestedWrites = new LongAdder();
+    static final List<String> CALL_SAMPLES = Collections.synchronizedList(new ArrayList<>());
+
+    public static void callMismatch(Object inv, String op, long claimed, long measured) {
+        callMismatches.increment();
+        if (CALL_SAMPLES.size() < 6) CALL_SAMPLES.add(op + " claimed=" + claimed + " measured=" + measured + " on " + ((Acc) inv).nw$describe()
+                + " thread=" + Thread.currentThread().getName() + " at " + java.util.Arrays.stream(Thread.currentThread().getStackTrace()).skip(3).limit(22)
+                .map(f -> f.getClassName().replaceAll(".*\\.", "") + "." + f.getMethodName() + ":" + f.getLineNumber()).collect(java.util.stream.Collectors.joining(" < ")));
+    }
+
+    public static void nestedWrite(Object inv, long d) {
+        nestedWrites.increment();
+        if (CALL_SAMPLES.size() < 6) callMismatch(inv, "nestedWrite", 0, d);
+    }
+
     /** depth bookkeeping per (thread, inventory): returns true when this call is the outermost on that inventory. */
     public static boolean enter(Object inv) {
         int[] d = DEPTH.get().computeIfAbsent(inv, k -> new int[1]);
@@ -89,6 +117,6 @@ public final class IfaceLedger {
                 + " invariant(claimed-stored)=" + (claimed - stored) + " funnel(observed-stored)=" + (observed - stored)
                 + " mismatchedInventories=" + bad + " volume{main in/out=" + inMain.sum() + "/" + outMain.sum() + " worker=" + inWorker.sum()
                 + "/" + outWorker.sum() + " region=" + inRegion.sum() + "/" + outRegion.sum() + " other=" + inOther.sum() + "/" + outOther.sum()
-                + "} craftPush{calls=" + craftPushes.sum() + " units=" + craftPushUnits.sum() + "} samples=" + samples + "}";
+                + "} callMismatches=" + callMismatches.sum() + " nestedWrites=" + nestedWrites.sum() + " callSamples=" + CALL_SAMPLES + " craftPush{calls=" + craftPushes.sum() + " units=" + craftPushUnits.sum() + "} samples=" + samples + "}";
     }
 }

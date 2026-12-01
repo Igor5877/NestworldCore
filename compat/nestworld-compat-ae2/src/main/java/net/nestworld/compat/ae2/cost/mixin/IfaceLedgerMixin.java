@@ -80,8 +80,15 @@ public abstract class IfaceLedgerMixin implements IfaceLedger.Acc {
 
     @Unique private long nw$api(boolean in, Actionable mode, java.util.function.LongSupplier op) {
         boolean outer = IfaceLedger.enter(this);
+        ReentrantLock p = outer ? ChestGuard.enter(this) : null;   // measure the call's own effect under the same lock
         try {
+            long before = outer ? nw$sum() : 0;
             long r = op.getAsLong();
+            if (outer) {
+                long measured = nw$sum() - before;
+                long expect = mode == Actionable.MODULATE ? (in ? r : -r) : 0;
+                if (measured != expect) IfaceLedger.callMismatch(this, (in ? "insert " : "extract ") + mode, expect, measured);
+            }
             if (outer && mode == Actionable.MODULATE && r != 0) {
                 long d = in ? r : -r;
                 if (in && IfaceLedger.TEST_LOSE_ONE && r > 1 && IfaceLedger.TEST_DONE.compareAndSet(false, true)) nw$loseOne();
@@ -89,7 +96,7 @@ public abstract class IfaceLedgerMixin implements IfaceLedger.Acc {
                 IfaceLedger.moved(d);
             }
             return r;
-        } finally { IfaceLedger.exit(this); }
+        } finally { ChestGuard.exit(p); IfaceLedger.exit(this); }
     }
 
     /** TEST-ONLY negative control: one unit vanishes from the array without any write funnel (must show as -1). */
