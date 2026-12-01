@@ -108,8 +108,8 @@ public class BoundaryManager {
     // -Dnestworld.ghostZonesVerify=N: on every N-th call the skip candidates take the original locked path
     // instead; if that path publishes a non-empty snapshot for a region the skip would have kept empty, ERROR
     // with details and the skip is disabled for the rest of the run (all dimensions).
-    // -Dnestworld.ghostZonesTestSkipNonEmpty=true (TEST ONLY, negative control): condition (b) is ignored, i.e.
-    // the new path deliberately skips bands that do hold block entities.
+    // -Dnestworld.ghostZonesTestSkipNonEmpty=true (TEST ONLY, negative control): conditions (a) and (b) are ignored,
+    // i.e. the new path deliberately skips every free-running owner, including bands that hold block entities.
     // =====================================================================================================
 
     static final boolean INCREMENTAL_FLAG = Boolean.getBoolean("nestworld.ghostZonesIncremental");
@@ -122,8 +122,8 @@ public class BoundaryManager {
     private long ghostSkippedEmpty, verifyCalls, verifyChecked, verifyUnverifiable, verifyMismatches;
 
     private static boolean skipEmptyBand(WorldRegion owner, java.util.List<LevelChunk> chunks) {
+        if (TEST_SKIP_NON_EMPTY) return true;   // TEST ONLY: skip every free-running owner, whatever it holds
         if (!owner.nestworldGetGhostSnapshot().isEmpty()) return false;
-        if (TEST_SKIP_NON_EMPTY) return true;
         for (LevelChunk chunk : chunks) {
             if (!chunk.getBlockEntities().isEmpty()) return false;
         }
@@ -133,7 +133,7 @@ public class BoundaryManager {
     private void verifySkipResult(WorldRegion owner, java.util.List<LevelChunk> chunks,
                                   java.util.Map<Long, net.minecraft.nbt.CompoundTag> published) {
         verifyChecked++;
-        if (published.isEmpty()) return;
+        if (published.isEmpty()) return;   // the skip would have kept / published nothing as well
         verifyMismatches++;
         java.util.Map.Entry<Long, net.minecraft.nbt.CompoundTag> first = published.entrySet().iterator().next();
         String id = first.getValue().getString("id");
