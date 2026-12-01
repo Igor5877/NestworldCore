@@ -1754,7 +1754,12 @@ public final class NestworldCommand {
         net.nestworld.region.NestworldRegionSystem sys = net.nestworld.region.NestworldRegionSystem.get();
         net.nestworld.region.NestworldDimensionRegion dr = overworldRegion(sys);
         String result = dr.getBoundaryManager().nestworldGhostZoneStats();
-        src.sendSuccess(() -> Component.literal("NW Ghost Zone Sync: " + result), false);
+        String incremental = dr.getBoundaryManager().nestworldGhostIncrementalStats();   // GHOSTZONES-COST-001
+        String interestStats = dr.getBoundaryManager().nestworldGhostInterestStats();   // GHOSTZONES-INTEREST-001
+        String readDiag = BoundaryManager.nestworldGhostReadDiag();                       // GHOSTZONES-COST-001 diag
+        SplitGuardTelemetry sgt = dr.getSplitGuardTelemetry();                            // SPLIT-GUARD-ENFORCE-001
+        String borders = sgt == null ? "split-guard telemetry off" : sgt.borderReport();
+        src.sendSuccess(() -> Component.literal("NW Ghost Zone Sync: " + result + "\n  " + incremental + "\n  " + interestStats + "\n  " + readDiag + "\n  " + borders), false);
         return 0;
     }
 

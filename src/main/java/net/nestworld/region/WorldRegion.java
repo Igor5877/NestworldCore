@@ -287,6 +287,9 @@ public class WorldRegion {
 
     volatile RegionThread owningThread;
 
+    /** SPLIT-GUARD-ENFORCE-001: the parent's avg tick cost when this region was created by a split (0 otherwise). */
+    public volatile double nestworldSplitParentCostMs = 0;
+
     /** Pinned regions (manual /nestworld split) are exempt from automatic merge. */
     public volatile boolean pinned = false;
 

@@ -243,6 +243,9 @@ public final class NestworldDimensionRegion {
             boundaryManager.splitGuardTelemetry = splitGuardTelemetry;
             final SplitGuardTelemetry nestworldTel = splitGuardTelemetry;
             splitGuardTelemetry.merger = (a, b) -> splitManager.doMerge(a, b, "split-regret");
+            // SPLIT-GUARD-ENFORCE-001: border view + the same merge path, used only with -Dnestworld.splitGuardEnforce=true
+            splitGuardTelemetry.tree = tree;
+            splitGuardTelemetry.borderMerger = (a, b) -> splitManager.doMerge(a, b, "split-guard-border");
             splitManager.splitObserver = new RegionSplitManager.SplitObserver() {
                 @Override
                 public void beforeSplit(WorldRegion region, SplitAxis axis, int cut, String reason) {

@@ -151,6 +151,8 @@ public class RegionSplitManager {
      * consistent rate in wall-clock time, recovering region count faster
      * specifically during/after the degraded-TPS episodes where it matters.
      */
+    private long mergeHysteresisBlocks;
+
     public void onTick() {
         long nestworldNow = System.nanoTime();
         if (nestworldLastEvalNanos == 0L) nestworldLastEvalNanos = nestworldNow;
@@ -223,14 +225,14 @@ public class RegionSplitManager {
                 region.mergePressureChecks = 0;
                 mergeCandidates.remove(region);
                 if (++region.splitPressureChecks >= SPLIT_CHECKS_REQUIRED && region.canSplit()) {
-                    nestworldShadow(region, fillSplit ? "fill-cores(spare)" : tailHot ? String.format("p95-tail(%.1fms)", p95Ms)
+                    CutChoice[] nestworldShadowCut = nestworldShadow(region, fillSplit ? "fill-cores(spare)" : tailHot ? String.format("p95-tail(%.1fms)", p95Ms)
                             : String.format("avg-threshold(%.1fms)", costMs));
                     SplitObserver nestworldGuard = splitObserver;
                     if (!AUTO_SPLIT) {
                         logSuppressedAutoSplit(region, costMs, p95Ms);
                     } else if (nestworldGuard != null && nestworldGuard.enforcing()) {
                         // CORE-SPLIT-DENSE-BE-GUARD-001 Stage 2: the guard picks the line (or vetoes the split)
-                        CutChoice today = loadAwareCut(region), chosen = null;
+                        CutChoice today = nestworldShadowCut != null ? nestworldShadowCut[0] : loadAwareCut(region), chosen = null;
                         try {
                             chosen = nestworldGuard.decide(region, fillSplit ? "fill-cores(spare)" : tailHot ? "p95-tail" : "avg-threshold",
                                     today == null ? null : today.axis, today == null ? null : today.cut);
@@ -501,6 +503,22 @@ public class RegionSplitManager {
                 SplitMergeEventLog.recordRejectedBeforeLock();
                 continue;
             }
+            // SPLIT-GUARD-ENFORCE-001 (only with -Dnestworld.splitGuardEnforce=true): children of a split (avg, p95-tail
+            // or fill-cores trigger) are not merged back while together they still cost >= the merge threshold:
+            // the merged region would just be the hot parent again (pi-smoke soak: 35 ms parent -> 3.6 + 7.6 ms
+            // children -> merged after 27 s -> re-split ~13 min later, three times in 47 min).
+            if (SplitGuardTelemetry.BUDGET_ENFORCE
+                    && Math.max(a.nestworldSplitParentCostMs, sibling.nestworldSplitParentCostMs) > MERGE_MS_THRESHOLD
+                    && a.getAvgTickMs() + sibling.getAvgTickMs() >= MERGE_MS_THRESHOLD) {
+                mergeHysteresisBlocks++;
+                if (mergeHysteresisBlocks == 1 || mergeHysteresisBlocks % 50 == 0) {
+                    LOGGER.info("SPLIT_GUARD_MERGE_HOLD {} + {}: parent was {} ms when split, children together {} ms >= {} ms"
+                                    + " -> not merged back ({} holds so far)", a, sibling,
+                            String.format("%.1f", Math.max(a.nestworldSplitParentCostMs, sibling.nestworldSplitParentCostMs)),
+                            String.format("%.1f", a.getAvgTickMs() + sibling.getAvgTickMs()), MERGE_MS_THRESHOLD, mergeHysteresisBlocks);
+                }
+                continue;
+            }
             attemptedThisPass.add(a);
             attemptedThisPass.add(sibling);
             if (doMerge(a, sibling, String.format("sustained-low-load(<%.0fms, %d checks)",
@@ -622,6 +640,9 @@ public class RegionSplitManager {
                 owner.addEntity(uuid);
             }
 
+            // SPLIT-GUARD-ENFORCE-001 merge hysteresis: remember what the parent cost when it was split
+            children[0].nestworldSplitParentCostMs = region.getAvgTickMs();
+            children[1].nestworldSplitParentCostMs = region.getAvgTickMs();
             pool.spawn(children[0]);
             pool.spawn(children[1]);
 
@@ -1079,14 +1100,18 @@ public class RegionSplitManager {
     }
 
     /** Stage 1 shadow scoring hook — measurement only; any failure is logged and ignored. */
-    private void nestworldShadow(WorldRegion region, String reason) {
+    /** Returns today's scorer line computed for the shadow (null when none / no observer), so the enforce path can
+     *  reuse it in the same evaluation instead of computing loadAwareCut a second time (same tick, same inputs). */
+    private CutChoice[] nestworldShadow(WorldRegion region, String reason) {
         SplitObserver obs = splitObserver;
-        if (obs == null) return;
+        if (obs == null) return null;
         try {
             CutChoice c = loadAwareCut(region);
             obs.wantsSplit(region, reason, c == null ? null : c.axis, c == null ? null : c.cut);
+            return new CutChoice[]{c};
         } catch (Throwable t) {
             LOGGER.warn("split-guard shadow failed (ignored, split unaffected): {}", t.toString());
+            return null;
         }
     }
 
