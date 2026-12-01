@@ -3695,17 +3695,21 @@ public final class NestworldCommand {
         if (!entityPins.isEmpty()) {
             src.sendSuccess(() -> Component.literal(
                     entityPins.size() + " pinned entity type(s) — tick on main thread:"), false);
-            for (String id : entityPins) src.sendSuccess(() -> Component.literal("  " + id), false);
+            for (String id : entityPins) src.sendSuccess(() -> Component.literal("  " + id + " [" + p.entityPinOrigins(id) + "]"), false);
         }
         if (!bePins.isEmpty()) {
             src.sendSuccess(() -> Component.literal(
                     bePins.size() + " pinned block-entity type(s) — tick on main thread:"), false);
-            for (String id : bePins) src.sendSuccess(() -> Component.literal("  " + id), false);
+            for (String id : bePins) src.sendSuccess(() -> Component.literal("  " + id + " [" + p.bePinOrigins(id) + "]"), false);
         }
         if (!modPinsEarly.isEmpty()) {
             src.sendSuccess(() -> Component.literal(
                     modPinsEarly.size() + " pinned mod(s) — all their entities/BEs tick on main:"), false);
-            for (String ns : modPinsEarly) src.sendSuccess(() -> Component.literal("  " + ns), false);
+            for (String ns : modPinsEarly) {
+                String why = p.sessionPinReason(ns);
+                String origin = p.modPinOrigins(ns) + (why != null && p.modPinOrigins(ns).contains("session") ? ": " + why : "");
+                src.sendSuccess(() -> Component.literal("  " + ns + " [" + origin + "]"), false);
+            }
         }
         int posPins = p.bePositionPinCount();
         if (posPins > 0) {
@@ -3842,10 +3846,25 @@ public final class NestworldCommand {
             src.sendFailure(Component.literal("NestWorld region system is not active"));
             return 0;
         }
-        boolean removed = NestworldRegionSystem.get().getPins().unpinMod(ns.trim());
+        NestworldPins pins = NestworldRegionSystem.get().getPins();
+        boolean removed = pins.unpinMod(ns.trim());
+        // CORE-PINS-CONFIG-001 / CORE-PINS-SESSION-001: config and session pins cannot be removed at runtime
+        String left = pins.modPinOrigins(ns.trim());
+        String keep = left.contains("config")
+                ? "it comes from config/nestworld/" + NestworldPins.BASE_MODS_FILE + " and cannot be removed at runtime"
+                : left.contains("session")
+                ? "it is a session pin requested by " + pins.sessionPinReason(ns.trim()) + " and stays for this run"
+                : null;
         if (!removed) {
-            src.sendFailure(Component.literal("Mod '" + ns.trim() + "' was not pinned"));
+            src.sendFailure(Component.literal(keep != null
+                    ? "Mod '" + ns.trim() + "' stays pinned: " + keep
+                    : "Mod '" + ns.trim() + "' was not pinned"));
             return 0;
+        }
+        if (keep != null) {
+            src.sendSuccess(() -> Component.literal("Removed the world pin of mod '" + ns.trim()
+                    + "', but it stays pinned: " + keep), true);
+            return 1;
         }
         src.sendSuccess(() -> Component.literal(
                 "Unpinned mod '" + ns.trim() + "' (resumes region-thread ticking)."), true);
@@ -3872,10 +3891,23 @@ public final class NestworldCommand {
             src.sendFailure(Component.literal("NestWorld region system is not active"));
             return 0;
         }
-        boolean removed = NestworldRegionSystem.get().getPins().unpin(type.trim());
+        NestworldPins pins = NestworldRegionSystem.get().getPins();
+        boolean removed = pins.unpin(type.trim());
+        // CORE-PINS-CONFIG-001: a base pin from config/nestworld cannot be removed at runtime
+        String keep = pins.entityPinOrigins(type.trim()).contains("config")
+                ? "it comes from config/nestworld/" + NestworldPins.BASE_ENTITIES_FILE + " and cannot be removed at runtime"
+                : pins.bePinOrigins(type.trim()).contains("config")
+                ? "it comes from config/nestworld/" + NestworldPins.BASE_BE_FILE + " and cannot be removed at runtime"
+                : null;
         if (!removed) {
-            src.sendFailure(Component.literal(type.trim() + " was not pinned"));
+            src.sendFailure(Component.literal(keep != null
+                    ? type.trim() + " stays pinned: " + keep : type.trim() + " was not pinned"));
             return 0;
+        }
+        if (keep != null) {
+            src.sendSuccess(() -> Component.literal("Removed the world pin of " + type.trim()
+                    + ", but it stays pinned: " + keep), true);
+            return 1;
         }
         src.sendSuccess(() -> Component.literal(
                 "Unpinned " + type.trim() + " (resumes region-thread ticking next boundary scan)."), true);
