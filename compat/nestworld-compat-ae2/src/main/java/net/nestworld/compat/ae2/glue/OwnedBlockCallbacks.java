@@ -114,14 +114,18 @@ public final class OwnedBlockCallbacks {
     /** Deliver a deferred BLOCK callback of an owned grid's host at the START of that grid's next phase (under P(G), before
      *  any device tick of the phase) instead of as an independent domain job that runs after the phase began. */
     public static final boolean QUEUE = Boolean.getBoolean("nestworld.compatAe2.blockCallbackQueue");
-    private record Pending(BlockEntity host, BlockPos pos, ServerLevel level, Runnable call, long[] atEmit) {}
+    private record Pending(BlockEntity host, BlockPos pos, ServerLevel level, Runnable call, long[] atEmit, int emitTick) {}
     private static final Map<Grid, java.util.concurrent.ConcurrentLinkedQueue<Pending>> PENDING =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    static final LongAdder staleRemoved = new LongAdder(), staleLifecycle = new LongAdder();
+    /** queue delivery latency in server ticks (emit tick → drain tick): 0..14, >=15 */
+    static final long[] QLAT = new long[16];
+    static volatile int qMaxLat;
     static final LongAdder queued = new LongAdder(), drainedPhase = new LongAdder(), drainedMain = new LongAdder(),
             queuedStale = new LongAdder();
 
     static void enqueue(Grid g, ServerLevel level, BlockPos pos, BlockEntity host, Runnable call, long[] atEmit) {
-        PENDING.computeIfAbsent(g, k -> new java.util.concurrent.ConcurrentLinkedQueue<>()).add(new Pending(host, pos, level, call, atEmit));
+        PENDING.computeIfAbsent(g, k -> new java.util.concurrent.ConcurrentLinkedQueue<>()).add(new Pending(host, pos, level, call, atEmit, nowTick()));
         queued.increment();
     }
 
@@ -133,7 +137,11 @@ public final class OwnedBlockCallbacks {
         for (Pending e; (e = q.poll()) != null; ) {
             // lifecycle only — never read the world here (an off-thread getBlockEntity can block on a chunk load while MAIN
             // waits for this domain: pH2-A 2026-12-01 hang). A replaced / unloaded host is marked removed by its own lifecycle.
-            if (e.host.isRemoved() || (e.host instanceof NwAeBlockEntity life && life.nw$removed())) { queuedStale.increment(); continue; }
+            if (e.host.isRemoved()) { queuedStale.increment(); staleRemoved.increment(); continue; }
+            if (e.host instanceof NwAeBlockEntity life && life.nw$removed()) { queuedStale.increment(); staleLifecycle.increment(); continue; }
+            int lat = Math.max(0, nowTick() - e.emitTick);
+            synchronized (QLAT) { QLAT[Math.min(lat, QLAT.length - 1)]++; }
+            if (lat > qMaxLat) qMaxLat = lat;
             long[] now = GridWorker.phaseState(g);
             // delivered before any device tick of the phase that has just started (phaseStart) = stock order
             if (now[0] > e.atEmit[0] + (phaseStart ? 1 : 0)) late.increment(); else onTime.increment();
@@ -152,6 +160,8 @@ public final class OwnedBlockCallbacks {
         PLocks.acquired();
         try { drain(g, false); } finally { PLocks.released(); p.unlock(); }
     }
+
+    static String latStr() { long[] l; synchronized (QLAT) { l = QLAT.clone(); } return java.util.Arrays.toString(l); }
 
     static int pendingTotal() {
         int n = 0;
@@ -179,6 +189,9 @@ public final class OwnedBlockCallbacks {
                 + " deferredDelivered=" + delivered.sum() + " latencyTicks[0..6,7+]=" + java.util.Arrays.toString(l)
                 + " order{onTime=" + onTime.sum() + " late(phase started in between)=" + late.sum() + " emittedDuringPhase=" + emittedDuringPhase.sum()
                 + "} queue{on=" + QUEUE + " queued=" + queued.sum() + " drainedPhaseStart=" + drainedPhase.sum() + " drainedMain=" + drainedMain.sum()
-                + " stale=" + queuedStale.sum() + " pending=" + pendingTotal() + "} fallbackWhy=" + new java.util.TreeMap<>(WHY) + " labels=" + new java.util.TreeMap<>(LABELS) + "}";
+                + " stale=" + queuedStale.sum() + "{hostRemoved=" + staleRemoved.sum() + " aeLifecycleRemoved=" + staleLifecycle.sum() + "}"
+                + " pending=" + pendingTotal() + " invariant(queued-drainedPhaseStart-drainedMain-stale-pending)="
+                + (queued.sum() - drainedPhase.sum() - drainedMain.sum() - queuedStale.sum() - pendingTotal())
+                + " latencyTicks[0..14,15+]=" + latStr() + " maxLat=" + qMaxLat + "} fallbackWhy=" + new java.util.TreeMap<>(WHY) + " labels=" + new java.util.TreeMap<>(LABELS) + "}";
     }
 }
