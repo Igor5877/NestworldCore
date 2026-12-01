@@ -142,12 +142,21 @@ Final pair series and soak: see §8.
 
 ## 6. Core proposals (not implemented — no Core edits in this work)
 
-- **CORE-WORLDOPS-SAME-DOMAIN**: `ExecutionDomains.domainNeighbor` (src/main/java/net/nestworld/region/ExecutionDomains.java):
-  when every neighbour block entity of the notification belongs to the CURRENT domain (or has no BE / no capability effect),
-  apply the notification inline instead of queueing it for MAIN. Why: restores stock synchronous comparator / cable-bus
-  callbacks for worker-originated inventory changes (largest remaining ordering difference, §5.2) and removes ~400k MAIN
-  world ops per 180 s.
-- Expose a per-domain "phase start" hook so addon queues (DeferredTickOps, BLOCK-CB-QUEUE) do not need GridPhaseGate.
+Restated as an amendment to the DRAFT contract `docs/contracts/ExecutionDomainPrimitive.md` (`net.nestworld.modapi.domain`)
+in **docs/contracts/ExecutionDomainKeyed-PROPOSAL.md**. Summary:
+- **Keyed handle** (`openKeyed(name, parallelism)`, `submit(key, levels, job)`): guarantee 1 (exclusion) is aggregated
+  over keys per level; guarantee 2 (acting-main lease) is per job and never covers another key's claims; guarantee 3 adds
+  "no job waits for another key"; guarantee 4 unchanged (`parallelism=1` must equal today's handle). FIFO becomes per key;
+  claims, the ownership barrier and diverted ticks become per key.
+- Addon preconditions (before any Core work): MainService per requesting key; `isWorkerThread` by handle not by thread
+  name (17 sites); barrier logic per level; cross-grid tryLock policy (lock order or measured miss ≈ 0); census of addon
+  statics.
+- **CORE-WORLDOPS-SAME-DOMAIN**: apply neighbour notifications inline when every reached BE is owned by the current key.
+- **Phase-start hook** (`onJobStart(key, hook)`) so the addon's per-grid queues do not need GridPhaseGate patches.
+- The residual timing list T1–T8 classified as execution-path timing vs. ordering guarantees (§5 of the proposal).
+- Contract evidence gap found on the way: guarantee 2 says an unloaded chunk read on a domain thread is "empty, never a
+  blocking hop"; pH2-A (2026-12-01) blocked in `ServerChunkCache.getChunk` from the AE2 domain thread for a position
+  outside the job's lease — the rule must hold for every level a domain thread touches.
 
 ## 7. Release checklist before the live server may run model A (owner "так" required for every live step)
 
