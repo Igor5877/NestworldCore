@@ -98,4 +98,177 @@ public final class StopSave {
             }
         }
     }
+
+    // ------------------------------------------------------------------ item 4: tick-watchdog exit guard + emergency copy
+
+    /**
+     * Exit guard (default ON): from the moment the vanilla ServerWatchdog decides to kill the server, the JVM is halted
+     * after {@link #EXIT_GUARD_MS} if the watchdog has not exited it by then. On 2026-11-30 the watchdog thread stalled
+     * inside the crash-report path (a mod wraps CrashReport.saveToFile and walks every level's tickets/chunks while the
+     * server thread is hung), never reached exit(), and the JVM had to be killed. {@code -Dnestworld.watchdogExitGuard=false}
+     * restores that behaviour (negative control only).
+     */
+    public static final boolean WATCHDOG_EXIT_GUARD =
+            !"false".equalsIgnoreCase(System.getProperty("nestworld.watchdogExitGuard", "true"));
+    static final long EXIT_GUARD_MS = Long.getLong("nestworld.watchdogExitGuardMs", 30_000L);
+    /** Emergency copy on watchdog fire. Default FALSE in this commit: the owner decides. */
+    public static final boolean WATCHDOG_EMERGENCY_SAVE = Boolean.getBoolean("nestworld.watchdogEmergencySave");
+    static final long EMERGENCY_TIMEOUT_MS = Long.getLong("nestworld.watchdogEmergencySaveTimeoutMs", 60_000L);
+
+    // TEST ONLY
+    /** "x,y,z": the first server tick that sees a non-air block there (overworld) hangs forever (tick-watchdog test). */
+    static final String TEST_HANG_TICK_ON_BLOCK = System.getProperty("nestworld.test.hangTickOnBlock");
+    /** Block the watchdog thread right before CrashReport.saveToFile (stands in for a mod wrapping saveToFile). */
+    static final boolean TEST_BLOCK_CRASH_REPORT_SAVE = Boolean.getBoolean("nestworld.test.blockCrashReportSave");
+
+    private static volatile Thread emergencyThread;
+    private static volatile long emergencyDeadlineNanos;
+
+    /**
+     * ServerWatchdog (watchdog thread), right after it decided the server is hung. Arms the exit guard FIRST (so no later
+     * step — crash report, mod wrappers, emergency copy — can keep the JVM alive past the bound), then optionally starts
+     * the emergency copy on its own thread.
+     *
+     * <p>Emergency copy safety argument: the server thread is hung, possibly in the middle of mutating world state, so
+     * nothing here writes to the live world. A dedicated thread READS player state and the loaded chunks that have unsaved
+     * changes (from ChunkMap's copy-on-write visible-chunk map snapshot) and WRITES them only into a new directory
+     * {@code nestworld-emergency/<timestamp>/} next to the world (player .dat files, region files per dimension). It calls
+     * no mutating save API (no setUnsaved, no POI flush, no save cooldowns, no IOWorker). A read racing a half-finished
+     * mutation can produce a torn chunk or player file in that directory, or an exception (caught per item); the live
+     * world stays exactly as the last regular save left it, and the operator decides whether to apply the copy.
+     * Entities (stored apart from chunks since 1.17) and level data are NOT copied.
+     */
+    public static void onWatchdogFired(net.minecraft.server.MinecraftServer server) {
+        long guardMs = EXIT_GUARD_MS + (WATCHDOG_EMERGENCY_SAVE ? EMERGENCY_TIMEOUT_MS : 0L);
+        if (WATCHDOG_EXIT_GUARD) {
+            Thread guard = new Thread(() -> {
+                try {
+                    Thread.sleep(guardMs);
+                } catch (InterruptedException ignored) {
+                    return;
+                }
+                LOGGER.error("[NestWorld/StopSave] tick watchdog: JVM still alive {} ms after the watchdog decided to kill it"
+                        + " (crash-report/exit path stalled) -- Runtime.halt(1)", guardMs);
+                Runtime.getRuntime().halt(1);
+            }, "NestWorld-Watchdog-Exit-Guard");
+            guard.setDaemon(true);
+            guard.start();
+        }
+        LOGGER.error("[NestWorld/StopSave] tick watchdog fired: exit guard {} ({} ms), emergency copy {}",
+                WATCHDOG_EXIT_GUARD ? "armed" : "DISABLED", guardMs, WATCHDOG_EMERGENCY_SAVE ? "started" : "disabled");
+        if (!WATCHDOG_EMERGENCY_SAVE) return;
+        emergencyDeadlineNanos = System.nanoTime() + EMERGENCY_TIMEOUT_MS * 1_000_000L;
+        Thread t = new Thread(() -> emergencyCopy(server), "NestWorld-Watchdog-Emergency-Copy");
+        t.setDaemon(true);
+        emergencyThread = t;
+        t.start();
+    }
+
+    private static void emergencyCopy(net.minecraft.server.MinecraftServer server) {
+        long t0 = System.nanoTime();
+        int players = 0, chunks = 0, failed = 0;
+        java.nio.file.Path root = null;
+        try {
+            java.nio.file.Path world = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).normalize();
+            root = world.toAbsolutePath().getParent().resolve("nestworld-emergency").resolve(java.time.LocalDateTime.now()
+                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")));
+            java.nio.file.Path pdir = root.resolve("playerdata");
+            java.nio.file.Files.createDirectories(pdir);
+            for (net.minecraft.server.level.ServerPlayer p : java.util.List.copyOf(server.getPlayerList().getPlayers())) {
+                try {
+                    net.minecraft.nbt.CompoundTag tag = p.saveWithoutId(new net.minecraft.nbt.CompoundTag());
+                    net.minecraft.nbt.NbtIo.writeCompressed(tag, pdir.resolve(p.getStringUUID() + ".dat").toFile());
+                    players++;
+                } catch (Throwable e) {
+                    failed++;
+                }
+            }
+            for (net.minecraft.server.level.ServerLevel level : server.getAllLevels()) {
+                net.minecraft.resources.ResourceLocation dim = level.dimension().location();
+                java.nio.file.Path rdir = root.resolve(dim.getNamespace()).resolve(dim.getPath()).resolve("region");
+                java.util.Map<Long, net.minecraft.world.level.chunk.storage.RegionFile> open = new java.util.HashMap<>();
+                try {
+                    for (net.minecraft.world.level.chunk.ChunkAccess c : level.getChunkSource().chunkMap.nestworldUnsavedChunksSnapshot()) {
+                        if (System.nanoTime() > emergencyDeadlineNanos) break;
+                        try {
+                            net.minecraft.world.level.ChunkPos pos = c.getPos();
+                            net.minecraft.nbt.CompoundTag tag = net.minecraft.world.level.chunk.storage.ChunkSerializer.write(level, c);
+                            long key = net.minecraft.world.level.ChunkPos.asLong(pos.getRegionX(), pos.getRegionZ());
+                            net.minecraft.world.level.chunk.storage.RegionFile rf = open.get(key);
+                            if (rf == null) {
+                                java.nio.file.Files.createDirectories(rdir);
+                                rf = new net.minecraft.world.level.chunk.storage.RegionFile(
+                                        rdir.resolve("r." + pos.getRegionX() + "." + pos.getRegionZ() + ".mca"), rdir, true);
+                                open.put(key, rf);
+                            }
+                            try (java.io.DataOutputStream out = rf.getChunkDataOutputStream(pos)) {
+                                net.minecraft.nbt.NbtIo.write(tag, out);
+                            }
+                            chunks++;
+                        } catch (Throwable e) {
+                            failed++;
+                        }
+                    }
+                } finally {
+                    for (net.minecraft.world.level.chunk.storage.RegionFile rf : open.values()) {
+                        try { rf.close(); } catch (Throwable ignored) { }
+                    }
+                }
+            }
+            LOGGER.error("[NestWorld/StopSave] emergency copy done in {} ms -> {} (players {}, chunks {}, failed {}); the live world"
+                    + " was NOT modified -- see docs/STOP-SAVE-001.md before applying", (System.nanoTime() - t0) / 1_000_000L,
+                    root, players, chunks, failed);
+        } catch (Throwable e) {
+            LOGGER.error("[NestWorld/StopSave] emergency copy failed after {} ms -> {} (players {}, chunks {}, failed {})",
+                    (System.nanoTime() - t0) / 1_000_000L, root, players, chunks, failed, e);
+        }
+    }
+
+    /** ServerWatchdog (watchdog thread), right before exit(): give the emergency copy the rest of its time budget. */
+    public static void beforeWatchdogExit() {
+        Thread t = emergencyThread;
+        if (t == null) return;
+        long left = (emergencyDeadlineNanos - System.nanoTime()) / 1_000_000L;
+        try {
+            if (left > 0) t.join(left);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        if (t.isAlive()) {
+            LOGGER.error("[NestWorld/StopSave] emergency copy did not finish within {} ms -- exiting anyway", EMERGENCY_TIMEOUT_MS);
+        }
+    }
+
+    /** TEST ONLY: ServerWatchdog, right before CrashReport.saveToFile. */
+    public static void testBlockCrashReportSave() {
+        if (!TEST_BLOCK_CRASH_REPORT_SAVE) return;
+        LOGGER.warn("[NestWorld/StopSave] TEST: blocking the watchdog thread before CrashReport.saveToFile forever");
+        while (true) {
+            try {
+                Thread.sleep(60_000L);
+            } catch (InterruptedException ignored) {
+            }
+        }
+    }
+
+    private static int[] hangBlock;
+
+    /** TEST ONLY (Server thread, ServerTickEvent START): hang the tick forever once the trigger block is placed. */
+    public static void testHangTickIfRequested(net.minecraft.server.MinecraftServer server) {
+        if (TEST_HANG_TICK_ON_BLOCK == null) return;
+        if (hangBlock == null) {
+            String[] p = TEST_HANG_TICK_ON_BLOCK.split(",");
+            hangBlock = new int[] {Integer.parseInt(p[0].trim()), Integer.parseInt(p[1].trim()), Integer.parseInt(p[2].trim())};
+        }
+        net.minecraft.server.level.ServerLevel ow = server.overworld();
+        net.minecraft.core.BlockPos pos = new net.minecraft.core.BlockPos(hangBlock[0], hangBlock[1], hangBlock[2]);
+        if (ow == null || !ow.isLoaded(pos) || ow.getBlockState(pos).isAir()) return;
+        LOGGER.warn("[NestWorld/StopSave] TEST: trigger block at {} present -- hanging the server tick forever", pos);
+        while (true) {
+            try {
+                Thread.sleep(60_000L);
+            } catch (InterruptedException ignored) {
+            }
+        }
+    }
 }

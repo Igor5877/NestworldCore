@@ -862,6 +862,24 @@
        }, (p_214951_) -> {
           this.f_140143_.m_6937_(ChunkTaskPriorityQueueSorter.m_140624_(p_214951_, p_140384_.m_140092_().m_45588_(), p_140384_::m_140093_));
        });
+@@ -771,6 +_,17 @@
+       return this.f_140146_.get();
+    }
+ 
++   /** NestWorld STOP-SAVE-001 (4): read-only snapshot of loaded chunks with unsaved changes, for the tick-watchdog
++    *  emergency copy (any thread: visibleChunkMap is replaced, never mutated, after publication). */
++   public java.util.List<ChunkAccess> nestworldUnsavedChunksSnapshot() {
++      java.util.List<ChunkAccess> out = new java.util.ArrayList<>();
++      for (ChunkHolder holder : this.f_140130_.values()) {
++         ChunkAccess chunk = holder.m_140090_().getNow((ChunkAccess)null);
++         if (chunk instanceof LevelChunk && chunk.m_6344_()) out.add(chunk);
++      }
++      return out;
++   }
++
+    private boolean m_198874_(ChunkHolder p_198875_) {
+       if (!p_198875_.m_140095_()) {
+          return false;
 @@ -819,8 +_,10 @@
  
              this.f_140133_.m_46473_().m_6174_("chunkSave");

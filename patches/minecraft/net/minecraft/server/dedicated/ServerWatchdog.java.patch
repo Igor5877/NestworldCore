@@ -1,6 +1,11 @@
 --- a/net/minecraft/server/dedicated/ServerWatchdog.java
 +++ b/net/minecraft/server/dedicated/ServerWatchdog.java
-@@ -40,7 +_,7 @@
+@@ -37,10 +_,12 @@
+          if (k > this.f_139783_) {
+             f_139781_.error(LogUtils.FATAL_MARKER, "A single server tick took {} seconds (should be max {})", String.format(Locale.ROOT, "%.2f", (float)k / 1000.0F), String.format(Locale.ROOT, "%.2f", 0.05F));
+             f_139781_.error(LogUtils.FATAL_MARKER, "Considering it to be crashed, server will forcibly shutdown.");
++            // NestWorld STOP-SAVE-001 (4): exit guard (halt if exit() is not reached in time) + optional emergency copy.
++            net.nestworld.region.StopSave.onWatchdogFired(this.f_139782_);
              ThreadMXBean threadmxbean = ManagementFactory.getThreadMXBean();
              ThreadInfo[] athreadinfo = threadmxbean.dumpAllThreads(true, true);
              StringBuilder stringbuilder = new StringBuilder();
@@ -9,3 +14,18 @@
  
              for(ThreadInfo threadinfo : athreadinfo) {
                 if (threadinfo.getThreadId() == this.f_139782_.m_6304_().getId()) {
+@@ -66,12 +_,14 @@
+             });
+             Bootstrap.m_135875_("Crash report:\n" + crashreport.m_127526_());
+             File file1 = new File(new File(this.f_139782_.m_6237_(), "crash-reports"), "crash-" + Util.m_241986_() + "-server.txt");
++            net.nestworld.region.StopSave.testBlockCrashReportSave(); // NestWorld STOP-SAVE-001: test hook (flag only)
+             if (crashreport.m_127512_(file1)) {
+                f_139781_.error("This crash report has been saved to: {}", (Object)file1.getAbsolutePath());
+             } else {
+                f_139781_.error("We were unable to save this crash report to disk.");
+             }
+ 
++            net.nestworld.region.StopSave.beforeWatchdogExit(); // NestWorld STOP-SAVE-001 (4)
+             this.m_139787_();
+          }
+ 

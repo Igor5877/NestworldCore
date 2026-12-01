@@ -321,6 +321,7 @@ public class NestworldRegionSystem {
     public static void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase == TickEvent.Phase.START) {
             SerialKpi.onTickStart();   // SERIAL-KPI-001: read-only Server-thread/region CPU sampling
+            StopSave.testHangTickIfRequested(event.getServer());   // STOP-SAVE-001 test hook (no-op unless nestworld.test.hangTickOnBlock)
             net.nestworld.module.ModuleRegistry modules = net.nestworld.module.ModuleRegistry.forServer(event.getServer());
             if (modules != null) modules.processRequestedFailures();
             return;
