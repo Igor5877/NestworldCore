@@ -308,3 +308,56 @@ Proof per namespace: unpin on a rig/clone copy, island-style repro for its world
 
 ### Residual timing differences
 See §5a (T1–T8, each with what a player could observe).
+
+## 10. Release note — milestone 1 (model A, pin kept as fallback)
+
+**Requires:** Core ≥ 47.4.569 (contains fdfc73717 lease-holder CCE fix, e973eeee9 BEPOLICY-002, 76168a0e5 exclusiveFirst),
+addon nestworld-compat-ae2 0.10.0 built from ae2-next ≥ 9f9f1cd63 (the import-cursor LOSS fix; earlier model-A builds lose
+items), the existing AE2-ecosystem pins unchanged (they hold every grid model A refuses).
+
+**JVM flags to add** (on top of the current live set, which already has busTransit, busImportCursor, sophExtractIndex,
+machinesMemo, craftCalcDedupe …):
+```
+-Dnestworld.compatAe2.gridWorker=true
+-Dnestworld.compatAe2.gridOwnership=true
+-Dnestworld.compatAe2.overlapStart=true
+-Dnestworld.compatAe2.asyncMainService=true
+-Dnestworld.compatAe2.craftCalcOffMain=true
+-Dnestworld.compatAe2.pYieldUs=200
+-Dnestworld.domains.exclusiveFirst=true
+-Dnestworld.compatAe2.guardLocalLocks=true
+-Dnestworld.compatAe2.interfaceLocalLocks=true
+-Dnestworld.compatAe2.inlineUnownedGrids=true
+-Dnestworld.compatAe2.transitCrafting=true
+-Dnestworld.compatAe2.soulAdapter=true
+-Dnestworld.compatAe2.lateStorageBus=true
+-Dnestworld.compatAe2.ifaceBatchLock=true
+-Dnestworld.compatAe2.guardLockField=true
+-Dnestworld.compatAe2.blockCallbackQueue=true
+```
+Never on live: `unpinTestCoveredTypes`, `testTransitLoseOne`, any `*Fixtures`, `guardNegCache` (no effect), `blockCallbackSync`,
+`chemP2PLane` (untested).
+
+**First hour — what to watch** (RCON, read-only):
+| command | expected |
+|---|---|
+| `nwcompatae2 gridcensus worker` | `worker/tick … mean` > 0 (rig 23–29 ms); `ownedGrids` ≈ number of claimable grids; `transitLedger{… invariant(in-out-held)=…}` small and not growing (mid-run value is a live snapshot; the exact check is the `CONSERVATION at stop` line in latest.log at the next stop: must be 0); `terminalHeldRescued(must be 0)=0`; `queue{… stale=0 …}`; `mainService{… kernelRefused(must be 0)=0 … refusedOps=0}`; `inlineRefused(must be 0)=0` in `nwcompatae2 bustransit` |
+| `nwcompatae2 gridcensus coverage` | which grids are refused and why (expected on the rig: fission reactor port / condenser / barrel on small grids) |
+| `nwcompatae2 netdiag <x y z>` (a host of the big grid) | `modelA{ownedByWorker=1 …}`, `gridThread NestWorld-Domain-ae2`, no `GRID_NOT_ON_WORKER` |
+| `forge tps`, latest.log | no `ConcurrentModificationException`, no `job failed`, no ServerHangWatchdog, no `bus transit commit step failed` |
+| crash-reports/ | nothing new |
+
+**Kill switch / rollback:** stop the server (systemctl), remove `-Dnestworld.compatAe2.gridWorker=true` and
+`-Dnestworld.compatAe2.gridOwnership=true` (the other model-A flags then have no effect), start again — same jar, plain pinned
+behaviour (this is exactly the "B" configuration of every rig pair: pinned + craftCalcDedupe, ledger exact). There is no
+runtime switch; the flags are read at startup (mixin plugins).
+
+**When a grid is refused** (stays on MAIN under the pin): see §3 — a block host or part that touches a neighbour type without
+an adapter, an unguardable interface inventory, a touching part facing an unloaded chunk (except storage buses: late-bus
+rule), > 50 000 participants, planes / spatial IO in the grid (never on the worker). Refusals are visible in
+`gridcensus coverage` and `netdiag` (`ownershipVerdict`).
+
+**Not proven (release-note caveats):** item conservation is proven for the bus transit only (ledger exact, 0 in every
+run since 0.10.0e, negative control detected). Not covered by a counter: MAIN-serviced device ticks, interface paths
+(pipes → interface; interface tick on the worker), crafting CPU pushes, soul adapter ops, chemical P2P forwarding — all
+run stock AE2 code under P(G) / local locks, but no ledger checks them. Residual timing differences: §5a.
