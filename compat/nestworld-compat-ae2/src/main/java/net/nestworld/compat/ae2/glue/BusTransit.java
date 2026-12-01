@@ -1671,6 +1671,7 @@ public final class BusTransit {
         while (REGION_STEPS.get() > 0 && System.nanoTime() < deadline) Thread.onSpinWait();
         C.stopWaitNanos.add(System.nanoTime() - t0);
         Ae2Compat.LOG.info("[nestworld-compat-ae2] CONSERVATION at stop (no region step running={}): {}", REGION_STEPS.get() == 0, ledger());
+        if (IfaceLedger.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] IFACE-CONSERVATION at stop: {}", IfaceLedger.status());
         if (REGION_STEPS.get() > 0) {
             C.stopWaitTimeout.increment();
             Ae2Compat.LOG.error("[nestworld-compat-ae2] bus transit: {} region step(s) still running at the final save; their "
