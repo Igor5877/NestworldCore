@@ -195,7 +195,8 @@ public class BoundaryManager {
             java.util.Map<Long, net.minecraft.nbt.CompoundTag> snapshot = interestOn
                     ? new GhostSnapshot(syncSeqNow, interestFull) : new java.util.HashMap<>();
             final GhostSnapshot gsnap = snapshot instanceof GhostSnapshot g ? g : null;
-            final boolean filter = gsnap != null && !interestFull;
+            final boolean ownerSeeding = gsnap != null && !interestFull && interestOwnerSeeding(owner);
+            final boolean filter = gsnap != null && !interestFull && !ownerSeeding;
             boolean droppedForTest = false;
             // GHOSTZONES-COST-001: a free-running owner whose published snapshot is empty and whose border-band
             // chunks hold no block entity keeps its empty snapshot without the timed lock wait (see skipEmptyBand).
@@ -275,7 +276,7 @@ public class BoundaryManager {
                         }
                     }
                 }
-                if (interestVerify && filter) {
+                if (interestVerify && filter) {   // (seeding owners publish the full band: nothing to compare)
                     snapshot = verifyInterestAgainstFull(owner, chunks, gsnap);
                 }
                 complete = true;
@@ -316,7 +317,7 @@ public class BoundaryManager {
     //     interest set is over its bound), or
     //   - its position is in the interest set (a region thread's ghost read asked for it; kept while read and for
     //     RETAIN seconds after the last read), or
-    //   - it lies within SLAB blocks of the owner's edge (immediate across-the-border neighbours).
+    //   - it lies within SLAB blocks of the owner's edge (default 0 = off: measured readers are served by the set).
     // Every band block entity NOT saved is listed in the published snapshot's {@code skipped} set, so a reader can tell
     // an exact "no block entity here" (null, not skipped) from a first read (null, skipped): the latter registers the
     // position, which is saved and published at the very next sync. Nothing else differs: saved tags are produced by
@@ -329,7 +330,7 @@ public class BoundaryManager {
     // =====================================================================================================
 
     static final boolean INTEREST_FLAG = Boolean.getBoolean("nestworld.ghostZonesInterest");
-    static final int INTEREST_SLAB_BLOCKS = Math.max(0, Integer.getInteger("nestworld.ghostZonesInterestSlabBlocks", 1));
+    static final int INTEREST_SLAB_BLOCKS = Math.max(0, Integer.getInteger("nestworld.ghostZonesInterestSlabBlocks", 0));
     static final long INTEREST_RETAIN_NANOS = Long.getLong("nestworld.ghostZonesInterestRetainSeconds", 600L) * 1_000_000_000L;
     static final long INTEREST_SEED_NANOS = Long.getLong("nestworld.ghostZonesInterestSeedSeconds", 60L) * 1_000_000_000L;
     static final int INTEREST_MAX = Integer.getInteger("nestworld.ghostZonesInterestMax", 100_000);
@@ -376,7 +377,8 @@ public class BoundaryManager {
             interestVerifyExposure;
     private final java.util.concurrent.atomic.AtomicLong interestStaleErrors = new java.util.concurrent.atomic.AtomicLong();
     private int interestMissLogs;
-    private final java.util.concurrent.atomic.AtomicInteger interestStacksCaptured = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger interestStacksCaptured = new java.util.concurrent.atomic.AtomicInteger(),
+            interestMissStacks = new java.util.concurrent.atomic.AtomicInteger();
 
     /** Diagnostic for the first first-reads: which consumer code reads across the border (top non-Core frames). */
     private static String readerStack() {
@@ -397,12 +399,18 @@ public class BoundaryManager {
         long now = System.nanoTime();
         int lv = grid.getLayoutVersion();
         if (lv != interestLayoutVersion) {
-            if (interestLayoutVersion != Integer.MIN_VALUE) {
-                LOGGER.info("GHOSTZONES-INTEREST-001 [{}]: layout changed -> full band for {} s while readers register",
-                        level.dimension().location(), INTEREST_SEED_NANOS / 1_000_000_000L);
+            // a split / merge / restore creates NEW region objects: only those are seeded (full band for SEED s);
+            // regions that kept their bounds keep their interest filtering (their own edges did not change)
+            java.util.Set<WorldRegion> live = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            live.addAll(grid.getAllRegions());
+            interestOwnerFirstSeen.keySet().retainAll(live);
+            int fresh = 0;
+            for (WorldRegion r : live) if (interestOwnerFirstSeen.putIfAbsent(r, now) == null) fresh++;
+            if (interestLayoutVersion != Integer.MIN_VALUE && fresh > 0) {
+                LOGGER.info("GHOSTZONES-INTEREST-001 [{}]: layout changed -> {} new region(s) publish the full band for {} s while readers register",
+                        level.dimension().location(), fresh, INTEREST_SEED_NANOS / 1_000_000_000L);
             }
             interestLayoutVersion = lv;
-            interestSeedUntilNanos = now + INTEREST_SEED_NANOS;
         }
         if (now - interestLastEvictNanos > 20_000_000_000L) {
             interestLastEvictNanos = now;
@@ -417,6 +425,17 @@ public class BoundaryManager {
         interestSkippedTotal += interestSkippedThisCall;
         interestSavedThisCall = 0;
         interestSkippedThisCall = 0;
+    }
+
+    private final java.util.Map<WorldRegion, Long> interestOwnerFirstSeen = new java.util.IdentityHashMap<>();
+    private long interestOwnerSeedSyncs;
+
+    /** A region created less than SEED seconds ago (split / merge child, restored layout) publishes its full band. */
+    private boolean interestOwnerSeeding(WorldRegion owner) {
+        Long first = interestOwnerFirstSeen.get(owner);
+        boolean seeding = first == null || System.nanoTime() - first < INTEREST_SEED_NANOS;
+        if (seeding) interestOwnerSeedSyncs++;
+        return seeding;
     }
 
     private boolean interestFullBandNow() {
@@ -449,7 +468,12 @@ public class BoundaryManager {
         interestReads.increment();
         Interest in = interest.get(key);
         if (in == null) {
-            in = interest.computeIfAbsent(key, k -> new Interest(interestSyncSeq, now));
+            boolean[] created = {false};
+            in = interest.computeIfAbsent(key, k -> { created[0] = true; return new Interest(interestSyncSeq, now); });
+            if (created[0] && interestStacksCaptured.getAndIncrement() < 20) {
+                LOGGER.info("GHOSTZONES-INTEREST-001 interest registered: pos {} owner #{} reader {} hasTag={} stack: {}",
+                        pos, owner.getId(), Thread.currentThread().getName(), tag != null, readerStack());
+            }
         } else if (now - in.lastReadNanos > 1_000_000_000L) {
             in.lastReadNanos = now;
         }
@@ -469,7 +493,7 @@ public class BoundaryManager {
             }
             if (!in.missPending) {
                 in.missReader = Thread.currentThread().getName();
-                if (interestStacksCaptured.getAndIncrement() < 20) in.missStack = readerStack();
+                if (interestMissStacks.getAndIncrement() < 20) in.missStack = readerStack();
                 in.missAtNanos = now;
                 in.missPending = true;
             }
@@ -480,7 +504,9 @@ public class BoundaryManager {
     private void noteMissResolved(Interest in, long key, BlockEntity be, WorldRegion owner) {
         in.missPending = false;
         interestMissesResolved++;
-        boolean afterSeed = in.missAtNanos > interestSeedUntilNanos;
+        Long ownerFirst = interestOwnerFirstSeen.get(owner);
+        boolean afterSeed = in.missAtNanos > interestSeedUntilNanos
+                && (ownerFirst == null || in.missAtNanos - ownerFirst > INTEREST_SEED_NANOS);
         if (afterSeed) interestMissesAfterSeed++;
         if (interestMissLogs < 50) {
             interestMissLogs++;
@@ -551,13 +577,13 @@ public class BoundaryManager {
         if (!INTEREST_FLAG) return "interest=off (-Dnestworld.ghostZonesInterest=false)";
         long calls = interestCallsFiltered + interestCallsFull;
         return String.format(java.util.Locale.ROOT,
-                "interest=%s%s set=%,d (max %,d, retain %ds, slab %d block(s), seed %ds%s) syncs filtered/full=%,d/%,d"
+                "interest=%s%s set=%,d (max %,d, retain %ds, slab %d block(s), seed %ds%s) syncs filtered/full=%,d/%,d ownerSeedSyncs=%,d"
                         + " saved/skipped per sync=%.1f/%.1f last=%,d/%,d evicted=%,d | reads=%,d firstReads=%,d resolvedLate=%,d"
                         + " (after seed %,d) staleErrors=%d | verify every=%d runs=%,d entries=%,d exposure=%,d mismatches=%,d%s",
                 interestActive ? "ACTIVE" : "DISABLED", interestDisabledReason == null ? "" : " (" + interestDisabledReason + ")",
                 interest.size(), INTEREST_MAX, INTEREST_RETAIN_NANOS / 1_000_000_000L, INTEREST_SLAB_BLOCKS,
                 INTEREST_SEED_NANOS / 1_000_000_000L, System.nanoTime() < interestSeedUntilNanos ? " ACTIVE" : "",
-                interestCallsFiltered, interestCallsFull,
+                interestCallsFiltered, interestCallsFull, interestOwnerSeedSyncs,
                 calls == 0 ? 0.0 : (double) interestSavedTotal / Math.max(1, interestCallsFiltered),
                 calls == 0 ? 0.0 : (double) interestSkippedTotal / Math.max(1, interestCallsFiltered),
                 interestSavedThisCall, interestSkippedThisCall, interestEvicted, interestReads.sum(), interestFirstReads.sum(),
