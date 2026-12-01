@@ -92,4 +92,15 @@ public abstract class LevelChunkMixin {
             boolean isMoving, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.level.block.state.BlockState> cir) {
         net.nestworld.compat.ae2.glue.LifeAdmission.afterSectionWrite(pos);
     }
+
+    /** AE2-TEARDOWN-OVERRIDE-001 (diagnostics only): marks chunk unload so a teardown drop can be labelled trigger=chunk-unload. */
+    @com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod(method = "clearAllBlockEntities")
+    private void nw$unloadScope(Operation<Void> op) {
+        net.nestworld.compat.ae2.glue.ClusterTeardownPorts.enterChunkUnload();
+        try {
+            op.call();
+        } finally {
+            net.nestworld.compat.ae2.glue.ClusterTeardownPorts.exitChunkUnload();
+        }
+    }
 }

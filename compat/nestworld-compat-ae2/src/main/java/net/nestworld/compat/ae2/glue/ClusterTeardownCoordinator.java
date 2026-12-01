@@ -215,7 +215,11 @@ public final class ClusterTeardownCoordinator {
         return "teardown{enabled=" + ENABLED + " requests=" + k.tdRequests.sum() + " claimed=" + k.tdClaimed.sum()
                 + " duplicate=" + k.tdDuplicate.sum() + " inline=" + k.tdInline.sum() + " deferred=" + k.tdDeferred.sum()
                 + " ranInDomain=" + k.tdRanInDomain.sum() + " offDomain=" + k.tdOffDomain.sum() + " fallback="
-                + k.tdFallback.sum() + " sectionExit=" + k.tdDeferredToSectionExit.sum() + " bypassedOffDomain=" + k.tdBypassedOffDomain.sum() + " | members intents=" + k.tmIntents.sum() + " skippedReassigned="
+                + k.tdFallback.sum() + " sectionExit=" + k.tdDeferredToSectionExit.sum() + " bypassedOffDomain=" + k.tdBypassedOffDomain.sum() + " honorOverrides=" + ClusterTeardownPorts.HONOR_OVERRIDES
+                + " overrideDispatched=" + k.tdOverrideDispatched.sum() + " overrideNoop=" + k.tdOverrideNoop.sum()
+                + " overrideStale=" + k.tdOverrideStale.sum() + " dropTeardowns=" + k.tdDropTeardowns.sum() + " dropStacks="
+                + k.tdDropStacks.sum() + " dropItems=" + k.tdDropItems.sum() + " dropOnUnloadOrStop=" + k.tdDropOnUnloadOrStop.sum()
+                + " | members intents=" + k.tmIntents.sum() + " skippedReassigned="
                 + k.tmSkippedReassigned.sum() + " offDomain=" + k.tmOffDomain.sum() + " | drops intents=" + k.drIntents.sum()
                 + " inline=" + k.drInline.sum() + " deferred=" + k.drDeferred.sum() + " ranInDomain=" + k.drRanInDomain.sum()
                 + " fallback=" + k.drFallback.sum() + " itemsCaptured=" + k.drItemsCaptured.sum() + " itemsDelivered="

@@ -19,6 +19,11 @@ public abstract class ClusterTeardownClaimMixin implements NwCluster {
     }
 
     @Override
+    public void nw$releaseTeardown() {
+        nw$teardown.set(false);
+    }
+
+    @Override
     public boolean nw$teardownClaimed() {
         return nw$teardown.get();
     }

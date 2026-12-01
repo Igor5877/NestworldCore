@@ -107,6 +107,14 @@ public final class Ae2Compat {
         public final LongAdder tdFallback = new LongAdder();
         public final LongAdder tdDeferredToSectionExit = new LongAdder();
         public final LongAdder tdBypassedOffDomain = new LongAdder();
+        // AE2-TEARDOWN-OVERRIDE-001
+        public final LongAdder tdOverrideDispatched = new LongAdder();
+        public final LongAdder tdOverrideNoop = new LongAdder();
+        public final LongAdder tdOverrideStale = new LongAdder();
+        public final LongAdder tdDropTeardowns = new LongAdder();
+        public final LongAdder tdDropStacks = new LongAdder();
+        public final LongAdder tdDropItems = new LongAdder();
+        public final LongAdder tdDropOnUnloadOrStop = new LongAdder();
         public final LongAdder tmIntents = new LongAdder();
         public final LongAdder tmSkippedReassigned = new LongAdder();
         public final LongAdder tmOffDomain = new LongAdder();

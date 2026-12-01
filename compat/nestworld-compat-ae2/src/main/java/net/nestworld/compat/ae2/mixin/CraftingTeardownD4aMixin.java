@@ -26,6 +26,12 @@ public abstract class CraftingTeardownD4aMixin {
             op.call();
             return;
         }
+        if (ClusterTeardownPorts.inOverrideDispatch(cluster)) {
+            // AE2-TEARDOWN-OVERRIDE-001: super.breakCluster() of an override run by the coordinator for this (claimed)
+            // cluster: already in the selected domain — the stock body (port) runs inline
+            ClusterTeardownPorts.craftingBreakCluster(self, cluster);
+            return;
+        }
         BlockEntity core = ((CraftingCPUClusterAccessor) (Object) cluster).nw$getCore();
         ClusterTeardownCoordinator.request(cluster, core != null ? core : self, "crafting.breakCluster",
                 () -> ClusterTeardownPorts.craftingBreakCluster(self, cluster));

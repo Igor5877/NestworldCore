@@ -179,6 +179,9 @@ public final class NetDiag {
         long stDropped = Ae2Compat.COUNTERS.stDropped.sum(), stStale = Ae2Compat.COUNTERS.stStale.sum();
         if (stDropped + stStale > 0) verdict.add(v("STATE_CALLBACKS_NOT_DELIVERED dropped=" + stDropped + " stale=" + stStale
                 + " (node state callbacks to drives/chests may be missing)"));
+        long tdUnload = Ae2Compat.COUNTERS.tdDropOnUnloadOrStop.sum();
+        if (tdUnload > 0) verdict.add(v("CLUSTER_TEARDOWN_DROPPED_ON_UNLOAD " + tdUnload + " crafting CPU teardown(s) dropped their"
+                + " inventory on chunk unload / server stop (stock AE2 never does; possible dupe: see AE2-TEARDOWN-OVERRIDE-001)"));
 
         // ---- resolve player / position
         ServerPlayer player = args.hasUUID("player") ? server.getPlayerList().getPlayer(args.getUUID("player")) : null;

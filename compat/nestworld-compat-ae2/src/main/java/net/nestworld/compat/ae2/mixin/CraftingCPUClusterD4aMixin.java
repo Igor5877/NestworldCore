@@ -30,6 +30,12 @@ public abstract class CraftingCPUClusterD4aMixin {
             op.call();
             return;
         }
+        if (ClusterTeardownPorts.overridesBreakCluster(core)) {
+            // AE2-TEARDOWN-OVERRIDE-001: stock calls core.breakCluster() virtually — run the core's own override
+            ClusterTeardownCoordinator.request(self, core, "crafting.cluster.breakCluster.override",
+                    () -> ClusterTeardownPorts.craftingOverrideBreakCluster(core, self));
+            return;
+        }
         ClusterTeardownCoordinator.request(self, core, "crafting.cluster.breakCluster",
                 () -> ClusterTeardownPorts.craftingBreakCluster(core, self));
     }

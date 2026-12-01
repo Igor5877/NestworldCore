@@ -6,4 +6,7 @@ public interface NwCluster {
     boolean nw$claimTeardown();
 
     boolean nw$teardownClaimed();
+
+    /** AE2-TEARDOWN-OVERRIDE-001: a claimed teardown that the core's own breakCluster override declined (no-op). */
+    void nw$releaseTeardown();
 }
