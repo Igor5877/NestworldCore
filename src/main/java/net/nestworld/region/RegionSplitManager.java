@@ -503,12 +503,12 @@ public class RegionSplitManager {
                 SplitMergeEventLog.recordRejectedBeforeLock();
                 continue;
             }
-            // SPLIT-GUARD-ENFORCE-001 (only with -Dnestworld.splitGuardEnforce=true): children of a split whose parent
-            // was over the split threshold are not merged back while together they still cost >= the merge threshold:
+            // SPLIT-GUARD-ENFORCE-001 (only with -Dnestworld.splitGuardEnforce=true): children of a split (avg, p95-tail
+            // or fill-cores trigger) are not merged back while together they still cost >= the merge threshold:
             // the merged region would just be the hot parent again (pi-smoke soak: 35 ms parent -> 3.6 + 7.6 ms
             // children -> merged after 27 s -> re-split ~13 min later, three times in 47 min).
             if (SplitGuardTelemetry.BUDGET_ENFORCE
-                    && Math.max(a.nestworldSplitParentCostMs, sibling.nestworldSplitParentCostMs) > SPLIT_MS_THRESHOLD
+                    && Math.max(a.nestworldSplitParentCostMs, sibling.nestworldSplitParentCostMs) > MERGE_MS_THRESHOLD
                     && a.getAvgTickMs() + sibling.getAvgTickMs() >= MERGE_MS_THRESHOLD) {
                 mergeHysteresisBlocks++;
                 if (mergeHysteresisBlocks == 1 || mergeHysteresisBlocks % 50 == 0) {
