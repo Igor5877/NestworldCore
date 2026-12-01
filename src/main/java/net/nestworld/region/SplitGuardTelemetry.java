@@ -68,6 +68,7 @@ public final class SplitGuardTelemetry {
     void ghostBeginCall() {
         callRegion.clear();
         callMissed.clear();
+        callSide.clear();
     }
 
     /** True for 1 save in {@value #UNCHANGED_SAMPLE}: the caller then passes the previous tag to {@link #ghostSample}. */
@@ -79,6 +80,22 @@ public final class SplitGuardTelemetry {
         if (prev == null) return;
         sampled++;
         if (prev.equals(tag)) sampledUnchanged++;
+    }
+
+    /** One saveWithFullMetadata of {@code be} for owner {@code owner}; with the budget guard on, also attributed to the
+     *  owner's nearest edge (SPLIT-GUARD-ENFORCE-001 per-border actual cost). */
+    void ghostSaved(WorldRegion owner, BlockEntity be, long nanos) {
+        if (BUDGET_ENFORCE) {
+            BlockPos p = be.getBlockPos();
+            int cx = p.getX() >> 4, cz = p.getZ() >> 4;
+            int dW = cx - owner.getMinChunkX(), dE = owner.getMaxChunkX() - cx, dN = cz - owner.getMinChunkZ(), dS = owner.getMaxChunkZ() - cz;
+            int side = 0, d = dW;
+            if (dE < d) { side = 1; d = dE; }
+            if (dN < d) { side = 2; d = dN; }
+            if (dS < d) { side = 3; }
+            callSide.merge(((long) owner.getId() << 2) | side, nanos, Long::sum);
+        }
+        ghostSaved(owner.getId(), be, nanos);
     }
 
     /** One saveWithFullMetadata of {@code be} for owner {@code regionId}. */
@@ -100,6 +117,19 @@ public final class SplitGuardTelemetry {
     }
 
     void ghostEndCall(long totalNanos, long nbtNanos) {
+        if (BUDGET_ENFORCE) {
+            // per (owner, edge) EWMA of the actual save time; an owner whose lock was missed keeps its estimate
+            for (Map.Entry<Long, Long> e : callSide.entrySet()) sideCost.putIfAbsent(e.getKey(), new double[1]);
+            var sit = sideCost.entrySet().iterator();
+            while (sit.hasNext()) {
+                var e = sit.next();
+                if (callMissed.contains((int) (e.getKey() >> 2))) continue;
+                Long ns = callSide.get(e.getKey());
+                double[] v = e.getValue();
+                v[0] += ALPHA * ((ns == null ? 0 : ns / 1e6) - v[0]);
+                if (ns == null && v[0] < 0.0005) sit.remove();
+            }
+        }
         ghostCalls++;
         ghostEwmaMs += ALPHA * (totalNanos / 1e6 - ghostEwmaMs);
         nbtEwmaMs += ALPHA * (nbtNanos / 1e6 - nbtEwmaMs);
@@ -218,15 +248,182 @@ public final class SplitGuardTelemetry {
     /** off = no scoring at all; shadow (default) = score + log, decisions unchanged; enforce = Stage 2 line choice / veto
      *  + Stage 3 regret merge + bad-line memory. */
     public static final String MODE = System.getProperty("nestworld.splitGuard", "shadow").toLowerCase(java.util.Locale.ROOT);
-    public static final boolean ENFORCE = "enforce".equals(MODE);
     static final double REGRET_MS = Double.parseDouble(System.getProperty("nestworld.splitGuardRegretMs", "3.0"));
     static final long BAD_LINE_TTL_NANOS = Long.getLong("nestworld.splitGuardBadLineMinutes", 30L) * 60_000_000_000L;
+
+    // ================================================================ SPLIT-GUARD-ENFORCE-001: ghost-cost budget per border
+    /** -Dnestworld.splitGuardEnforce=true: Stage 2/3 enforce PLUS the per-border ghost budget (split eligibility, sustained
+     *  over-budget border collapse, budget vetoes). Default off = unchanged. */
+    public static final boolean BUDGET_ENFORCE = Boolean.getBoolean("nestworld.splitGuardEnforce");
+    public static final boolean ENFORCE = "enforce".equals(MODE) || BUDGET_ENFORCE;
+    /** Predicted ghost save cost allowed per border (both bands), ms per sync. */
+    static final double BUDGET_MS = Double.parseDouble(System.getProperty("nestworld.splitGuardBudgetMs", "2.0"));
+    /** An existing border is collapsed when its ACTUAL cost stays above BUDGET_MS x this for WINDOW. */
+    static final double BORDER_HYSTERESIS = Double.parseDouble(System.getProperty("nestworld.splitGuardBorderHysteresis", "2.0"));
+    static final long BORDER_WINDOW_NANOS = Long.getLong("nestworld.splitGuardBorderWindowSeconds", 30L) * 1_000_000_000L;
+    /** Minimum age of a border (since first seen / since the previous collapse finished) before it can be collapsed. */
+    static final long BORDER_DWELL_NANOS = Long.getLong("nestworld.splitGuardBorderDwellSeconds", 30L) * 1_000_000_000L;
+    static final long COLLAPSE_GIVE_UP_NANOS = 120_000_000_000L;
+
+    /** (ownerId << 2 | side) -> actual save ns of the current sync call; side 0=W 1=E 2=N 3=S. */
+    private final Map<Long, Long> callSide = new HashMap<>();
+    /** (ownerId << 2 | side) -> {EWMA ms per sync}. */
+    private final Map<Long, double[]> sideCost = new HashMap<>();
+    /** border key -> {firstSeenNanos, overSinceNanos (0 = not over)} */
+    private final Map<String, long[]> borderState = new HashMap<>();
+    /** border key -> last evaluated {actualMs, unused} for the report. */
+    private final Map<String, double[]> borderLast = new HashMap<>();
+    /** Budget vetoes: line keys that may not be split again until their predicted cost is below BUDGET_MS. */
+    private final java.util.Set<String> budgetVetoes = new java.util.HashSet<>();
+    private String collapsing;            // border key being collapsed, or null
+    private long collapseStartNanos, lastCollapseDoneNanos, lastBorderEvalNanos;
+    private long borderCollapses, borderCollapseMerges, borderCollapseMergeFails, borderCollapseGaveUp, budgetRejectedLines,
+            budgetVetoesReleased;
+    /** Set by the dimension: the BSP tree (borders, leaves) and the merge path (RegionSplitManager.doMerge). */
+    RegionTree tree;
+    java.util.function.BiFunction<WorldRegion, WorldRegion, WorldRegion> borderMerger;
+
+    String borderKey(RegionTree.Border b) {
+        return lineKey(b.minX(), b.minZ(), b.maxX(), b.maxZ(), b.axis(), b.cut());
+    }
+
+    /** Actual cost per border key = sum of the owner-edge EWMAs of every leaf edge lying on that border. */
+    private Map<String, Double> borderActualCosts(List<RegionTree.Border> borders) {
+        Map<String, Double> out = new HashMap<>();
+        for (RegionTree.Border b : borders) out.put(borderKey(b), 0.0);
+        if (sideCost.isEmpty()) return out;
+        Map<Integer, WorldRegion> byId = new HashMap<>();
+        for (WorldRegion r : tree.getActiveRegions()) byId.put(r.getId(), r);
+        for (Map.Entry<Long, double[]> e : sideCost.entrySet()) {
+            WorldRegion r = byId.get((int) (e.getKey() >> 2));
+            if (r == null) continue;
+            int side = (int) (e.getKey() & 3);
+            SplitAxis axis = side < 2 ? SplitAxis.X : SplitAxis.Z;
+            int cut = switch (side) {
+                case 0 -> r.getMinChunkX() - 1;
+                case 1 -> r.getMaxChunkX();
+                case 2 -> r.getMinChunkZ() - 1;
+                default -> r.getMaxChunkZ();
+            };
+            for (RegionTree.Border b : borders) {
+                if (b.axis() == axis && b.cut() == cut && b.contains(r)) {
+                    out.merge(borderKey(b), e.getValue()[0], Double::sum);
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Once per second from tick(): collapse a border whose actual ghost cost stays above budget x hysteresis. */
+    private void evaluateBorders(long now) {
+        if (tree == null || borderMerger == null) return;
+        if (collapsing != null) { continueCollapse(now); return; }
+        if (now - lastBorderEvalNanos < 1_000_000_000L) return;
+        lastBorderEvalNanos = now;
+        List<RegionTree.Border> borders = tree.borders();
+        Map<String, Double> actual = borderActualCosts(borders);
+        borderState.keySet().retainAll(actual.keySet());
+        borderLast.keySet().retainAll(actual.keySet());
+        String worst = null;
+        double worstMs = 0;
+        for (Map.Entry<String, Double> e : actual.entrySet()) {
+            long[] st = borderState.computeIfAbsent(e.getKey(), k -> new long[]{now, 0});
+            double ms = e.getValue();
+            double[] last = borderLast.computeIfAbsent(e.getKey(), k -> new double[]{0, -1});
+            last[0] = ms;
+            if (ms > BUDGET_MS * BORDER_HYSTERESIS) {
+                if (st[1] == 0) st[1] = now;
+            } else {
+                st[1] = 0;
+            }
+            boolean sustained = st[1] != 0 && now - st[1] >= BORDER_WINDOW_NANOS;
+            boolean dwelt = now - st[0] >= BORDER_DWELL_NANOS && now - lastCollapseDoneNanos >= BORDER_DWELL_NANOS;
+            if (sustained && dwelt && ms > worstMs) { worstMs = ms; worst = e.getKey(); }
+        }
+        if (worst == null) return;
+        RegionTree.Border b = null;
+        for (RegionTree.Border x : borders) if (borderKey(x).equals(worst)) b = x;
+        if (b == null) return;
+        collapsing = worst;
+        collapseStartNanos = now;
+        borderCollapses++;
+        budgetVetoes.add(worst);
+        String r = String.format(java.util.Locale.ROOT,
+                "SPLIT_GUARD_BORDER_COLLAPSE dim=%s border %s=%d|%d rect=(%d,%d)-(%d,%d) actual=%.2fms > budget %.2f x %.1f for >= %ds"
+                        + " -> merging its %d region(s) into one; line vetoed until predicted < %.2f ms (collapse #%d)",
+                dim, b.axis(), b.cut(), b.cut() + 1, b.minX(), b.minZ(), b.maxX(), b.maxZ(), worstMs, BUDGET_MS, BORDER_HYSTERESIS,
+                BORDER_WINDOW_NANOS / 1_000_000_000L, b.leaves(), BUDGET_MS, borderCollapses);
+        LOGGER.info(r);
+        remember(r);
+        continueCollapse(now);
+    }
+
+    /** One sibling merge per main tick inside the collapsing border's subtree, until the border is gone. */
+    private void continueCollapse(long now) {
+        RegionTree.Border b = null;
+        for (RegionTree.Border x : tree.borders()) if (borderKey(x).equals(collapsing)) b = x;
+        if (b == null || b.mergePair() == null) {
+            String r = String.format(java.util.Locale.ROOT, "SPLIT_GUARD_BORDER_COLLAPSED dim=%s %s in %.1fs (%d merges so far)",
+                    dim, collapsing, (now - collapseStartNanos) / 1e9, borderCollapseMerges);
+            LOGGER.info(r);
+            remember(r);
+            collapsing = null;
+            lastCollapseDoneNanos = now;
+            return;
+        }
+        WorldRegion[] pair = b.mergePair();
+        WorldRegion merged = borderMerger.apply(pair[0], pair[1]);
+        if (merged != null) {
+            borderCollapseMerges++;
+        } else {
+            borderCollapseMergeFails++;
+            if (now - collapseStartNanos > COLLAPSE_GIVE_UP_NANOS) {
+                borderCollapseGaveUp++;
+                String r = "SPLIT_GUARD_BORDER_COLLAPSE_GAVE_UP after 120 s (merge locks): " + collapsing;
+                LOGGER.info(r);
+                remember(r);
+                collapsing = null;
+                lastCollapseDoneNanos = now;
+            }
+        }
+    }
+
+    /** Budget veto of a line: kept while the predicted cost of that line is >= budget, released below it. */
+    private boolean budgetVetoed(String key, double predictedMs) {
+        if (!budgetVetoes.contains(key)) return false;
+        if (predictedMs < BUDGET_MS) {
+            budgetVetoes.remove(key);
+            budgetVetoesReleased++;
+            String r = String.format(java.util.Locale.ROOT, "SPLIT_GUARD_BUDGET_VETO_RELEASED %s predicted %.2f ms < %.2f", key, predictedMs, BUDGET_MS);
+            LOGGER.info(r);
+            remember(r);
+            return false;
+        }
+        return true;
+    }
+
+    public String borderReport() {
+        if (!BUDGET_ENFORCE) return "split-guard budget enforce=off (-Dnestworld.splitGuardEnforce=false)";
+        StringBuilder sb = new StringBuilder(String.format(java.util.Locale.ROOT,
+                "split-guard budget enforce=ON budget=%.2fms/border collapse>%.2fms for %ds | collapses=%d merges=%d mergeFails=%d gaveUp=%d"
+                        + " | budgetRejectedLines=%d vetoes=%d released=%d%s | borders by actual ghost ms/sync:",
+                BUDGET_MS, BUDGET_MS * BORDER_HYSTERESIS, BORDER_WINDOW_NANOS / 1_000_000_000L, borderCollapses, borderCollapseMerges,
+                borderCollapseMergeFails, borderCollapseGaveUp, budgetRejectedLines, budgetVetoes.size(), budgetVetoesReleased,
+                collapsing == null ? "" : " | COLLAPSING " + collapsing));
+        borderLast.entrySet().stream().sorted((a, b) -> Double.compare(b.getValue()[0], a.getValue()[0])).limit(10)
+                .forEach(e -> sb.append(String.format(java.util.Locale.ROOT, "\n  %s actual=%.2f", e.getKey().substring(dim.length() + 1),
+                        e.getValue()[0])));
+        for (String v : budgetVetoes) sb.append("\n  veto ").append(v.substring(dim.length() + 1));
+        return sb.toString();
+    }
 
     /** Result of scoring a region: best admissible line (null axis = no good line). */
     record Verdict(SplitAxis axis, int cut, double net, int candidates, int accepted, long atNanos) {
     }
 
     private final Map<Integer, Verdict> lastVerdict = new HashMap<>();
+    private final Map<Integer, String> lastBestRejected = new HashMap<>();
     private final Map<Integer, Long> lastVetoLog = new HashMap<>();
     /** Stage 3: regret merges still to be done (merge can fail on the 2 ms split lock); retried each tick ≤ 60 s. */
     private record Regret(WorldRegion a, WorldRegion b, long untilNanos, String line) {
@@ -270,8 +467,11 @@ public final class SplitGuardTelemetry {
             Long lastLog = lastVetoLog.get(region.getId());
             if (lastLog == null || System.nanoTime() - lastLog > SHADOW_INTERVAL_NANOS) {
                 lastVetoLog.put(region.getId(), System.nanoTime());
-                LOGGER.info("SPLIT_GUARD_ENFORCE region=#{} reason={} → VETO (no line with net > {} ms; {} vetoes so far)",
-                        region.getId(), reason, SHADOW_MARGIN_MS, enforceVetoes);
+                LOGGER.info("SPLIT_GUARD_ENFORCE region=#{} reason={} → VETO (no line with net > {} ms{}; {} vetoes so far; "
+                                + "cheapest over-budget line {})",
+                        region.getId(), reason, SHADOW_MARGIN_MS,
+                        BUDGET_ENFORCE ? String.format(java.util.Locale.ROOT, " and ghost G <= %.2f ms", BUDGET_MS) : "",
+                        enforceVetoes, lastBestRejected.getOrDefault(region.getId(), "-"));
             }
             return null;
         }
@@ -323,6 +523,8 @@ public final class SplitGuardTelemetry {
         double bestNet = Double.NEGATIVE_INFINITY, bestOkNet = Double.NEGATIVE_INFINITY;
         SplitAxis bestOkAxis = null;
         int bestOkCut = 0, badLineRejected = 0;
+        double bestRejG = -1;
+        String bestRejected = "-";
         int candidates = 0, accepted = 0;
         for (SplitAxis axis : SplitAxis.values()) {
             java.util.TreeMap<Integer, double[]> col = axis == SplitAxis.X ? colX : colZ;
@@ -346,7 +548,17 @@ public final class SplitGuardTelemetry {
                 double g = ghostUs / 1000.0, m = tR * band / total, net = gain - g - m;
                 boolean bad = isBadLine(region, axis, c);
                 if (bad) badLineRejected++;
-                boolean ok = net > SHADOW_MARGIN_MS && !bad;
+                boolean overBudget = false;
+                if (BUDGET_ENFORCE) {
+                    String key = lineKey(region.getMinChunkX(), region.getMinChunkZ(), region.getMaxChunkX(), region.getMaxChunkZ(), axis, c);
+                    overBudget = g > BUDGET_MS || budgetVetoed(key, g);
+                    if (overBudget) budgetRejectedLines++;
+                    if (overBudget && (bestRejG < 0 || g < bestRejG)) {
+                        bestRejG = g;
+                        bestRejected = String.format(java.util.Locale.ROOT, "%s=%d(G%.1fms,net%+.1f)", axis, c, g, net);
+                    }
+                }
+                boolean ok = net > SHADOW_MARGIN_MS && !bad && !overBudget;
                 if (ok) accepted++;
                 if (ok && net > bestOkNet) { bestOkNet = net; bestOkAxis = axis; bestOkCut = c; }
                 String l = String.format(java.util.Locale.ROOT, "%s=%d:%+.1f(g%.1f,G%.1f,M%.1f,bes%d)%s", axis, c, net, gain, g, m,
@@ -362,6 +574,7 @@ public final class SplitGuardTelemetry {
         shadowEvals++;
         if (accepted == 0) shadowNoGoodLine++;
         lastVerdict.put(region.getId(), new Verdict(bestOkAxis, bestOkCut, bestOkNet, candidates, accepted, System.nanoTime()));
+        lastBestRejected.put(region.getId(), bestRejected);
         if (scorerAxis != null && scorerCut != null && "none".equals(scorerVerdict)) {
             scorerVerdict = scorerAxis + "=" + scorerCut + " (not a scored candidate: fails separation)";
         }
@@ -400,6 +613,7 @@ public final class SplitGuardTelemetry {
 
     /** Once per main tick (cheap: pending list is usually empty). */
     void tick() {
+        if (BUDGET_ENFORCE) evaluateBorders(System.nanoTime());
         if (pending.isEmpty() && regrets.isEmpty()) return;
         long now = System.nanoTime();
         var it = pending.iterator();

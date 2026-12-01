@@ -352,6 +352,53 @@ public class RegionTree {
         return out;
     }
 
+    // --- SPLIT-GUARD-ENFORCE-001: read-only view of the borders (one per Branch) ---
+
+    /**
+     * One region border = one {@link Branch}: the line {@code axis = cut | cut + 1} across the branch's rectangle
+     * ({@code minX..maxX, minZ..maxZ}, the union of its leaves). {@code mergePair} is a pair of sibling leaves inside
+     * this branch's subtree (the deepest found first); merging pairs repeatedly collapses the branch into one leaf,
+     * which is the only way a BSP border disappears.
+     */
+    public record Border(SplitAxis axis, int cut, int minX, int minZ, int maxX, int maxZ, WorldRegion[] mergePair,
+                         int leaves) {
+        public boolean contains(WorldRegion r) {
+            return r.getMinChunkX() >= minX && r.getMaxChunkX() <= maxX && r.getMinChunkZ() >= minZ && r.getMaxChunkZ() <= maxZ;
+        }
+    }
+
+    public List<Border> borders() {
+        lock.readLock().lock();
+        try {
+            List<Border> out = new ArrayList<>();
+            collectBorders(root, out);
+            return out;
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    /** Returns {minX, minZ, maxX, maxZ, leafCount} of the subtree and appends one Border per Branch in it. */
+    private int[] collectBorders(Node node, List<Border> out) {
+        if (node instanceof Leaf l) {
+            WorldRegion r = l.region;
+            return new int[]{r.getMinChunkX(), r.getMinChunkZ(), r.getMaxChunkX(), r.getMaxChunkZ(), 1};
+        }
+        Branch b = (Branch) node;
+        int[] a = collectBorders(b.left, out), c = collectBorders(b.right, out);
+        int[] u = {Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[2], c[2]), Math.max(a[3], c[3]), a[4] + c[4]};
+        int cut = b.axis == SplitAxis.X ? a[2] : a[3];   // the left child is the low side (see split)
+        out.add(new Border(b.axis, cut, u[0], u[1], u[2], u[3], siblingLeafPair(b), u[4]));
+        return u;
+    }
+
+    private static WorldRegion[] siblingLeafPair(Node node) {
+        if (!(node instanceof Branch b)) return null;
+        if (b.left instanceof Leaf l && b.right instanceof Leaf r) return new WorldRegion[]{l.region, r.region};
+        WorldRegion[] p = siblingLeafPair(b.left);
+        return p != null ? p : siblingLeafPair(b.right);
+    }
+
     // --- Node types ---
 
     private abstract static class Node {}

@@ -227,7 +227,7 @@ public class BoundaryManager {
                             snapshot.put(e.getKey().asLong(), nestworldTag);
                             nestworldSerializedBes++;
                             if (tel != null) {
-                                tel.ghostSaved(owner.getId(), e.getValue(), System.nanoTime() - nestworldNbtStart);
+                                tel.ghostSaved(owner, e.getValue(), System.nanoTime() - nestworldNbtStart);
                                 if (tel.ghostSampleNext()) {
                                     tel.ghostSample(nestworldTag, owner.nestworldGetGhostSnapshot().get(e.getKey().asLong()));
                                 }
