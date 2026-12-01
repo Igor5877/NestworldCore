@@ -50,9 +50,11 @@ public abstract class IfaceLedgerMixin implements IfaceLedger.Acc {
     @Unique private void nw$write(boolean outer, Runnable op) {
         ReentrantLock p = ChestGuard.enter(this);
         try {
-            long before = nw$sum();
+            long before = nw$sum(), obs0 = nw$observed.get();
             op.run();
-            long d = nw$sum() - before;
+            // writes of THIS inventory made by re-entrant operations during op (listener callbacks) measured themselves
+            long nested = nw$observed.get() - obs0;
+            long d = nw$sum() - before - nested;
             nw$observed.addAndGet(d);
             if (outer) { nw$claimed.addAndGet(d); IfaceLedger.moved(d); }
         } finally {
@@ -82,11 +84,12 @@ public abstract class IfaceLedgerMixin implements IfaceLedger.Acc {
         boolean outer = IfaceLedger.enter(this);
         ReentrantLock p = outer ? ChestGuard.enter(this) : null;   // measure the call's own effect under the same lock
         try {
-            long before = outer ? nw$sum() : 0;
+            long before = outer ? nw$sum() : 0, claimed0 = nw$claimed.get();
             long r = op.getAsLong();
             if (outer) {
                 long measured = nw$sum() - before;
-                long expect = mode == Actionable.MODULATE ? (in ? r : -r) : 0;
+                // + claims of re-entrant operations on this inventory during the call (listener callbacks)
+                long expect = (mode == Actionable.MODULATE ? (in ? r : -r) : 0) + (nw$claimed.get() - claimed0);
                 if (measured != expect) IfaceLedger.callMismatch(this, (in ? "insert " : "extract ") + mode, expect, measured);
             }
             if (outer && mode == Actionable.MODULATE && r != 0) {
@@ -105,6 +108,14 @@ public abstract class IfaceLedgerMixin implements IfaceLedger.Acc {
             GenericStack g = stacks[i];
             if (g != null && g.amount() > 1) { stacks[i] = new GenericStack(g.what(), g.amount() - 1); return; }
         }
+    }
+
+    /** Listener callbacks (InterfaceLogic.onStorageChanged → updatePlan → network → possibly this same inventory again)
+     *  are separate logical operations: they get a fresh outermost context. */
+    @WrapMethod(method = "onChange()V")
+    private void nw$listener(Operation<Void> op) {
+        Object ctx = IfaceLedger.suspend();
+        try { op.call(); } finally { IfaceLedger.resume(ctx); }
     }
 
     @WrapMethod(method = "insert(ILappeng/api/stacks/AEKey;JLappeng/api/config/Actionable;)J")
