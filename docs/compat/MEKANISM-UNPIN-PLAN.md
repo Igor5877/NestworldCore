@@ -568,12 +568,149 @@ molecularmanipulator, mythicbotany, neoecoae, packagedauto. BE type pins (`nestw
 
 ---------------------------------------------------------------------------------------------------------------------
 
-## 7. Owner decisions needed
+## 7. M2 results — offline dependency-island census (2026-12-01)
+
+Read-only on the cached copy of the owner's world `/dev/shm/wp3b/snapshot` (nothing written there), standalone
+anvil/NBT reader, `nice 19`, CPUs 24-35. Tools `plan-001/tools/islands.py`, `adjuniq.py`, `solarnear.py`; output
+`/root/perf1b-rig/mek-unpin/plan-001/m2/` (`islands.json` per island, `types.tsv` type counts per dimension,
+`adjacent-unique.tsv` foreign BEs next to `mekanism:` BEs, `summary.txt`, `optionlists.txt`).
+
+### 7.1 Method and its limits
+- Nodes: every Mekanism-family BE (`mekanism`, `mekanismgenerators`, `mekanism_extras`, `evolvedmekanism`,
+  `compactmekanismmachines`, `mekanismupgradesreborn`) of every dimension — 12 939 BEs.
+- Edges (union-find), all CONSERVATIVE (an edge whenever a runtime connection is possible):
+  - transmitter ↔ transmitter of the same kind (energy / fluid / chemical / item / heat; tiers and namespaces mixed),
+    dropped only when the saved side `connectionN` = NONE (3);
+  - transmitter ↔ any adjacent Mekanism BE (acceptor);
+  - machine ↔ any adjacent Mekanism BE (ejector reach; side configs are NOT evaluated);
+  - multiblock part ↔ adjacent part, and all parts with the same saved `inventoryID`;
+  - bounding block → its `main`; all QE / teleporters / QIO of one type joined (frequencies are not resolved —
+    there are none in this world).
+- Foreign boundary edge: an exposed Mekanism BE (transmitter side not NONE, machine, port / valve / adapter /
+  controller, bounding block — not plain casings or glass) adjacent to a non-Mekanism BE, counted per (Mekanism BE,
+  side). The foreign BE is not merged into the island.
+- Not decidable offline (so every such case counts as an edge): machine side configurations (which sides
+  eject or accept, disabled sides), capabilities a foreign BE really exposes on that side, colour filters of
+  transporters, redstone-disabled transmitters, frequency links, adjacency of two different multiblocks (merged).
+  Islands are therefore upper bounds in size and edge count; a runtime census (claim rule of M3) can only split
+  them further.
+- Regions: every saved region tree (`data/nestworld-regions*.dat`, overworld / mining / nether) is a single
+  `leaf` with bounds ±1 875 000 chunks and `pinned` = 0 — one region per dimension (autoSplit=false on live).
+  So **no island crosses a region boundary today** (CONFIRMED by the files); with a future split this changes.
+- Cost weight per BE (LIVE MAIN model, §1.2, total 3.31 ms of the 3.73 ms; foreign-caller (i) and global (e) cost is
+  not attributable to blocks and is left out): network tick per transmitter kind spread over `mekanism:`
+  transmitters of that kind; transmitter BE tick by kind from the JFR sub-buckets; machine work+ejector per
+  BE type from the per-class samples (class → type id); comparator/packets/bookkeeping spread over `mekanism:`
+  machines; frequency component over all `mekanism:` tile BEs; multiblock cost over `mekanism:` multiblock parts.
+  Add-on BEs carry 0 MAIN cost (they tick on regions). Network ticks of add-on-only networks also run on MAIN but are
+  charged to `mekanism:` transmitters — the per-island split is an ESTIMATE (STRONGLY INDICATED for the big
+  islands, rough for multiblock-only islands).
+
+### 7.2 Size distribution
+- 121 islands, 12 939 BEs: jamd:mining 41 islands / 12 047 BEs / 2.41 ms; overworld 78 / 884 / 0.90 ms;
+  jamd:end 1 / 6; the_end 1 / 2. Median island size 3; 44 singletons.
+- Largest by BE count: 7 731 BEs (59.7 % of all; fission reactor + turbines + their tubes in mining; mostly
+  `mekanismgenerators`, which tick on regions) = 6.0 % of the MAIN cost.
+- Largest by MAIN cost: **612 BEs (mining main machine room: 411 transmitters, 141 machines, 60 bounding blocks) =
+  43.8 % of the modelled MAIN cost (1.45 ms)**. Top 3 = 61.0 %, top 5 = 69.8 %.
+- 26 islands span more than one chunk (max 5 chunks).
+
+| island (by cost) | dim | BEs | MAIN ms (share) | foreign edges (by category) |
+|---|---|---|---|---|
+| #0 machine room | mining | 612 | 1.45 (43.8 %) | 111: AE2 88, MM 20, flux 3 |
+| #1 | overworld | 405 (283 generators parts) | 0.30 (9.0 %) | 106: powah 49, AE2 45, flowline 3, … |
+| #2 multiblocks only | mining | 2 066 | 0.27 (8.3 %) | 1: flux |
+| #3 fission/turbine complex | mining | 7 731 | 0.20 (6.0 %) | 50: AE2 30, flux 18, NuclearCraft 2 |
+| #4 | overworld | 106 | 0.09 (2.8 %) | 18: AE2 11, powah 6 |
+| #5 tubes | mining | 86 | 0.08 (2.4 %) | 39: AE2 39 |
+
+### 7.3 F — share of the MAIN cost by number of foreign edges
+
+| foreign edges | islands | BEs | MAIN ms | share |
+|---|---|---|---|---|
+| 0 | 17 | 556 | 0.065 | **2.0 %** |
+| 1–2 | 32 | 2 520 | 0.359 | 10.8 % |
+| 3–5 | 32 | 370 | 0.140 | 4.2 % |
+| 6–10 | 11 | 38 | 0.114 | 3.4 % |
+| 11–50 | 26 | 8 292 | 0.885 | 26.8 % |
+| > 50 | 3 | 1 163 | 1.746 | 52.8 % |
+
+Cumulative: F(0) = 2.0 %, F(≤ 2) = 12.8 %, F(≤ 5) = 17.0 %, F(≤ 10) = 20.5 %, F(≤ 50) = 47.2 %. Islands with no
+AE2 / fluxnetworks / powah / MM edge at all: 3.0 %; with no AE2 edge: 17.0 %. Foreign edges over all islands:
+AE2 384, SolarFlux 145, powah 123, IF 92, extrahnn 92, fluxnetworks 82, cyclic 64, MM 62, flowline 34, others ≤ 13.
+
+Consequences for the plan (labels: STRONGLY INDICATED, conservative census):
+- **M3 alone (claim only islands with zero foreign edges) is worth ≈ 0.07 ms/tick on the owner's server — not worth
+  3–4 weeks.** The value is behind the boundary: M5 with typed transfers for ≤ 10 edges reaches ≈ 0.68 ms (20.5 %);
+  the machine room (#0, 44 %) needs its 88 AE2 edges handled.
+- For #0 there are two shapes: (a) M5 typed transfers across 88 AE2 edges (≤ 1 tick later transfers, T-class
+  difference), or (b) **one joint key for AE2 grid #1 and Mekanism island #0** (one actor executes both, no transfer
+  needed, stock semantics between them). (b) is the vision's "island of dependencies" literally, but puts 1.45 ms on
+  top of the AE2 grid #1 worker (23–29 ms/tick on the rig) — i.e. it grows the biggest actor. Owner decision; the
+  census makes (b) look cheaper to build and (a) better for parallelism.
+- **Funnel question for CR-1:** keyed domains would spread the work, but not evenly: the biggest Mekanism island is
+  44 % of Mekanism's MAIN cost (1.45 ms), the next ones 9 % and 8 %. On this world Mekanism alone would not create a
+  funnel (1.45 ms per tick is small); the funnel risk comes from joining #0 with AE2 grid #1 (option b above).
+- Re-ordering of §3: M3 should be built together with M5 (or with the joint-key option), not before it. If the owner
+  does not want either, the Mekanism unpin line stops at M0 + M1 and the next MAIN item should be chosen elsewhere.
+
+### 7.4 Concrete type lists for the live-risk options (this world, all dimensions)
+
+**A′ — add-on transmitters (7 types, 430 BEs):** `mekanism_extras:supreme_universal_cable` 152,
+`mekanism_extras:supreme_pressurized_tube` 100, `mekanism_extras:cosmic_mechanical_pipe` 56,
+`mekanism_extras:supreme_mechanical_pipe` 50, `mekanism_extras:cosmic_universal_cable` 44,
+`mekanism_extras:supreme_logistical_transporter` 25, `mekanism_extras:absolute_mechanical_pipe` 3.
+Add-on machines / tanks / factories (15 types, 28 BEs): `evolvedmekanism:ultimate_alloying_factory` 5,
+`mekanism_extras:supreme_smelting_factory` 4, `absolute_enriching_factory` 3, `absolute_purifying_factory` 2,
+`absolute_crushing_factory` 2, `absolute_smelting_factory` 2, `supreme_alloying_factory` 2, `absolute_fluid_tank` 1,
+`absolute_chemical_tank` 1, `supreme_crushing_factory` 1, `cosmic_combining_factory` 1, `cosmic_infusing_factory` 1
+(all `mekanism_extras:`), `evolvedmekanism:chemixer` 1, `compactmekanismmachines:compact_fission_reactor` 1,
+`compactmekanismmachines:compressed_wind_generator_x2048` 1.
+
+**A (full namespaces) additionally covers the add-on multiblock parts (26 types, 9 663 BEs):**
+`mekanismgenerators:` fission_fuel_assembly 3 944, reactor_glass 2 792, fission_reactor_casing 1 098, turbine_casing
+417, turbine_vent 345, control_rod_assembly 282, saturating_condenser 216, fission_reactor_port 16, turbine_rotor 14,
+electromagnetic_coil 9, turbine_valve 3, fission_reactor_logic_adapter 2, rotational_complex 1; `mekanism_extras:`
+lead_coated_glass 212, naquadah_reactor_casing 108, reinforced_induction_casing 53, naquadah_reactor_port 6,
+naquadah_reactor_logic_adapter 2, reinforced_induction_port 2, lead_coated_laser_focus_matrix 1,
+naquadah_reactor_controller 1, absolute_induction_cell 1, absolute_induction_provider 1; `evolvedmekanism:` apt_casing
+104, supercharging_element_mk2 25, apt_port 8. These are the BEs behind the +3.2 ms of option A (§5.3).
+
+**B — correction to §5.2 L3/L4 found by the census:** all 144 SolarFlux panels on this world (`solarflux:solar_panel`,
+jamd:mining) sit next to **`mekanism_extras:supreme_universal_cable`** (island #116: 146 extras cables, 145 panel
+edges, 1 flux point = a solar farm feeding a flux network), not next to `mekanism:` transmitters. The region-thread
+`refreshConnections` samples of §1.3 (b3) are therefore extras cables reacting on their own (region) thread — the
+transmitter object is same-thread; what stays cross-thread is that cable network's buffer and merge, ticked on MAIN.
+Consequence for the options: with A (extras pinned) every one of the 144 panels becomes a region-thread writer into a
+MAIN-ticked BE, so B would have to pin all 144 panels = essentially all of SolarFlux's region load (9 524 samples ≈
+2.9 ms/tick). Without A the panels already write into a MAIN-ticked network buffer (L3 stands, as an extras network).
+The cheapest correct fix for this farm is structural (its cable network ticked by the panels' region thread = an M3
+island run on the region, or a joint key), not a pin. Owner decision.
+Foreign BEs adjacent to `mekanism:` (MAIN-pinned) transmitters, unique positions (`adjacent-unique.tsv`):
+`industrialforegoing:fluid_extractor` 64 (overworld), `cyclic:placer` 64, `ae2:cable_bus` 43 + 37, `extrahnn:ultimate_sim_chamber_v4`
+32, `powah:energy_cable` 31, `crazyae2addons:research_unit_frame` 22, `industrialforegoing:laser_drill` 20 (mining),
+`powah:energizing_rod` 16, `extrahnn:ultimate_loot_fabricator_v4` 12, `sanguine_networks:vsacrificer_be` 12,
+`fluxnetworks:flux_point` 11 + 7, `ae2:sky_tank` 8, `morethermalevaporation:ultimate_thermal_evaporation_block` 8,
+`crazyae2addons:recipe_fabricator` 7, `rftoolsutility:crafter3` 6, MM ports 7, others ≤ 4. Of these, the ones not
+pinned that tick on a region and may call into the cable (IF fluid extractors and laser drills, cyclic placers,
+extrahnn chambers, sanguine sacrificers, rftools crafters) are the candidates for B-style position pins: ≈ 217
+positions; their cost on MAIN is UNKNOWN (not attributed per position) — measure before choosing.
+
+**C — neighbour-callback routing:** applies to every transmitter next to a foreign ticking BE above (and to the 146
+extras cables of the solar farm if they are pinned under A).
+
+### 7.5 Open items the census cannot close
+U5 (mixed `mekanism_extras` + `mekanism:` transporters in one network): island #0 and others contain both namespaces
+(island #0: 532 `mekanism:` + 79 `mekanism_extras:` BEs), but whether two transporters of different namespaces are
+adjacent with compatible colours needs a per-network pass (cheap extension of `islands.py`). Runtime side
+configurations may split #0; a runtime census from the M3 claim code is the only exact answer.
+
+## 8. Owner decisions needed
 
 1. **M0 (live risk):** which mitigation — A (+≈ 3.2 ms now / ≈ 1.5 ms after M1+COST-002), A′, B, C, or accept until M3.
    Recommendation: deploy M1 first, then A + B + C.
 2. **M1:** enable `frequencyTickFast` on LIVE (addon 0.2.0 replaces 0.1.1; backup; 0 players or announced).
-3. **M2 → M3:** approve the census (read-only), and M3 only if F is worth it.
+3. **M3 shape (after M2, §7.3):** M3 alone is worth ≈ 0.07 ms; build it only together with M5 (typed transfers) or with a joint AE2+Mekanism key for the machine room — or stop the Mekanism line at M0 + M1.
 4. **Ordering differences of M3** (T1 comparator/active-state ≤ 1 tick until CR-3, T2 neighbour callback ≤ 1 tick, T3
    click latency): accept / reject.
 5. **CR-1 keyed domains:** build once for AE2 + Mekanism (recommended), internal-first.
