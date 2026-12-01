@@ -319,11 +319,13 @@ public class NestworldRegionSystem {
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase == TickEvent.Phase.START) {
+            SerialKpi.onTickStart();   // SERIAL-KPI-001: read-only Server-thread/region CPU sampling
             net.nestworld.module.ModuleRegistry modules = net.nestworld.module.ModuleRegistry.forServer(event.getServer());
             if (modules != null) modules.processRequestedFailures();
             return;
         }
         if (event.phase != TickEvent.Phase.END) return;
+        SerialKpi.onTickEnd();
         if (INSTANCE == null || INSTANCE.server == null) return;
         long[] tickTimes = INSTANCE.server.tickTimes;
         int idx = (int) (INSTANCE.server.getTickCount() % 100);
@@ -420,6 +422,10 @@ public class NestworldRegionSystem {
         if (System.getenv("NESTWORLD_AUTOPIN_TEST") != null
                 || Boolean.getBoolean("nestworld.autoPinTest")) {
             NestworldPins.selfTest();
+        }
+        if (System.getenv("NESTWORLD_AUTOPIN_TEST") != null || Boolean.getBoolean("nestworld.autoPinTest")
+                || Boolean.getBoolean("nestworld.serialKpiTest")) {
+            SerialKpi.selfTest();   // SERIAL-KPI-001 arithmetic self-test (synthetic CPU deltas)
         }
         if (System.getenv("NESTWORLD_LAYOUT_TEST") != null
                 || Boolean.getBoolean("nestworld.layoutTest")) {

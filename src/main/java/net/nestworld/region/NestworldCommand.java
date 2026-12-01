@@ -798,6 +798,7 @@ public final class NestworldCommand {
                 .then(Commands.literal("connectionadmissionbudget")
                         .then(Commands.argument("n", IntegerArgumentType.integer(1))
                                 .executes(ctx -> connectionAdmissionBudget(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "n")))))
+                .then(Commands.literal("serialkpi").executes(ctx -> serialKpiReport(ctx.getSource())))
                 .then(Commands.literal("cpuplanner").executes(ctx -> cpuPlannerReport(ctx.getSource()))
                         .then(Commands.literal("recommend").executes(ctx -> cpuPlannerRecommend(ctx.getSource())))
                         .then(Commands.literal("apply").executes(ctx -> cpuPlannerApply(ctx.getSource()))))
@@ -3121,6 +3122,18 @@ public final class NestworldCommand {
     private static int cpuPlannerReport(CommandSourceStack src) {
         String report = net.nestworld.region.CpuCapacityPlanner.buildFullReport().format();
         for (String line : report.split("\n")) {
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        // SERIAL-KPI-001: appended section only; the lines above are unchanged (tools grep them).
+        for (String line : net.nestworld.region.SerialKpi.workloadSection()) {
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return 1;
+    }
+
+    /** SERIAL-KPI-001: serial vs parallel milliseconds per tick (docs/SERIAL-KPI-001.md). */
+    private static int serialKpiReport(CommandSourceStack src) {
+        for (String line : net.nestworld.region.SerialKpi.report()) {
             src.sendSuccess(() -> Component.literal(line), false);
         }
         return 1;
