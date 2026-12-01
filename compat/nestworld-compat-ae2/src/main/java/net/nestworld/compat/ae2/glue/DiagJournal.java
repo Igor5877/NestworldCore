@@ -207,22 +207,31 @@ public final class DiagJournal {
 
     // ------------------------------------------------------------------ hosts, formation planes, storage service, mode
 
-    public static void formationPlaced(AEBasePart part, AEKey what, long requested, Actionable mode, long placed) {
-        if (mode != Actionable.MODULATE || placed <= 0) return;
-        Op op = OP.get();
-        String where = null;
+    /** FORMATION_ATTEMPT (rate-limited by the caller). Also attributes a successful placement to a player terminal insert. */
+    public static void formationAttempt(AEBasePart part, String item, long offered, long placed, String result, String reason,
+                                        Level level, BlockPos target, net.minecraft.world.level.block.state.BlockState targetState,
+                                        int repeats) {
         try {
             BlockEntity be = part.getBlockEntity();
             BlockPos pos = be == null ? null : be.getBlockPos();
-            where = "formation_plane@" + (pos == null ? "?" : pos.getX() + "," + pos.getY() + "," + pos.getZ()) + "/" + part.getSide();
-            if (op != null && op.targets.length() < 400) {
+            Op op = OP.get();
+            if (op != null && placed > 0 && op.targets.length() < 400) {
                 if (op.targets.length() > 0) op.targets.append(',');
-                op.targets.append(where).append('=').append(placed);
+                op.targets.append("formation_plane@").append(pos == null ? "?" : pos.getX() + "," + pos.getY() + "," + pos.getZ())
+                        .append('/').append(part.getSide()).append('=').append(placed);
             }
             if (!active()) return;
-            offer("FORMATION_PLACE", op == null ? null : op.player.getUUID(), what == null ? null : what.getId().toString(), requested,
-                    placed, be == null ? null : be.getLevel(), pos, where,
-                    "part=" + part.getClass().getName() + ";side=" + part.getSide() + (op != null ? ";byPlayerTerminal=true" : ""));
+            IGridNode n = part.getGridNode();
+            String r = reason == null ? "" : reason.replace(';', ',');
+            String d = "grid=" + (n == null ? "none" : gridId(n.getGrid())) + ";side=" + part.getSide() + ";result=" + result
+                    + ";reason=" + r + ";targetLoaded=" + (targetState != null ? 1 : 0)
+                    + ";targetBlock=" + (targetState == null ? "" : String.valueOf(
+                            net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(targetState.getBlock())))
+                    + (target == null ? "" : ";target=" + target.getX() + "," + target.getY() + "," + target.getZ())
+                    + (repeats > 0 ? ";repeats=" + repeats : "") + (op != null ? ";byPlayerTerminal=1" : "");
+            offer("FORMATION_ATTEMPT", op == null ? null : op.player.getUUID(), item, offered, placed,
+                    level != null ? level : be == null ? null : be.getLevel(), pos,
+                    "formation_plane@" + (pos == null ? "?" : pos.getX() + "," + pos.getY() + "," + pos.getZ()) + "/" + part.getSide(), d);
         } catch (Throwable ignored) {
             // observation only
         }
@@ -233,7 +242,7 @@ public final class DiagJournal {
         try {
             if (!active()) return;
             String d = "host=" + host.getClass().getName() + ";online=" + wasOnlineBefore + "->" + wasOnlineAfter + ";reason=" + reason
-                    + (node == null ? ";node=null" : ";powered=" + node.isPowered() + ";channel=" + node.meetsChannelRequirements()
+                    + (node == null ? ";node=null;grid=none" : ";powered=" + node.isPowered() + ";channel=" + node.meetsChannelRequirements()
                     + ";active=" + node.isActive() + ";grid=" + gridId(node.getGrid()));
             offer("GRID_NODE_STATE", null, null, 0, 0, host.getLevel(), host.getBlockPos(), host.getClass().getSimpleName(), d);
         } catch (Throwable ignored) {
@@ -270,7 +279,7 @@ public final class DiagJournal {
             if (!active()) return;
             String r = reason == null ? "" : reason.replace(';', ',');
             offer("GRID_MODE", null, null, 0, 0, null, null, null,
-                    "from=" + from + ";to=" + to + ";reason=" + (r.length() > 600 ? r.substring(0, 600) : r));
+                    "grid=global;from=" + from + ";to=" + to + ";reason=" + (r.length() > 600 ? r.substring(0, 600) : r));
         } catch (Throwable ignored) {
             // observation only
         }

@@ -70,13 +70,17 @@ import net.nestworld.compat.ae2.diag.mixin.StorageServiceDiagAccessor;
  *       ingress active); otherwise {@code cellContents=no_safe_exclusion} and only the cell's primitive counters.</li>
  * </ul>
  * Energy getters are kernel-guarded entries (they may block on domain locks), so stored power is read from fields.
+ *
+ * <p>Output: binding NBT schema 1 agreed with the Integrity report page ({@code schema, error, errorDetail, verdict,
+ * threads, addon, target, grid, storage{mounts, hosts, cached, providers}, counters}); keys that cannot be filled are
+ * omitted. Extra diagnostic keys (exclusion, tookUs, mountsInUse, queuedMountOps, wasOnline, ...) are additive.
  */
 public final class NetDiag {
     private NetDiag() {}
 
     public static final String SECTION_ID = "report.ae2.netdiag";
     static final long LOCK_BUDGET_NS = TimeUnit.MILLISECONDS.toNanos(30);
-    static final int MAX_HOSTS = 64, MAX_MOUNTS = 64, MAX_NEARBY = 32, MAX_PROVIDERS = 64;
+    static final int MAX_HOSTS = 64, MAX_MOUNTS = 64, MAX_PROVIDERS = 64;
     static volatile boolean sectionRegistered;
 
     // ------------------------------------------------------------------ registration (reflective, optional)
@@ -110,26 +114,30 @@ public final class NetDiag {
         }
     }
 
-    // ------------------------------------------------------------------ snapshot
+    // ------------------------------------------------------------------ snapshot (binding schema 1, see the class doc)
+
+    public static final int SCHEMA = 1;
 
     public static CompoundTag snapshot(MinecraftServer server, CompoundTag args) {
         CompoundTag out = new CompoundTag();
+        out.putInt("schema", SCHEMA);
         long t0 = System.nanoTime();
         ListTag verdict = new ListTag();
+        CompoundTag threads = new CompoundTag();
+        threads.putString("gridThread", "unknown");
+        threads.putString("menuThread", "unknown");
+        threads.putString("snapshotThread", Thread.currentThread().getName());
         try {
             out.put("addon", addon());
             out.put("counters", counters());
-            CompoundTag thread = new CompoundTag();
-            thread.putString("snapshot", Thread.currentThread().getName());
-            out.put("thread", thread);
+            out.put("threads", threads);
             if (server == null || Thread.currentThread() != server.getRunningThread()) {
-                out.putString("error", "not_main_thread");
+                error(out, "exception", "not on the server main thread");
                 return out;
             }
-            body(server, args == null ? new CompoundTag() : args, out, thread, verdict);
+            body(server, args == null ? new CompoundTag() : args, out, threads, verdict);
         } catch (Throwable t) {
-            out.putString("error", "exception");
-            out.putString("message", String.valueOf(t));
+            error(out, "exception", String.valueOf(t));
         } finally {
             out.put("verdict", verdict);
             out.putLong("tookUs", (System.nanoTime() - t0) / 1000);
@@ -137,10 +145,19 @@ public final class NetDiag {
         return out;
     }
 
-    private static void body(MinecraftServer server, CompoundTag args, CompoundTag out, CompoundTag thread, ListTag verdict) {
+    private static void error(CompoundTag out, String code, String detail) {
+        if (out.contains("error")) return;                 // first error wins
+        out.putString("error", code);
+        out.putString("errorDetail", detail == null ? "" : detail.length() > 500 ? detail.substring(0, 500) : detail);
+    }
+
+    private static void body(MinecraftServer server, CompoundTag args, CompoundTag out, CompoundTag threads, ListTag verdict) {
         CompoundTag addon = out.getCompound("addon");
-        if ("DEGRADED".equals(addon.getString("kernelMode")) && !addon.getBoolean("ae2Pinned")) verdict.add(v("KERNEL_DEGRADED_AND_AE2_NOT_PINNED"));
-        if (!addon.getBoolean("manifestEligible")) verdict.add(v("MANIFEST_NOT_ELIGIBLE " + addon.getList("manifestProblems", Tag.TAG_STRING).size() + " problem(s)"));
+        boolean pinned = addon.getByte("ae2Pinned") != 0;
+        if ("DEGRADED".equals(addon.getString("kernelMode")) && !pinned) verdict.add(v("KERNEL_DEGRADED_AND_AE2_NOT_PINNED"));
+        if ("NOT_ELIGIBLE".equals(addon.getString("manifest"))) {
+            verdict.add(v("MANIFEST_NOT_ELIGIBLE " + addon.getList("mismatches", Tag.TAG_COMPOUND).size() + " mismatch(es)"));
+        }
         long stDropped = Ae2Compat.COUNTERS.stDropped.sum(), stStale = Ae2Compat.COUNTERS.stStale.sum();
         if (stDropped + stStale > 0) verdict.add(v("STATE_CALLBACKS_NOT_DELIVERED dropped=" + stDropped + " stale=" + stStale
                 + " (node state callbacks to drives/chests may be missing)"));
@@ -158,71 +175,61 @@ public final class NetDiag {
         int radius = Math.max(1, Math.min(64, args.contains("radius") ? args.getInt("radius") : 32));
         boolean explicitPos = args.getBoolean("explicitPos");
 
-        // ---- target: open AE2 menu, else the node at / nearest to the position
+        // ---- target: the open AE2 menu, else the node at / nearest to the position
         CompoundTag target = new CompoundTag();
         out.put("target", target);
         IGridNode node = null;
         if (player != null && !explicitPos && player.containerMenu instanceof AEBaseMenu menu) {
             target.putString("kind", "menu");
-            target.putString("menu", menu.getClass().getName());
+            target.putString("menuClass", menu.getClass().getName());
             Object host = menu.getTarget();
+            BlockEntity hostBe = null;
             if (host instanceof AEBasePart part) {
-                target.putString("part", part.getClass().getName());
+                target.putString("partClass", part.getClass().getName());
                 target.putString("side", String.valueOf(part.getSide()));
-                BlockEntity be = part.getBlockEntity();
-                if (be != null) putPos(target, "pos", be.getBlockPos());
+                hostBe = part.getBlockEntity();
             } else if (host instanceof BlockEntity be) {
-                target.putString("host", be.getClass().getName());
-                putPos(target, "pos", be.getBlockPos());
-            } else if (host != null) {
-                target.putString("host", host.getClass().getName());
+                hostBe = be;
+            }
+            if (hostBe != null) {
+                xyz(target, hostBe.getBlockPos());
+                if (hostBe.getLevel() != null) target.putString("dim", hostBe.getLevel().dimension().location().toString());
             }
             if (host instanceof IActionHost ah) node = ah.getActionableNode();
         }
         String[] lastMenu = player == null ? null : DiagJournal.LAST_MENU.get(player.getUUID());
-        if (lastMenu != null) {
-            thread.putString("lastMenuOpenThread", lastMenu[1]);
-            thread.putString("lastMenu", lastMenu[0]);
-            thread.putLong("lastMenuAgoMs", System.currentTimeMillis() - Long.parseLong(lastMenu[2]));
-        }
-        if (node == null && level != null && pos != null) {
-            node = nearest(level, pos, radius, target);
-        }
-        if (pos != null) putPos(target, "around", pos);
-        if (level != null) target.putString("dim", level.dimension().location().toString());
+        if (lastMenu != null) threads.putString("menuThread", lastMenu[1]);
+        if (node == null && level != null && pos != null) node = nearest(level, pos, radius, target);
+        if (level != null && !target.contains("dim")) target.putString("dim", level.dimension().location().toString());
         if (node == null) {
-            target.putString("kind", target.contains("kind") ? target.getString("kind") : "none");
-            out.putString("error", "no_ae2_node");
+            error(out, "no_grid", pos == null ? "no player position and no coordinates" : "no AE2 grid node within " + radius + " blocks");
             return;
         }
         if (!(node.getGrid() instanceof Grid grid)) {
-            out.putString("error", "node_without_grid");
+            error(out, "no_grid", "the target node has no grid");
             return;
         }
-        String gid = DiagJournal.gridId(grid);
-        target.putString("grid", gid);
 
-        // ---- thread facts (thread-safe: volatile fields / concurrent map)
+        // ---- thread facts (volatile fields / concurrent map: no lock needed)
         NwGrid nw = (NwGrid) grid;
-        if (nw.nw$lastPhaseThread() != null) {
-            thread.putString("lastPhaseThread", nw.nw$lastPhaseThread());
-            thread.putLong("lastPhaseAgoMs", System.currentTimeMillis() - nw.nw$lastPhaseMillis());
-        }
         Thread owner = GridPhaseGate.phaseOwner(grid);
-        if (owner != null) thread.putString("phaseOwnerNow", owner.getName());
-        if (lastMenu != null && nw.nw$lastPhaseThread() != null && !lastMenu[1].equals(nw.nw$lastPhaseThread())) {
-            verdict.add(v("GRID_THREAD_DIFFERS_FROM_MENU_THREAD grid=" + nw.nw$lastPhaseThread() + " menu=" + lastMenu[1]));
+        String gridThread = owner != null ? owner.getName() : nw.nw$lastPhaseThread();
+        if (gridThread != null) threads.putString("gridThread", gridThread);
+        if (nw.nw$lastPhaseThread() != null) threads.putLong("gridThreadAgoMs", System.currentTimeMillis() - nw.nw$lastPhaseMillis());
+        if (lastMenu != null && gridThread != null && !lastMenu[1].equals(gridThread)) {
+            verdict.add(v("GRID_THREAD_DIFFERS_FROM_MENU_THREAD grid=" + gridThread + " menu=" + lastMenu[1]));
         }
 
         // ---- exclusion
         boolean ingress = GridWorker.ingressActive();
+        String mode = "kernel=" + Ae2Compat.KERNEL.mode() + " ae2Pinned=" + pinned + " gridWorker=" + GridWorker.ENABLED
+                + " ingressSerialized=" + ingress;
         CompoundTag excl = new CompoundTag();
         out.put("exclusion", excl);
         excl.putString("scheme", ingress ? "P(G)+workerIngress" : "P(G)-structural");
-        excl.putString("mode", "kernel=" + Ae2Compat.KERNEL.mode() + " ae2Pinned=" + addon.getBoolean("ae2Pinned")
-                + " gridWorker=" + GridWorker.ENABLED + " ingressSerialized=" + ingress);
+        excl.putString("mode", mode);
         if (!(grid.getStorageService() instanceof StorageServiceDiagAccessor)) {
-            out.putString("error", "diag_mixins_absent");
+            error(out, "exception", "diagnostics mixins not applied (addon inactive or -Dnestworld.compatAe2.netdiag=false)");
             return;
         }
         ReentrantLock p = nw.nw$p();
@@ -230,20 +237,23 @@ public final class NetDiag {
         String busy = acquire(grid, p, lockStart + LOCK_BUDGET_NS);
         excl.putLong("waitUs", (System.nanoTime() - lockStart) / 1000);
         if (busy != null) {
-            out.putString("error", "grid_busy");
             Thread o = GridPhaseGate.phaseOwner(grid);
-            excl.putString("blockedBy", busy + (o != null ? " phaseOwner=" + o.getName() : " holder=topology/ingress/staging")
-                    + " queued=" + p.getQueueLength());
+            error(out, "grid_busy", busy + (o != null ? "; phase owner " + o.getName() : "; holder: topology/ingress/staging")
+                    + "; queued " + p.getQueueLength());
             return;
         }
         try {
             readGrid(grid, pos, ingress, out, verdict);
         } catch (Throwable t) {
-            out.putString("error", "read_failed");
-            out.putString("message", String.valueOf(t));
+            error(out, "exception", "read failed: " + t);
         } finally {
             PLocks.released();
             p.unlock();
+        }
+        if (out.getCompound("storage").getBoolean("contentsWithheld")) {
+            out.getCompound("storage").remove("contentsWithheld");
+            error(out, "no_safe_exclusion", "cell contents (status/top items of non-basic cells) withheld: NetworkStorage insert/extract "
+                    + "is not serialised by P(G) in this mode (" + mode + "); structural data above was read under P(G)");
         }
     }
 
@@ -275,26 +285,25 @@ public final class NetDiag {
         return null;
     }
 
+
     // ------------------------------------------------------------------ under P(G)
 
     private static void readGrid(Grid grid, BlockPos around, boolean ingress, CompoundTag out, ListTag verdict) {
         CompoundTag g = new CompoundTag();
         out.put("grid", g);
         g.putString("id", DiagJournal.gridId(grid));
-        g.putInt("nodes", grid.size());
+        g.putLong("nodes", grid.size());
         var energy = grid.getEnergyService();
         boolean powered = energy.isNetworkPowered();
-        g.putBoolean("powered", powered);
+        g.putByte("powered", (byte) (powered ? 1 : 0));
         if (energy instanceof EnergyServiceDiagAccessor ea) {
-            double last = ea.nw$diagLastStoredPower();
-            if (last >= 0) g.putDouble("lastStoredPower", last);              // -1 until AE2 publishes a value
-            g.putDouble("availablePower", ea.nw$diagGlobalAvailablePower());
-            g.putDouble("providerPowerSum", ea.nw$diagProviderPowerSum());
+            double last = ea.nw$diagLastStoredPower();       // field read: getStoredPower() is a kernel-guarded entry
+            if (last >= 0) g.putDouble("storedPower", last);   // -1 until AE2 publishes a value
         }
         g.putDouble("idleDraw", energy.getIdlePowerUsage());
         var pathing = grid.getPathingService();
         boolean booting = pathing.isNetworkBooting();
-        g.putBoolean("booting", booting);
+        g.putByte("booting", (byte) (booting ? 1 : 0));
         g.putString("controller", String.valueOf(pathing.getControllerState()));
         g.putString("channelMode", String.valueOf(pathing.getChannelMode()));
         if (!powered) verdict.add(v("GRID_UNPOWERED"));
@@ -306,176 +315,155 @@ public final class NetDiag {
         CompoundTag storage = new CompoundTag();
         out.put("storage", storage);
 
-        // (0) the network storage itself: what is actually mounted
+        // network storage: what is actually mounted (read only with an empty mount queue, see the class doc)
         List<Object> queue = ns.nw$diagQueuedOperations();
         boolean inUse = ns.nw$diagMountsInUse();
-        storage.putBoolean("mountsInUse", inUse);
-        storage.putInt("queuedMountOps", queue == null ? 0 : queue.size());
+        storage.putByte("mountsInUse", (byte) (inUse ? 1 : 0));
+        storage.putLong("queuedMountOps", queue == null ? 0 : queue.size());
         IdentityHashMap<MEStorage, Integer> mounted = null;
         if (queue != null) {
-            storage.putString("networkMountsError", "mount_queue_pending");
             verdict.add(v("NETWORK_STORAGE_QUEUE_PENDING " + queue.size() + " mount op(s) queued, mountsInUse=" + inUse
-                    + " (mounts applied only when the in-flight insert/extract finishes)"));
+                    + " (applied only when the in-flight insert/extract finishes)"));
         } else {
             mounted = new IdentityHashMap<>();
-            for (var e : ns.nw$diagPriorityInventory().entrySet()) {
-                for (MEStorage m : e.getValue()) mounted.put(m, e.getKey());
-            }
-            storage.putInt("networkMounts", mounted.size());
+            for (var e : ns.nw$diagPriorityInventory().entrySet()) for (MEStorage m : e.getValue()) mounted.put(m, e.getKey());
         }
-        if (inUse) verdict.add(v("NETWORK_STORAGE_IN_USE_DURING_SNAPSHOT (an insert/extract is running on another thread now, or the flag is stuck)"));
+        if (inUse) verdict.add(v("NETWORK_STORAGE_IN_USE_DURING_SNAPSHOT (an insert/extract runs on another thread now, or the flag is stuck)"));
 
-        // (1) provider states: what each provider believes it has mounted
-        ListTag providers = new ListTag();
+        // provider states vs network mounts
+        ListTag mounts = new ListTag();
         IdentityHashMap<MEStorage, Boolean> claimed = new IdentityHashMap<>();
         List<Object> states = new ArrayList<>(sa.nw$diagNodeProviders().values());
         states.addAll(sa.nw$diagGlobalProviders());
-        int missingTotal = 0;
         for (Object o : states) {
             if (!(o instanceof ProviderStateDiagAccessor ps)) continue;
             IStorageProvider prov = ps.nw$diagProvider();
+            BlockEntity pbe = hostBe(prov);
             int missing = 0;
-            ListTag invs = new ListTag();
             for (MEStorage inv : ps.nw$diagInventories()) {
                 claimed.put(inv, Boolean.TRUE);
                 boolean in = mounted != null && mounted.containsKey(inv);
                 if (mounted != null && !in) missing++;
-                if (invs.size() < 8) {
-                    CompoundTag it = new CompoundTag();
-                    it.putString("class", cls(inv));
-                    String h = DiagJournal.hostOf(inv);
-                    if (h != null) it.putString("host", h);
-                    if (mounted != null) it.putBoolean("inNetwork", in);
-                    if (in) it.putInt("priority", mounted.get(inv));
-                    invs.add(it);
-                }
-            }
-            missingTotal += missing;
-            if (providers.size() < MAX_PROVIDERS) {
-                CompoundTag pt = new CompoundTag();
-                pt.putString("class", prov == null ? "?" : prov.getClass().getName());
-                BlockEntity be = hostBe(prov);
-                if (be != null) putPos(pt, "pos", be.getBlockPos());
-                if (prov instanceof AEBasePart part) pt.putString("side", String.valueOf(part.getSide()));
-                pt.putBoolean("mounted", ps.nw$diagMounted());
-                pt.putInt("inventories", ps.nw$diagInventories().size());
-                if (missing > 0) pt.putInt("missingFromNetwork", missing);
-                pt.put("mounts", invs);
-                providers.add(pt);
+                if (in && mounts.size() < MAX_MOUNTS) mounts.add(mount(prov, pbe, inv, mounted.get(inv)));
             }
             if (missing > 0) {
-                BlockEntity be = hostBe(prov);
-                verdict.add(v("MOUNT_LOST " + (prov == null ? "?" : prov.getClass().getSimpleName()) + " " + posStr(be)
+                verdict.add(v("MOUNT_LOST " + (prov == null ? "?" : prov.getClass().getSimpleName()) + " " + posStr(pbe)
                         + ": provider state holds " + missing + " inventory(ies) that are not in the network storage"));
             }
         }
-        storage.put("providers", providers);
-        storage.putInt("providerCount", states.size());
         if (mounted != null) {
             int orphans = 0;
-            ListTag mlist = new ListTag();
             for (var e : mounted.entrySet()) {
-                if (!claimed.containsKey(e.getKey())) orphans++;
-                if (mlist.size() < MAX_MOUNTS) {
-                    CompoundTag m = new CompoundTag();
-                    m.putString("class", cls(e.getKey()));
-                    m.putInt("priority", e.getValue());
-                    String h = DiagJournal.hostOf(e.getKey());
-                    if (h != null) m.putString("host", h);
-                    mlist.add(m);
-                }
+                if (claimed.containsKey(e.getKey())) continue;
+                orphans++;
+                if (mounts.size() < MAX_MOUNTS) mounts.add(mount(null, null, e.getKey(), e.getValue()));
             }
-            storage.put("networkMountList", mlist);
             if (orphans > 0) verdict.add(v("ORPHAN_MOUNTS " + orphans + " mount(s) in the network storage owned by no provider state"));
+            storage.putLong("networkMounts", mounted.size());
         }
+        storage.put("mounts", mounts);
 
-        // (3) cached inventory (written only by the storage phase, under P(G))
-        KeyCounter cached = svc.getCachedInventory();
-        CompoundTag ci = new CompoundTag();
+        // cached inventory (written only by the storage phase, under P(G))
+        KeyCounter cachedInv = svc.getCachedInventory();
         long total = 0;
-        for (var e : cached) total += e.getLongValue();
-        ci.putInt("types", cached.size());
-        ci.putLong("total", total);
-        storage.put("cachedInventory", ci);
+        for (var e : cachedInv) total += e.getLongValue();
+        CompoundTag cached = new CompoundTag();
+        cached.putLong("types", cachedInv.size());
+        cached.putLong("count", total);
+        storage.put("cached", cached);
 
-        // (2) storage hosts and (4) other storage providers on the grid
-        List<Object[]> hosts = new ArrayList<>();      // {distance, IChestOrDrive, BlockEntity}
-        ListTag others = new ListTag();
+        // storage hosts (drives / ME chests, nearest first) and other storage providers on the grid
+        List<Object[]> hosts = new ArrayList<>();      // {distance, IChestOrDrive, BlockEntity, IGridNode}
+        ListTag providers = new ListTag();
         int planes = 0;
         for (IGridNode n : grid.getNodes()) {
             Object ow = n.getOwner();
             if (ow instanceof IChestOrDrive cd && ow instanceof BlockEntity be) {
                 hosts.add(new Object[] { around == null ? 0d : be.getBlockPos().distSqr(around), cd, be, n });
-            } else if (ow instanceof IStorageProvider sp) {
+            } else if (ow instanceof IStorageProvider) {
                 if (ow.getClass().getName().contains("FormationPlane")) planes++;
-                if (others.size() < MAX_MOUNTS) {
+                if (providers.size() < MAX_PROVIDERS) {
                     CompoundTag o = new CompoundTag();
-                    o.putString("class", ow.getClass().getName());
+                    o.putString("provider", ow.getClass().getName());
                     BlockEntity be = hostBe(ow);
-                    if (be != null) putPos(o, "pos", be.getBlockPos());
+                    if (be != null) xyz(o, be.getBlockPos());
                     if (ow instanceof AEBasePart part) o.putString("side", String.valueOf(part.getSide()));
-                    if (ow instanceof appeng.helpers.IPriorityHost ph) o.putInt("priority", ph.getPriority());
-                    o.putBoolean("active", n.isActive());
-                    others.add(o);
+                    if (ow instanceof appeng.helpers.IPriorityHost ph) o.putLong("priority", ph.getPriority());
+                    o.putByte("active", (byte) (n.isActive() ? 1 : 0));
+                    if (ow instanceof FormationPlaneDiag fd) {
+                        o.putString("placeBlock", fd.nw$diagPlaceBlock() ? "PLACE_AS_BLOCK" : "DROP_AS_ITEM");
+                        Boolean blocked = fd.nw$diagBlocked();
+                        if (blocked != null) o.putByte("blocked", (byte) (blocked ? 1 : 0));
+                        if (fd.nw$diagLastResult() != null) {
+                            o.putString("lastResult", fd.nw$diagLastResult());
+                            o.putString("lastReason", String.valueOf(fd.nw$diagLastReason()));
+                            o.putLong("lastResultTick", fd.nw$diagLastResultTick());
+                            o.putLong("notPlacedInARow", fd.nw$diagNotPlaced());
+                        }
+                        if (fd.nw$diagNotPlaced() >= 3) {
+                            verdict.add(v("FORMATION_PLANE_NOT_PLACING " + posStr(hostBe(ow)) + " " + ((AEBasePart) ow).getSide()
+                                    + ": last result " + fd.nw$diagLastResult() + " (" + fd.nw$diagLastReason() + "), "
+                                    + fd.nw$diagNotPlaced() + " attempts in a row placed nothing"));
+                        } else if (Boolean.TRUE.equals(blocked)) {
+                            verdict.add(v("FORMATION_PLANE_BLOCKED " + posStr(hostBe(ow)) + " " + ((AEBasePart) ow).getSide()
+                                    + ": placement strategy blocked flag set (cleared only by a neighbour update of the target)"));
+                        }
+                    }
+                    providers.add(o);
                 }
             }
         }
         hosts.sort((a, b) -> Double.compare((double) a[0], (double) b[0]));
-        storage.putInt("storageHostCount", hosts.size());
         ListTag hostList = new ListTag();
         long cellItemsTotal = 0;
         int cellsMountedWithItems = 0;
+        boolean withheld = false;
         for (int i = 0; i < hosts.size() && i < MAX_HOSTS; i++) {
             IChestOrDrive cd = (IChestOrDrive) hosts.get(i)[1];
             BlockEntity be = (BlockEntity) hosts.get(i)[2];
             IGridNode n = (IGridNode) hosts.get(i)[3];
             CompoundTag h = new CompoundTag();
-            h.putString("class", be.getClass().getSimpleName());
-            putPos(h, "pos", be.getBlockPos());
-            boolean active = n.isActive(), nodePowered = n.isPowered(), channel = n.meetsChannelRequirements();
-            h.putBoolean("active", active);
-            h.putBoolean("powered", nodePowered);
-            h.putBoolean("channel", channel);
+            h.putString("block", String.valueOf(BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock())));
+            xyz(h, be.getBlockPos());
+            boolean active = n.isActive(), nodePowered = n.isPowered(), channel = n.meetsChannelRequirements(), online = n.isOnline();
+            h.putByte("active", (byte) (active ? 1 : 0));
+            h.putByte("powered", (byte) (nodePowered ? 1 : 0));
+            h.putByte("channel", (byte) (channel ? 1 : 0));
             Boolean wasOnline = be instanceof DriveDiagAccessor d ? (Boolean) d.nw$diagWasOnline()
                     : be instanceof ChestDiagAccessor c ? (Boolean) c.nw$diagWasOnline() : null;
-            if (wasOnline != null) h.putBoolean("hostWasOnline", wasOnline);
-            if (be instanceof appeng.helpers.IPriorityHost ph) h.putInt("priority", ph.getPriority());
+            if (wasOnline != null) h.putByte("wasOnline", (byte) (wasOnline ? 1 : 0));
             if (!active) verdict.add(v("DRIVE_NODE_INACTIVE " + posStr(be) + ": " + (!nodePowered ? "no power" : !channel ? "no channel" : "inactive")));
-            boolean online = n.isOnline();
-            h.putBoolean("online", online);
             if (wasOnline != null && wasOnline != online) {
                 verdict.add(v("HOST_STATE_STALE " + posStr(be) + ": node online=" + online + " but host wasOnline=" + wasOnline
-                        + " (state callback not applied; mounts follow wasOnline)"));
+                        + " (node state callback not applied; mounts follow wasOnline)"));
             }
             ListTag slots = new ListTag();
-            int cells = cd.getCellCount();
-            for (int s = 0; s < cells; s++) {
+            for (int s = 0; s < cd.getCellCount(); s++) {
                 ItemStack stack = cellStack(be, s);
                 if (stack == null || stack.isEmpty()) continue;
                 CompoundTag st = new CompoundTag();
-                st.putInt("slot", s);
+                st.putLong("slot", s);
                 st.putString("cell", String.valueOf(BuiltInRegistries.ITEM.getKey(stack.getItem())));
                 MEStorage watcher = cd.getCellInventory(s);
                 StorageCell cell = cd.getOriginalCellInventory(s);
                 long count = -1;
-                if (cell instanceof BasicCellInventory bc) {
+                if (cell instanceof BasicCellInventory bc) {          // primitive counters: plain field reads
                     count = bc.getStoredItemCount();
-                    st.putLong("types", bc.getStoredItemTypes());
-                    st.putLong("amount", count);
                     st.putString("status", String.valueOf(bc.getStatus()));
-                } else if (cell != null) {
-                    st.putString("cellClass", cell.getClass().getName());
-                    if (ingress) st.putString("status", String.valueOf(cell.getStatus()));
+                    st.putLong("types", bc.getStoredItemTypes());
+                    st.putLong("count", count);
+                } else if (cell != null && ingress) {
+                    st.putString("status", String.valueOf(cell.getStatus()));
                 }
                 if (cell != null) {
                     if (ingress) st.put("top", top5(cell));
-                    else st.putString("cellContents", "no_safe_exclusion");
+                    else withheld = true;
                 }
                 if (mounted != null) {
                     boolean in = watcher != null && mounted.containsKey(watcher);
-                    st.putBoolean("mounted", in);
+                    st.putByte("mounted", (byte) (in ? 1 : 0));
                     if (!in && online) {
-                        verdict.add(v("CELL_NOT_MOUNTED " + be.getClass().getSimpleName() + " " + posStr(be) + " slot " + s + ": "
+                        verdict.add(v("CELL_NOT_MOUNTED " + shortBlock(be) + " " + posStr(be) + " slot " + s + ": "
                                 + (count >= 0 ? count + " items in cell" : "cell present") + ", not in network storage"));
                     }
                     if (in && count > 0) cellsMountedWithItems++;
@@ -487,14 +475,27 @@ public final class NetDiag {
             hostList.add(h);
         }
         storage.put("hosts", hostList);
-        storage.put("otherProviders", others);
-        storage.putInt("formationPlanes", planes);
+        storage.put("providers", providers);
+        if (withheld) storage.putBoolean("contentsWithheld", true);
         if (planes > 0 && mounted != null && cellsMountedWithItems == 0 && onlyPlanes(mounted.keySet())) {
             verdict.add(v("ONLY_STORAGE_IS_FORMATION_PLANE: the network storage has only formation plane mounts; inserts go into the world"));
         }
-        if (cellItemsTotal > 0 && total == 0) {
-            verdict.add(v("CACHED_INVENTORY_EMPTY_BUT_CELLS_HOLD " + cellItemsTotal + " items"));
+        if (cellItemsTotal > 0 && total == 0) verdict.add(v("CACHED_INVENTORY_EMPTY_BUT_CELLS_HOLD " + cellItemsTotal + " items"));
+    }
+
+    private static CompoundTag mount(IStorageProvider prov, BlockEntity pbe, MEStorage inv, Integer priority) {
+        CompoundTag m = new CompoundTag();
+        m.putString("provider", prov != null ? prov.getClass().getName() : "?(" + inv.getClass().getName() + ")");
+        if (pbe != null) xyz(m, pbe.getBlockPos());
+        if (prov instanceof AEBasePart part) m.putString("side", String.valueOf(part.getSide()));
+        if (priority != null) m.putLong("priority", priority);
+        String host = DiagJournal.hostOf(inv);
+        if (host != null) m.putString("host", host);
+        if (inv instanceof appeng.me.storage.DriveWatcher dw && dw.getCell() instanceof BasicCellInventory bc) {
+            m.putLong("types", bc.getStoredItemTypes());
+            m.putLong("count", bc.getStoredItemCount());
         }
+        return m;
     }
 
     private static boolean onlyPlanes(java.util.Set<MEStorage> mounts) {
@@ -509,6 +510,7 @@ public final class NetDiag {
         return null;
     }
 
+    /** Top-5 item ids by amount (only with full ingress exclusion). */
     private static ListTag top5(StorageCell cell) {
         ListTag l = new ListTag();
         KeyCounter kc = new KeyCounter();
@@ -516,7 +518,7 @@ public final class NetDiag {
         List<Map.Entry<AEKey, Long>> all = new ArrayList<>();
         for (var e : kc) all.add(Map.entry(e.getKey(), e.getLongValue()));
         all.sort((a, b) -> Long.compare(b.getValue(), a.getValue()));
-        for (int i = 0; i < all.size() && i < 5; i++) l.add(StringTag.valueOf(all.get(i).getKey().getId() + "=" + all.get(i).getValue()));
+        for (int i = 0; i < all.size() && i < 5; i++) l.add(StringTag.valueOf(String.valueOf(all.get(i).getKey().getId())));
         return l;
     }
 
@@ -526,13 +528,18 @@ public final class NetDiag {
         return null;
     }
 
+    private static String shortBlock(BlockEntity be) {
+        String id = String.valueOf(BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock()));
+        int c = id.indexOf(':');
+        return c >= 0 ? id.substring(c + 1) : id;
+    }
+
     // ------------------------------------------------------------------ nearest node (no grid state read)
 
     private static IGridNode nearest(ServerLevel level, BlockPos pos, int radius, CompoundTag target) {
         IGridNode best = null;
         BlockEntity bestBe = null;
         double bestD = Double.MAX_VALUE;
-        ListTag nearby = new ListTag();
         int r2 = radius * radius;
         for (int cx = (pos.getX() - radius) >> 4; cx <= (pos.getX() + radius) >> 4; cx++) {
             for (int cz = (pos.getZ() - radius) >> 4; cz <= (pos.getZ() + radius) >> 4; cz++) {
@@ -547,61 +554,65 @@ public final class NetDiag {
                 for (Object o : bes) {
                     if (!(o instanceof IInWorldGridNodeHost h) || !(o instanceof BlockEntity be)) continue;
                     double d = be.getBlockPos().distSqr(pos);
-                    if (d > r2) continue;
+                    if (d > r2 || d >= bestD) continue;
                     IGridNode n = h.getGridNode(null);
                     if (n == null) for (Direction dir : Direction.values()) if ((n = h.getGridNode(dir)) != null) break;
                     if (n == null) continue;
-                    if (nearby.size() < MAX_NEARBY) {
-                        CompoundTag t = new CompoundTag();
-                        t.putString("class", be.getClass().getSimpleName());
-                        putPos(t, "pos", be.getBlockPos());
-                        t.putString("grid", DiagJournal.gridId(n.getGrid()));
-                        nearby.add(t);
-                    }
-                    if (d < bestD) { bestD = d; best = n; bestBe = be; }
+                    bestD = d;
+                    best = n;
+                    bestBe = be;
                 }
             }
         }
         if (best != null) {
-            target.putString("kind", "nearestNode");
-            target.putString("host", bestBe.getClass().getName());
-            putPos(target, "pos", bestBe.getBlockPos());
+            target.putString("kind", "nearest");
+            target.putString("hostClass", bestBe.getClass().getName());
+            xyz(target, bestBe.getBlockPos());
         }
-        target.put("nearby", nearby);
         return best;
     }
 
     // ------------------------------------------------------------------ thread-safe parts
 
+    private static final java.util.regex.Pattern MISMATCH =
+            java.util.regex.Pattern.compile("mod=(\\S+) version=(\\S+).*?(?:audited=(\\[.*\\]))?$");
+
     private static CompoundTag addon() {
         CompoundTag a = new CompoundTag();
         a.putString("version", modVersion("nestworld_compat_ae2"));
-        a.putString("coreVersion", modVersion("forge"));
-        a.putString("ae2Version", modVersion("ae2"));
-        a.putBoolean("startupGateActive", Ae2CompatMixinPlugin.isActive());
-        a.putBoolean("manifestEligible", Ae2Compat.manifestEligible);
-        ListTag mp = new ListTag();
-        for (String s : Ae2Compat.manifestProblems) if (mp.size() < 32) mp.add(StringTag.valueOf(s.length() > 300 ? s.substring(0, 300) : s));
-        a.put("manifestProblems", mp);
+        a.putString("core", modVersion("forge"));
+        a.putString("gate", Ae2CompatMixinPlugin.isActive() ? "PASS" : "FAIL");
+        a.putString("manifest", Ae2Compat.manifestEligible ? "ELIGIBLE" : "NOT_ELIGIBLE");
+        ListTag mm = new ListTag();
+        for (String s : Ae2Compat.manifestProblems) {
+            if (mm.size() >= 32) break;
+            var m = MISMATCH.matcher(s);
+            CompoundTag t = new CompoundTag();
+            if (m.find()) {
+                t.putString("mod", m.group(1));
+                t.putString("actual", m.group(2));
+                t.putString("audited", m.group(3) == null ? "" : m.group(3));
+            } else {
+                t.putString("mod", "?");
+                t.putString("actual", s.length() > 200 ? s.substring(0, 200) : s);
+                t.putString("audited", "");
+            }
+            mm.add(t);
+        }
+        a.put("mismatches", mm);
         a.putString("kernelMode", String.valueOf(Ae2Compat.KERNEL.mode()));
         String reason = Ae2Compat.KERNEL.modeReason;
-        if (reason != null) a.putString("kernelModeReason", reason.length() > 300 ? reason.substring(0, 300) : reason);
+        if (reason != null) a.putString("kernelReason", reason.length() > 300 ? reason.substring(0, 300) : reason);
         if (Ae2Compat.KERNEL.modeSinceMillis != 0) {
-            a.putLong("kernelModeSinceMs", Ae2Compat.KERNEL.modeSinceMillis);
             a.putLong("kernelModeAgoMs", System.currentTimeMillis() - Ae2Compat.KERNEL.modeSinceMillis);
             a.putString("kernelModeThread", String.valueOf(Ae2Compat.KERNEL.modeThread));
         }
-        CompoundTag props = new CompoundTag(), core = new CompoundTag();
+        CompoundTag flags = new CompoundTag();
         for (String k : new TreeMap<>(System.getProperties()).keySet().stream().map(String::valueOf).toList()) {
-            if (k.startsWith("nestworld.compatAe2.")) props.putString(k.substring("nestworld.compatAe2.".length()), System.getProperty(k));
-            else if (k.startsWith("nestworld.") && !k.startsWith("nestworld.config.") && core.size() < 40) core.putString(k.substring("nestworld.".length()), System.getProperty(k));
+            if (k.startsWith("nestworld.") && !k.startsWith("nestworld.config.") && flags.size() < 48) flags.putString(k, System.getProperty(k));
         }
-        a.put("compatAe2Properties", props);
-        a.put("coreProperties", core);
-        a.putBoolean("gridWorker", GridWorker.ENABLED);
-        a.putBoolean("gridWorkerIngress", GridWorker.ingressActive());
-        a.putBoolean("journal", DiagJournal.AVAILABLE);
-        a.putBoolean("reportSection", sectionRegistered);
+        a.put("flags", flags);
+        a.putByte("gridWorkerIngress", (byte) (GridWorker.ingressActive() ? 1 : 0));
         pins(a);
         return a;
     }
@@ -614,15 +625,12 @@ public final class NetDiag {
             @SuppressWarnings("unchecked") List<String> mods = (List<String>) pins.getClass().getMethod("modList").invoke(pins);
             var isBe = pins.getClass().getMethod("isBePinned", String.class);
             ListTag l = new ListTag();
-            for (String m : mods) if (l.size() < 32) l.add(StringTag.valueOf(m));
-            a.put("pinnedMods", l);
-            boolean drive = (boolean) isBe.invoke(pins, "ae2:drive"), bus = (boolean) isBe.invoke(pins, "ae2:cable_bus"),
-                    chest = (boolean) isBe.invoke(pins, "ae2:chest");
-            a.putBoolean("ae2NamespacePinned", mods.contains("ae2"));
-            a.putString("ae2BePinned", "drive=" + drive + " cable_bus=" + bus + " chest=" + chest);
-            a.putBoolean("ae2Pinned", mods.contains("ae2") || (drive && bus));
+            for (String m : mods) if (l.size() < 64) l.add(StringTag.valueOf(m));
+            a.put("pinnedNamespaces", l);
+            boolean drive = (boolean) isBe.invoke(pins, "ae2:drive"), bus = (boolean) isBe.invoke(pins, "ae2:cable_bus");
+            a.putByte("ae2Pinned", (byte) (mods.contains("ae2") || (drive && bus) ? 1 : 0));
         } catch (Throwable t) {
-            a.putString("ae2Pinned_error", "pin API unavailable: " + t.getClass().getSimpleName());
+            // pin API unavailable: omit ae2Pinned rather than invent it
         }
     }
 
@@ -644,8 +652,7 @@ public final class NetDiag {
         put(c, "gridWorker.ingressContended", GridWorker.ingressContended.sum());
         put(c, "journal.emitted", DiagJournal.emitted.sum());
         put(c, "journal.failed", DiagJournal.failed.sum());
-        c.putString("note", "non-zero counters only");
-        return c;
+        return c;                                   // non-zero counters only
     }
 
     private static void addFields(CompoundTag c, String prefix, Object holder) {
@@ -664,6 +671,12 @@ public final class NetDiag {
         if (n != 0) c.putLong(k, n);
     }
 
+    private static void xyz(CompoundTag t, BlockPos p) {
+        t.putInt("x", p.getX());
+        t.putInt("y", p.getY());
+        t.putInt("z", p.getZ());
+    }
+
     private static String cls(Object o) {
         String s = o.getClass().getSimpleName();
         return s.isEmpty() ? o.getClass().getName() : s;
@@ -673,9 +686,6 @@ public final class NetDiag {
         return StringTag.valueOf(s);
     }
 
-    private static void putPos(CompoundTag t, String k, BlockPos p) {
-        t.putIntArray(k, new int[] { p.getX(), p.getY(), p.getZ() });
-    }
 
     private static String posStr(BlockEntity be) {
         if (be == null) return "(?)";
