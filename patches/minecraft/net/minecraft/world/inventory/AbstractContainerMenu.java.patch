@@ -13,6 +13,15 @@
        }, true);
     }
  
+@@ -165,6 +_,8 @@
+    }
+ 
+    public void m_38946_() {
++      // NestWorld PLAYER-TICK-MENU-SPLIT-001: inside a region-routed player tick, queue for MAIN (drained after the round).
++      if (net.nestworld.region.NestworldPlayerMenuDeferral.deferBroadcast(this)) return;
+       for(int i = 0; i < this.f_38839_.size(); ++i) {
+          ItemStack itemstack = this.f_38839_.get(i).m_7993_();
+          Supplier<ItemStack> supplier = Suppliers.memoize(itemstack::m_41777_);
 @@ -204,7 +_,8 @@
  
     private void m_182420_(int p_182421_, int p_182422_) {

@@ -427,6 +427,10 @@ public class NestworldRegionSystem {
                 || Boolean.getBoolean("nestworld.serialKpiTest")) {
             SerialKpi.selfTest();   // SERIAL-KPI-001 arithmetic self-test (synthetic CPU deltas)
         }
+        if (System.getenv("NESTWORLD_AUTOPIN_TEST") != null || Boolean.getBoolean("nestworld.autoPinTest")
+                || Boolean.getBoolean("nestworld.menuDeferralTest")) {
+            NestworldPlayerMenuDeferral.selfTest();   // PLAYER-TICK-MENU-SPLIT-001 marker logic self-test
+        }
         if (System.getenv("NESTWORLD_LAYOUT_TEST") != null
                 || Boolean.getBoolean("nestworld.layoutTest")) {
             RegionTree.selfTest();

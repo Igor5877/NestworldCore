@@ -549,7 +549,8 @@ public final class NestworldCommand {
                                 .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word())
                                         .executes(ctx -> playerTickExperimentRemove(ctx.getSource(),
                                                 com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name")))))
-                        .then(Commands.literal("list").executes(ctx -> playerTickExperimentList(ctx.getSource()))))
+                        .then(Commands.literal("list").executes(ctx -> playerTickExperimentList(ctx.getSource())))
+                        .then(Commands.literal("status").executes(ctx -> playerTickExperimentStatus(ctx.getSource()))))
                 .then(Commands.literal("playerattackexperiment")
                         .then(Commands.literal("add")
                                 .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word())
@@ -1969,6 +1970,17 @@ public final class NestworldCommand {
         }
         String result = sb.toString();
         src.sendSuccess(() -> Component.literal(result), false);
+        return 1;
+    }
+
+    /** PLAYER-TICK-MENU-SPLIT-001 counters (menus ticked on MAIN vs on the routed thread, by menu class). */
+    private static int playerTickExperimentStatus(CommandSourceStack src) {
+        String masterFlag = net.nestworld.region.NestworldTuning.PLAYER_TICK_REGION_EXECUTION ? "ON" : "OFF";
+        src.sendSuccess(() -> Component.literal("NW #31.3 player-tick experiment: masterFlag=" + masterFlag
+                + " size=" + net.nestworld.region.PlayerTickExperiment.size()), false);
+        for (String line : net.nestworld.region.NestworldPlayerMenuDeferral.statusLines()) {
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
         return 1;
     }
 
