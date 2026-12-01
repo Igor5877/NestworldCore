@@ -181,6 +181,9 @@ public final class SparkBridge {
         LOGGER.info("auto-spark: profiler running (all threads); re-asserted if cancelled; link -> spark-history.txt on stop");
     }
 
+    /** STOP-SAVE-001: upper bound of the server-thread wait for the shutdown profile link; 0 disables the request. */
+    static final long SPARK_STOP_WAIT_MS = Long.getLong("nestworld.sparkStopWaitMs", 12_000L);
+
     /** On server stop/restart: open the running profile, append "{date}  {url}" to
      *  spark-history.txt, then STOP spark's own background threads (disable()) so the JVM
      *  can actually exit — a standalone-loaded plugin has no host platform to do this for us,
@@ -200,8 +203,16 @@ public final class SparkBridge {
         try {
             installCapture();
             String before = lastUrl;
+            // STOP-SAVE-001 item 3: this wait stays on the server thread ON PURPOSE. Measured on pi-smoke 2026-12-01
+            // (spark 1.10.53 Forge mod): moving it to a daemon thread lets the spark mod's own ServerStoppingEvent handler
+            // shut spark down while `profiler open` (a live-viewer session) is still connecting -> no link, and a
+            // non-daemon spark thread kept the JVM alive ~60 s; `profiler stop --save-to-file` at stop was cut the same
+            // way (no file, JVM held until the shutdown watchdog). Since STOP-SAVE-001 item 1 the world is saved BEFORE
+            // the stopping handlers run, so this bounded wait no longer delays or endangers the save.
+            // -Dnestworld.sparkStopWaitMs (default 12000; 0 = do not request a link at stop).
+            if (SPARK_STOP_WAIT_MS <= 0) return;
             dispatch(server, "spark profiler open");
-            long deadline = System.currentTimeMillis() + 12_000L;
+            long deadline = System.currentTimeMillis() + SPARK_STOP_WAIT_MS;
             while ((lastUrl == null || java.util.Objects.equals(lastUrl, before))
                     && System.currentTimeMillis() < deadline) {
                 try { Thread.sleep(150L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
