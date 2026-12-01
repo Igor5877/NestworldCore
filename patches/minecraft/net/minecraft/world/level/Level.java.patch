@@ -171,9 +171,28 @@
     }
  
     public int m_6924_(Heightmap.Types p_46571_, int p_46572_, int p_46573_) {
-@@ -395,41 +_,106 @@
+@@ -394,42 +_,125 @@
+       return f * ((float)Math.PI * 2F);
     }
  
++   // NestWorld LEVEL-TICKER-LEAK-001 (live 2026-11-29: ~2 GB/h heap growth, Full-GC freeze). Vanilla prunes dead tickers only
++   // inside tickBlockEntities(), which ServerLevel#tick skips while a level is empty (no players, no forced chunks). A mod that
++   // keeps loading chunks there (Dimensional Pockets II 9.1.0.0 calls getChunk() at its room coordinates in EVERY dimension each
++   // tick) then grows this list forever, and every dead wrapper pins its unloaded LevelChunk. Called only on those skipped ticks:
++   // drops wrappers already rebound to NULL_TICKER — exactly the ones vanilla's next pass would drop without ticking them —
++   // and keeps the order of the rest, so no ticker runs, stops or reorders differently (GAMEPLAY_EQUIVALENCE).
++   private int nestworldDeadTickerPruneCountdown;
++
++   public void nestworldPruneDeadBlockEntityTickers() {
++      if (--this.nestworldDeadTickerPruneCountdown > 0) {
++         return;
++      }
++      this.nestworldDeadTickerPruneCountdown = 20;
++      synchronized (this.f_151503_) {   // addBlockEntityTicker() may append from region threads
++         this.f_151512_.removeIf(net.minecraft.world.level.chunk.LevelChunk::nestworldIsDeadTicker);
++      }
++   }
++
     public void m_151525_(TickingBlockEntity p_151526_) {
 -      (this.f_151504_ ? this.f_151503_ : this.f_151512_).add(p_151526_);
 +      synchronized (this.f_151503_) {

@@ -130,7 +130,7 @@
           for(int j = 0; j < 4; ++j) {
              if (i == this.f_8337_[j] && p_8362_ == this.f_8338_[j]) {
                 ChunkAccess chunkaccess = this.f_8339_[j];
-@@ -128,7 +_,122 @@
+@@ -128,7 +_,130 @@
  
           profilerfiller.m_6174_("getChunkCacheMiss");
           CompletableFuture<Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>> completablefuture = this.m_8456_(p_8360_, p_8361_, p_8362_, p_8363_);
@@ -248,7 +248,15 @@
 +         } else {
 +            long nestworldBlockStart = System.nanoTime();
 +            nestworldBlockingCalls.incrementAndGet();
-+            this.f_8332_.m_18701_(completablefuture::isDone);
++            // NestWorld STRUCTSEARCH-001: the chunk MAIN blocks on sorts first in the chunk task
++            // queues for the duration of the wait (same tasks, same result, different order).
++            net.nestworld.region.MainWaitChunkPriority.Boost nestworldBoost = net.nestworld.region.MainWaitChunkPriority.begin(
++                  this.f_8325_, this.m_8364_(i), p_8362_, completablefuture);
++            try {
++               this.f_8332_.m_18701_(completablefuture::isDone);
++            } finally {
++               net.nestworld.region.MainWaitChunkPriority.end(nestworldBoost);
++            }
 +            nestworldWaitNanos.addAndGet(System.nanoTime() - nestworldBlockStart);
 +         }
           ChunkAccess chunkaccess1 = completablefuture.join().map((p_8406_) -> {
@@ -299,7 +307,7 @@
              Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure> either = chunkholder.m_140080_(ChunkStatus.f_62326_).getNow((Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>)null);
              if (either == null) {
                 return null;
-@@ -180,6 +_,92 @@
+@@ -180,6 +_,94 @@
        }
     }
  
@@ -308,15 +316,17 @@
 +      // NestWorld: lock-free read of an already-FULL chunk from a region thread.
 +      // Uses the region thread's own chunk cache because entity ticking does
 +      // thousands of block reads per tick (collisions, AI, pathfinding).
-+      net.nestworld.region.RegionThread regionThread = (net.nestworld.region.RegionThread) Thread.currentThread();
++      // NestWorld AE2-UNPIN-001: also reached by an acting-main lease holder (ExecutionDomains worker), which is NOT a
++      // RegionThread — the per-thread chunk cache exists only on region threads (was a ClassCastException per call).
++      net.nestworld.region.RegionThread regionThread = Thread.currentThread() instanceof net.nestworld.region.RegionThread nestworldRt ? nestworldRt : null;
 +      long i = ChunkPos.m_45589_(p_x, p_z);
-+      LevelChunk cached = regionThread.getCachedChunk(i);
++      LevelChunk cached = regionThread != null ? regionThread.getCachedChunk(i) : null;
 +      if (cached != null) return cached;
 +      // Reliable read of the main-published loaded-FULL snapshot: avoids missing an
 +      // already-loaded chunk (stale visibleChunkMap from off-main) and blocking on
 +      // getChunk, which caused a park/unpark herd on the main thread under load.
 +      LevelChunk pub = this.nestworldLoadedFull.get(i);
-+      if (pub != null) { regionThread.cacheChunk(i, pub); return pub; }
++      if (pub != null) { if (regionThread != null) regionThread.cacheChunk(i, pub); return pub; }
 +      ChunkHolder chunkholder = this.m_8364_(i);
 +      if (chunkholder == null) return null;
 +      LevelChunk result = null;
@@ -329,7 +339,7 @@
 +            if (chunkaccess instanceof LevelChunk) result = (LevelChunk)chunkaccess;
 +         }
 +      }
-+      if (result != null) regionThread.cacheChunk(i, result);
++      if (result != null && regionThread != null) regionThread.cacheChunk(i, result);
 +      return result;
 +   }
 +
@@ -392,6 +402,22 @@
     private void m_8488_() {
        Arrays.fill(this.f_8337_, ChunkPos.f_45577_);
        Arrays.fill(this.f_8338_, (Object)null);
+@@ -191,7 +_,14 @@
+       CompletableFuture<Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>> completablefuture;
+       if (flag) {
+          completablefuture = this.m_8456_(p_8432_, p_8433_, p_8434_, p_8435_);
+-         this.f_8332_.m_18701_(completablefuture::isDone);
++         // NestWorld STRUCTSEARCH-001: see getChunk(); same MAIN-wait priority boost.
++         net.nestworld.region.MainWaitChunkPriority.Boost nestworldBoost = net.nestworld.region.MainWaitChunkPriority.begin(
++               this.f_8325_, this.m_8364_(ChunkPos.m_45589_(p_8432_, p_8433_)), p_8434_, completablefuture);
++         try {
++            this.f_8332_.m_18701_(completablefuture::isDone);
++         } finally {
++            net.nestworld.region.MainWaitChunkPriority.end(nestworldBoost);
++         }
+       } else {
+          completablefuture = CompletableFuture.supplyAsync(() -> {
+             return this.m_8456_(p_8432_, p_8433_, p_8434_, p_8435_);
 @@ -203,7 +_,10 @@
        return completablefuture;
     }

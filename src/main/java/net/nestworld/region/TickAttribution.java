@@ -88,6 +88,65 @@ public final class TickAttribution {
         }
     }
 
+    /**
+     * MINING-STALL-001 (2026-11-17, live JFR /root/perf1-evidence/live-mining-20261117-2245): per-BE
+     * {@link #recordChunkCost}/{@link #recordBlockEntityTick} was 22.6 % of the jamd:mining region thread
+     * (13.6 k BEs/tick: 4 ConcurrentHashMap lookups + Long boxing + 2 String allocations per BE, chunk-key
+     * bins treeified because {@code Long.hashCode(ChunkPos.toLong)} = x ^ z). This batch collects the SAME
+     * values for one BE list on one thread and adds them to the shared maps once per chunk / per BE type
+     * in {@link #flush()}. Totals, counts, the per-thread region/non-region split and the decay
+     * semantics are unchanged; only the number of shared-map updates drops. Not thread-safe: one batch
+     * per call of the BE loop, owned by the calling thread.
+     */
+    public static final class BlockEntityBatch {
+        private final String dimensionKey;
+        private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap chunk = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
+        private final it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<String> typeNanos = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<>();
+        private final it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<String> typeCounts = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<>();
+
+        public BlockEntityBatch(String dimensionKey) {
+            this.dimensionKey = dimensionKey;
+        }
+
+        /** One successful BE tick: {@code typeId} = BlockEntityType key ("mod:name"), {@code chunkPosLong} = ChunkPos.asLong. */
+        public void add(String typeId, long chunkPosLong, long elapsedNanos) {
+            typeNanos.addTo(typeId, elapsedNanos);
+            typeCounts.addTo(typeId, 1L);
+            chunk.addTo(chunkPosLong, elapsedNanos);
+        }
+
+        /** Publishes the collected values to the shared maps (same keys/values as the per-BE calls). */
+        public void flush() {
+            if (!typeNanos.isEmpty()) {
+                ConcurrentHashMap<String, LongAdder> nanos = nanosMap("blockentity");
+                ConcurrentHashMap<String, LongAdder> counts = countsMap("blockentity");
+                for (var e : typeNanos.object2LongEntrySet()) {
+                    String typeId = e.getKey();
+                    int cut = typeId.indexOf(':');
+                    String modId = cut < 0 ? typeId : typeId.substring(0, cut);
+                    nanos.computeIfAbsent(modId, k -> new LongAdder()).add(e.getLongValue());
+                    counts.computeIfAbsent(modId, k -> new LongAdder()).add(typeCounts.getLong(typeId));
+                }
+                typeNanos.clear();
+                typeCounts.clear();
+            }
+            if (!chunk.isEmpty()) {
+                ConcurrentHashMap<Long, LongAdder> all = chunkNanos.computeIfAbsent(dimensionKey, k -> new ConcurrentHashMap<>());
+                ConcurrentHashMap<Long, LongAdder[]> region = Thread.currentThread() instanceof RegionThread
+                        ? regionChunkNanos.computeIfAbsent(dimensionKey, k -> new ConcurrentHashMap<>()) : null;
+                for (var e : chunk.long2LongEntrySet()) {
+                    Long key = e.getLongKey();
+                    long ns = e.getLongValue();
+                    all.computeIfAbsent(key, k -> new LongAdder()).add(ns);
+                    if (region != null) {
+                        region.computeIfAbsent(key, k -> new LongAdder[]{new LongAdder(), new LongAdder()})[0].add(ns);
+                    }
+                }
+                chunk.clear();
+            }
+        }
+    }
+
     /** Region-thread cost of one chunk in the current decayed window: {be, entity} ns (zeros when absent). */
     public static long[] regionChunkCostNanos(String dimensionKey, long chunkPosLong) {
         ConcurrentHashMap<Long, LongAdder[]> m = regionChunkNanos.get(dimensionKey);

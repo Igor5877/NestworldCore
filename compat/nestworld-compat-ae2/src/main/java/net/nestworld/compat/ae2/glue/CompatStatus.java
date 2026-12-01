@@ -28,14 +28,13 @@ public final class CompatStatus {
                 .append(" mode=").append(Ae2Compat.KERNEL.mode()).append(" manifest=")
                 .append(Ae2Compat.manifestEligible ? "ELIGIBLE" : "NOT ELIGIBLE (" + Ae2Compat.manifestProblems.size() + ")")
                 .append(" unauditedPaths=").append(Ae2Compat.KERNEL.metrics.unauditedPaths.sum()).append('\n');
+        if (MainThreadSelfPin.logLine != null) sb.append(MainThreadSelfPin.logLine).append('\n');
         List<String> supported = new ArrayList<>(), unknown = new ArrayList<>();
         for (ModFileInfo mf : FMLLoader.getLoadingModList().getModFiles()) {
             if (mf.getMods().isEmpty()) continue;
             IModInfo mi = mf.getMods().get(0);
             String mod = mi.getModId(), ver = mi.getVersion().toString();
-            boolean ecosystem = mod.equals("ae2") || mi.getDependencies().stream().anyMatch(d -> d.getModId().equals("ae2"));
-            boolean known = Ae2CompatibilityRegistry.descriptors().stream().anyMatch(d -> d.modId().equals(mod));
-            if (!ecosystem && !known) continue;
+            if (!isEcosystem(mi)) continue;
             String sha = sha256(mf.getFile().getFilePath());
             var d = Ae2CompatibilityRegistry.find(mod, ver, sha);
             String shortSha = sha.length() >= 8 ? sha.substring(0, 8) : sha;
@@ -59,6 +58,24 @@ public final class CompatStatus {
         sb.append("\n").append(NeighborAffinity.summary());
         sb.append("\n").append(LifeAdmission.summary());
         return sb.toString();
+    }
+
+    /** An AE2-ecosystem mod as listed by {@link #render()}: AE2 itself, a mod depending on {@code ae2}, or one the registry knows. */
+    static boolean isEcosystem(IModInfo mi) {
+        String mod = mi.getModId();
+        return mod.equals("ae2") || mi.getDependencies().stream().anyMatch(d -> d.getModId().equals("ae2"))
+                || Ae2CompatibilityRegistry.descriptors().stream().anyMatch(d -> d.modId().equals(mod));
+    }
+
+    /** Mod ids of every loaded AE2-ecosystem mod ("registered builds loaded" + "unregistered ..."), sorted. */
+    static List<String> ecosystemModIds() {
+        java.util.TreeSet<String> out = new java.util.TreeSet<>();
+        for (ModFileInfo mf : FMLLoader.getLoadingModList().getModFiles()) {
+            if (mf.getMods().isEmpty()) continue;
+            IModInfo mi = mf.getMods().get(0);
+            if (isEcosystem(mi)) out.add(mi.getModId());
+        }
+        return new ArrayList<>(out);
     }
 
     private static String version(String modId) {

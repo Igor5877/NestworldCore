@@ -87,6 +87,7 @@ public final class HostDomainCallbackDelivery {
         Observer obs = observer;
         if (!BeDomainReady.primitive() || host == null || !(host.getLevel() instanceof ServerLevel level)) {
             c(ch, k.cbNoHost, k.stNoHost, k.bkNoHost, k.clNoHost).increment();
+            DiagJournal.blockCallback(ch.name(), "RAN_INLINE", label, host, node, null, null, -1);
             if (obs != null) obs.emitted(ch, node, label, host, false);
             runMarked(call);
             if (obs != null) obs.delivered(ch, node, label, host);
@@ -96,6 +97,7 @@ public final class HostDomainCallbackDelivery {
         String type = BeDomainReady.typeOf(host);
         if (BeDomainReady.currentThreadIn(level, pos, type)) {
             c(ch, k.cbInDomain, k.stInDomain, k.bkInDomain, k.clInDomain).increment();
+            DiagJournal.blockCallback(ch.name(), "RAN_INLINE", label, host, node, null, null, -1);
             if (obs != null) obs.emitted(ch, node, label, host, false);
             runMarked(call);
             if (obs != null) obs.delivered(ch, node, label, host);
@@ -109,6 +111,7 @@ public final class HostDomainCallbackDelivery {
         if (ch == Channel.BLOCK && GridWorker.ENABLED) {
             if (OwnedBlockCallbacks.tryInline(level, pos, host, label, call)) {
                 c(ch, k.cbInDomain, k.stInDomain, k.bkInDomain, k.clInDomain).increment();
+                DiagJournal.blockCallback(ch.name(), "RAN_INLINE_UNDER_P", label, host, node, Thread.currentThread().getName(), type, 0);
                 return;
             }
             ownedGridAt = OwnedBlockCallbacks.ownedGrid(level, pos, host);
@@ -117,7 +120,8 @@ public final class HostDomainCallbackDelivery {
             if (ownedHost && OwnedBlockCallbacks.QUEUE) {
                 c(ch, k.cbDeferred, k.stDeferred, k.bkDeferred, k.clDeferred).increment();
                 if (obs != null) obs.emitted(ch, node, label, host, true);
-                OwnedBlockCallbacks.enqueue(ownedGridAt, level, pos, host, call, phAt);
+                OwnedBlockCallbacks.enqueue(ownedGridAt, level, pos, host, call, phAt, label);
+                DiagJournal.blockCallback(ch.name(), "QUEUED", label, host, node, Thread.currentThread().getName(), type, -1);
                 return;
             }
         }
@@ -126,19 +130,24 @@ public final class HostDomainCallbackDelivery {
         final appeng.me.Grid og0 = ownedGridAt;
         final long[] ph0 = phAt;
         c(ch, k.cbDeferred, k.stDeferred, k.bkDeferred, k.clDeferred).increment();
+        String producer = Thread.currentThread().getName();
+        long enqueuedTick = level.getServer() == null ? -1 : level.getServer().getTickCount();
+        DiagJournal.blockCallback(ch.name(), "DEFERRED", label, host, node, producer, type, -1);
         if (obs != null) obs.emitted(ch, node, label, host, true);
         Consumer<Object> onTerminal = kind -> {
             c(ch, k.cbDropped, k.stDropped, k.bkDropped, k.clDropped).increment();
+            DiagJournal.blockCallback(ch.name(), "DROPPED", label, host, node, producer, type, -1);
             Ae2Compat.LOG.warn("[nestworld-compat-ae2] AE2 {} callback {} for {} at {} dropped by the BE domain: {}",
                     ch, label, type, pos.toShortString(), kind);
         };
         try {
             BeDomainReady.enqueueTo(level, pos, type, () -> {
                 if (owned0) { OwnedBlockCallbacks.deliveredDeferred(emit0); OwnedBlockCallbacks.deliveredOrder(og0, ph0); }
-                runInDomain(ch, node, label, host, level, pos, type, call);
+                runInDomain(ch, node, label, host, level, pos, type, call, producer, enqueuedTick);
             }, onTerminal);
         } catch (Throwable t) {
             c(ch, k.cbEnqueueFailed, k.stEnqueueFailed, k.bkEnqueueFailed, k.clEnqueueFailed).increment();
+            DiagJournal.blockCallback(ch.name(), "RAN_INLINE", label + " (enqueue failed)", host, node, producer, null, -1);
             Ae2Compat.LOG.warn("[nestworld-compat-ae2] BE-domain enqueue failed for an AE2 {} callback at {}: {} -- delivered inline",
                     ch, pos.toShortString(), t.toString());
             runMarked(call);
@@ -147,17 +156,20 @@ public final class HostDomainCallbackDelivery {
     }
 
     private static void runInDomain(Channel ch, GridNode node, String label, BlockEntity host, ServerLevel level, BlockPos pos,
-                                    String type, Runnable call) {
+                                    String type, Runnable call, String producer, long enqueuedTick) {
         var k = COUNTERS;
         Observer obs = observer;
         if (host.isRemoved() || level.getBlockEntity(pos) != host
                 || (host instanceof NwAeBlockEntity life && life.nw$removed())
                 || (node != null && !((GridNodeAccessor) node).nw$ready())) {
             c(ch, k.cbStale, k.stStale, k.bkStale, k.clStale).increment();
+            DiagJournal.blockCallback(ch.name(), "STALE", label, host, node, producer, null, -1);
             if (obs != null) obs.stale(ch, node, label, host);
             return;
         }
         c(ch, k.cbRanInDomain, k.stRanInDomain, k.bkRanInDomain, k.clRanInDomain).increment();
+        DiagJournal.blockCallback(ch.name(), "RAN_DEFERRED", label, host, node, producer, null,
+                enqueuedTick < 0 || level.getServer() == null ? -1 : level.getServer().getTickCount() - enqueuedTick);
         long t0 = System.nanoTime();
         try {
             runMarked(call);

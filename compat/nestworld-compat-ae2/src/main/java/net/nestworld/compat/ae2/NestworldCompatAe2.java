@@ -26,6 +26,22 @@ public final class NestworldCompatAe2 {
 
     public NestworldCompatAe2() {
         MinecraftForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> register(e.getDispatcher()));
+        // AE2-NETDIAG-001: read-only diagnostics (report section, journal events); both Core bindings are optional
+        if (Ae2CompatMixinPlugin.isActive()) {
+            net.nestworld.compat.ae2.glue.NetDiag.registerSection();
+            if (net.nestworld.compat.ae2.glue.DiagJournal.AVAILABLE) {
+                Ae2Compat.KERNEL.transitionListener = net.nestworld.compat.ae2.glue.DiagJournal::mode;
+            }
+            MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.entity.player.PlayerContainerEvent.Open e) ->
+                    net.nestworld.compat.ae2.glue.DiagJournal.menuOpened(e.getEntity(), e.getContainer()));
+        }
+        // AE2-MAINTHREAD-SELFPIN-001: the addon keeps AE2 pinned to MAIN for this run unless world/config pins already do
+        if (Ae2CompatMixinPlugin.isActive()) {
+            MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStartedEvent e) ->
+                    net.nestworld.compat.ae2.glue.MainThreadSelfPin.onServerStarted());
+            MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStoppingEvent e) ->
+                    net.nestworld.compat.ae2.glue.MainThreadSelfPin.onServerStopping());
+        }
         if (net.nestworld.compat.ae2.glue.BusTransit.FLAG) {
             // WP3-B commit scheduler: after AE2's TickHandler (server END) → LOWEST
             MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST, false,
@@ -61,6 +77,12 @@ public final class NestworldCompatAe2 {
         }
     }
 
+    /** AE2-NETDIAG-001: read-only network snapshot (the same data as the report section {@code report.ae2.netdiag}). */
+    private static int netdiag(CommandSourceStack src, java.util.UUID player, net.minecraft.core.BlockPos pos) {
+        net.nestworld.compat.ae2.glue.NetDiag.command(src, player, src.getLevel(), pos);
+        return 1;
+    }
+
     /** Read-only counters (001 §9: the addon publishes its counters through a read-only command). */
     private static void register(CommandDispatcher<CommandSourceStack> d) {
         var root = Commands.literal("nwcompatae2").requires(s -> s.hasPermission(2))
@@ -69,6 +91,14 @@ public final class NestworldCompatAe2 {
                     return 1;
                 }))
                 .then(Commands.literal("status").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.CompatStatus.render())))
+                .then(Commands.literal("netdiag")
+                        .executes(c -> netdiag(c.getSource(), c.getSource().getPlayerOrException().getUUID(), null))
+                        .then(Commands.argument("player", net.minecraft.commands.arguments.EntityArgument.player())
+                                .executes(c -> netdiag(c.getSource(),
+                                        net.minecraft.commands.arguments.EntityArgument.getPlayer(c, "player").getUUID(), null)))
+                        .then(Commands.argument("pos", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos())
+                                .executes(c -> netdiag(c.getSource(), null,
+                                        net.minecraft.commands.arguments.coordinates.BlockPosArgument.getBlockPos(c, "pos")))))
                 .then(Commands.literal("cost").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.CostCommand.render()))
                         .then(Commands.literal("mounts").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.MountCensus.render())))
                         .then(Commands.literal("mmledger").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.MmLedger.render(c.getSource().getServer()))))

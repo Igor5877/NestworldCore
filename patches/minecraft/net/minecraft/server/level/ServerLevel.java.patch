@@ -197,9 +197,12 @@
                       profilerfiller.m_7238_();
                    }
                 }
-@@ -346,10 +_,53 @@
+@@ -345,11 +_,56 @@
+          });
           profilerfiller.m_7238_();
           this.m_46463_();
++      } else {
++         this.nestworldPruneDeadBlockEntityTickers();   // NestWorld LEVEL-TICKER-LEAK-001 (see Level)
        }
 +      long nestworldTs4 = System.nanoTime();
  

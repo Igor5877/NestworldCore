@@ -645,11 +645,20 @@ public final class ExecutionDomains implements DomainBackend {
     // ---------------------------------------------------------------- one domain
 
     private static final class Domain implements DomainHandle {
-        private record Job(Set<ResourceKey<Level>> levels, boolean exclusive, Runnable body) {}
+        private record Job(Set<ResourceKey<Level>> levels, boolean exclusive, Runnable body, long seq) {}
+
+        /** AE2-UNPIN-001 (flag nestworld.domains.exclusiveFirst, default off): exclusive (lease) jobs — the only ones MAIN's
+         *  level barriers wait for — are taken before owned jobs; FIFO inside each class. A job's class is fixed between
+         *  ownership barriers, so one submitter's own jobs keep their order; only the order across submitters changes. */
+        static final boolean EXCLUSIVE_FIRST = Boolean.getBoolean("nestworld.domains.exclusiveFirst");
+        private final java.util.concurrent.atomic.AtomicLong seq = new java.util.concurrent.atomic.AtomicLong();
 
         private final String name;
         private final MinecraftServer server;
-        private final LinkedBlockingQueue<Job> queue = new LinkedBlockingQueue<>();
+        private final java.util.concurrent.BlockingQueue<Job> queue = EXCLUSIVE_FIRST
+                ? new java.util.concurrent.PriorityBlockingQueue<>(64, (a, b) -> a.exclusive != b.exclusive
+                        ? (a.exclusive ? -1 : 1) : Long.compare(a.seq, b.seq))
+                : new LinkedBlockingQueue<>();
         final AtomicInteger pending = new AtomicInteger();
         private final Thread thread;
         private volatile boolean stopped;
@@ -686,7 +695,7 @@ public final class ExecutionDomains implements DomainBackend {
             if (exclusive) for (ResourceKey<Level> k : levels) PENDING_BY_LEVEL.computeIfAbsent(k, x -> new AtomicInteger()).incrementAndGet();
             PENDING_TOTAL.incrementAndGet();
             pending.incrementAndGet();
-            queue.add(new Job(levels, exclusive, job));
+            queue.add(new Job(levels, exclusive, job, seq.incrementAndGet()));
             return true;
         }
 

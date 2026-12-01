@@ -73,6 +73,7 @@ public final class NaturalSpawnerMetrics {
         successfulSpawns.reset();
         maxTickChunksNanos = 0L;
         maxCreateStateNanos = 0L;
+        SpawnerBiomeFast.reset();
     }
 
     public static String report() {
@@ -84,6 +85,7 @@ public final class NaturalSpawnerMetrics {
         return String.format(
                 "NW natural-spawner: tickChunksCalls=%,d | avgTickChunksMs=%.2f maxTickChunksMs=%.2f | avgCreateStateMs=%.3f maxCreateStateMs=%.3f | avgTickingChunks=%.1f avgSpawnEligibleChunks=%.1f | spawnForChunkCalls=%,d spawnCategoryCalls=%,d successfulSpawns=%,d",
                 calls, avgTickChunksMs, maxTickChunksNanos / 1_000_000.0, avgCreateStateMs, maxCreateStateNanos / 1_000_000.0,
-                avgTickingChunks, avgEligibleChunks, spawnForChunkCalls.sum(), spawnCategoryCalls.sum(), successfulSpawns.sum());
+                avgTickingChunks, avgEligibleChunks, spawnForChunkCalls.sum(), spawnCategoryCalls.sum(), successfulSpawns.sum())
+                + " | " + SpawnerBiomeFast.status();
     }
 }

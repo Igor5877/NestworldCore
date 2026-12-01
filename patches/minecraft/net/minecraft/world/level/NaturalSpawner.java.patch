@@ -26,6 +26,17 @@
        BlockPos blockpos = m_47062_(p_47047_, p_47048_);
        if (blockpos.m_123342_() >= p_47047_.m_141937_() + 1) {
           m_47038_(p_47046_, p_47047_, p_47048_, blockpos, p_47049_, p_47050_);
+@@ -127,6 +_,10 @@
+    }
+ 
+    public static void m_47038_(MobCategory p_47039_, ServerLevel p_47040_, ChunkAccess p_47041_, BlockPos p_47042_, NaturalSpawner.SpawnPredicate p_47043_, NaturalSpawner.AfterSpawnCallback p_47044_) {
++      // NestWorld SPAWNER-BIOME-FAST-001: scope for the biome lookups below (see net.nestworld.region.SpawnerBiomeFast).
++      // The body stays in this method (Botania @ModifyArg targets addFreshEntityWithPassengers in it).
++      net.nestworld.region.SpawnerBiomeFast nestworldBiomeCtx = net.nestworld.region.SpawnerBiomeFast.enter(p_47040_, p_47041_);
++      try {
+       StructureManager structuremanager = p_47040_.m_215010_();
+       ChunkGenerator chunkgenerator = p_47040_.m_7726_().m_8481_();
+       int i = p_47042_.m_123342_();
 @@ -150,7 +_,12 @@
                 blockpos$mutableblockpos.m_122178_(l, i, i1);
                 double d0 = (double)l + 0.5D;
@@ -40,7 +51,7 @@
                 if (player != null) {
                    double d2 = player.m_20275_(d0, (double)i, d1);
                    if (m_47024_(p_47040_, p_47041_, blockpos$mutableblockpos, d2)) {
-@@ -175,9 +_,10 @@
+@@ -175,9 +_,11 @@
                             spawngroupdata = mob.m_6518_(p_47040_, p_47040_.m_6436_(mob.m_20183_()), MobSpawnType.NATURAL, spawngroupdata, (CompoundTag)null);
                             ++j;
                             ++l1;
@@ -48,11 +59,22 @@
                             p_47040_.m_47205_(mob);
                             p_47044_.m_47100_(mob, p_47041_);
 -                           if (j >= mob.m_5792_()) {
++                           net.nestworld.region.SpawnerBiomeFast.afterSpawn();
 +                           if (j >= net.minecraftforge.event.ForgeEventFactory.getMaxSpawnPackSize(mob)) {
                                return;
                             }
  
-@@ -244,7 +_,7 @@
+@@ -192,6 +_,9 @@
+          }
+ 
+       }
++      } finally {
++         net.nestworld.region.SpawnerBiomeFast.exit(nestworldBiomeCtx);
++      }
+    }
+ 
+    private static boolean m_47024_(ServerLevel p_47025_, ChunkAccess p_47026_, BlockPos.MutableBlockPos p_47027_, double p_47028_) {
+@@ -244,12 +_,12 @@
        if (p_46994_ > (double)(p_46993_.m_6095_().m_20674_().m_21611_() * p_46993_.m_6095_().m_20674_().m_21611_()) && p_46993_.m_6785_(p_46994_)) {
           return false;
        } else {
@@ -61,13 +83,19 @@
        }
     }
  
+    private static Optional<MobSpawnSettings.SpawnerData> m_220429_(ServerLevel p_220430_, StructureManager p_220431_, ChunkGenerator p_220432_, MobCategory p_220433_, RandomSource p_220434_, BlockPos p_220435_) {
+-      Holder<Biome> holder = p_220430_.m_204166_(p_220435_);
++      Holder<Biome> holder = net.nestworld.region.SpawnerBiomeFast.getBiome(p_220430_, p_220435_); // NestWorld SPAWNER-BIOME-FAST-001
+       return p_220433_ == MobCategory.WATER_AMBIENT && holder.m_203656_(BiomeTags.f_215811_) && p_220434_.m_188501_() < 0.98F ? Optional.empty() : m_220443_(p_220430_, p_220431_, p_220432_, p_220433_, p_220435_, holder).m_216829_(p_220434_);
+    }
+ 
 @@ -258,7 +_,8 @@
     }
  
     private static WeightedRandomList<MobSpawnSettings.SpawnerData> m_220443_(ServerLevel p_220444_, StructureManager p_220445_, ChunkGenerator p_220446_, MobCategory p_220447_, BlockPos p_220448_, @Nullable Holder<Biome> p_220449_) {
 -      return m_220455_(p_220448_, p_220444_, p_220447_, p_220445_) ? NetherFortressStructure.f_228517_ : p_220446_.m_223133_(p_220449_ != null ? p_220449_ : p_220444_.m_204166_(p_220448_), p_220445_, p_220447_, p_220448_);
 +      // Forge: Add in potential spawns, and replace hardcoded nether fortress mob list
-+      return net.minecraftforge.event.ForgeEventFactory.getPotentialSpawns(p_220444_, p_220447_, p_220448_, m_220455_(p_220448_, p_220444_, p_220447_, p_220445_) ? p_220445_.m_220521_().m_175515_(Registries.f_256944_).m_123013_(BuiltinStructures.f_209859_).m_226612_().get(MobCategory.MONSTER).f_210044_() : p_220446_.m_223133_(p_220449_ != null ? p_220449_ : p_220444_.m_204166_(p_220448_), p_220445_, p_220447_, p_220448_));
++      return net.minecraftforge.event.ForgeEventFactory.getPotentialSpawns(p_220444_, p_220447_, p_220448_, m_220455_(p_220448_, p_220444_, p_220447_, p_220445_) ? p_220445_.m_220521_().m_175515_(Registries.f_256944_).m_123013_(BuiltinStructures.f_209859_).m_226612_().get(MobCategory.MONSTER).f_210044_() : p_220446_.m_223133_(p_220449_ != null ? p_220449_ : net.nestworld.region.SpawnerBiomeFast.getBiome(p_220444_, p_220448_), p_220445_, p_220447_, p_220448_));
     }
  
     public static boolean m_220455_(BlockPos p_220456_, ServerLevel p_220457_, MobCategory p_220458_, StructureManager p_220459_) {

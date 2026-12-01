@@ -390,6 +390,23 @@ public final class NestworldCommand {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("nestworld")
                 .requires(src -> src.hasPermission(2))
+                .then(Commands.literal("addons")
+                        .executes(ctx -> net.nestworld.addons.AddonRecommendations.list(ctx.getSource()))
+                        .then(Commands.literal("refresh").requires(src -> src.hasPermission(4)).executes(ctx -> {
+                            net.nestworld.addons.AddonRecommendations.refreshOnline(ctx.getSource().getServer(), ctx.getSource());
+                            return 1;
+                        }))
+                        .then(Commands.literal("notify").requires(src -> src.hasPermission(4))
+                                .then(Commands.literal("on").executes(ctx -> net.nestworld.addons.AddonRecommendations.setNotify(ctx.getSource(), true)))
+                                .then(Commands.literal("off").executes(ctx -> net.nestworld.addons.AddonRecommendations.setNotify(ctx.getSource(), false))))
+                        .then(Commands.literal("mute").requires(src -> src.hasPermission(4))
+                                .then(Commands.argument("addon", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .executes(ctx -> net.nestworld.addons.AddonRecommendations.mute(ctx.getSource(),
+                                                com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "addon"), true))))
+                        .then(Commands.literal("unmute").requires(src -> src.hasPermission(4))
+                                .then(Commands.argument("addon", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .executes(ctx -> net.nestworld.addons.AddonRecommendations.mute(ctx.getSource(),
+                                                com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "addon"), false)))))
                 .then(Commands.literal("config")
                         .executes(ctx -> configShow(ctx.getSource(), false))
                         .then(Commands.literal("check").executes(ctx -> configShow(ctx.getSource(), true))))
@@ -473,6 +490,22 @@ public final class NestworldCommand {
                         .then(Commands.argument("namespace", com.mojang.brigadier.arguments.StringArgumentType.word())
                                 .executes(ctx -> unpinMod(ctx.getSource(),
                                         com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "namespace")))))
+                // BEPOLICY-001: status of the per-BE policy cache + runtime fixtures (cascade-safe, position pins).
+                .then(Commands.literal("bepolicy")
+                        .executes(ctx -> bePolicyStatus(ctx.getSource()))
+                        .then(Commands.literal("cascadesafe")
+                                .then(Commands.literal("add").then(Commands.argument("type", net.minecraft.commands.arguments.ResourceLocationArgument.id())
+                                        .executes(ctx -> bePolicyCascadeSafe(ctx.getSource(),
+                                                net.minecraft.commands.arguments.ResourceLocationArgument.getId(ctx, "type").toString(), true))))
+                                .then(Commands.literal("remove").then(Commands.argument("type", net.minecraft.commands.arguments.ResourceLocationArgument.id())
+                                        .executes(ctx -> bePolicyCascadeSafe(ctx.getSource(),
+                                                net.minecraft.commands.arguments.ResourceLocationArgument.getId(ctx, "type").toString(), false)))))
+                        .then(Commands.literal("pinpos").then(Commands.argument("pos", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos())
+                                .executes(ctx -> bePolicyPinPos(ctx.getSource(),
+                                        net.minecraft.commands.arguments.coordinates.BlockPosArgument.getLoadedBlockPos(ctx, "pos"), true))))
+                        .then(Commands.literal("unpinpos").then(Commands.argument("pos", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos())
+                                .executes(ctx -> bePolicyPinPos(ctx.getSource(),
+                                        net.minecraft.commands.arguments.coordinates.BlockPosArgument.getLoadedBlockPos(ctx, "pos"), false)))))
                 .then(Commands.literal("debugcrashtest")
                         .then(Commands.argument("count", IntegerArgumentType.integer(1, 20))
                                 .executes(ctx -> debugCrashTest(ctx.getSource(),
@@ -725,6 +758,12 @@ public final class NestworldCommand {
                 .then(Commands.literal("movedecisionreset").executes(ctx -> moveDecisionReset(ctx.getSource())))
                 .then(Commands.literal("naturalspawnerreport").executes(ctx -> naturalSpawnerReport(ctx.getSource())))
                 .then(Commands.literal("naturalspawnerreset").executes(ctx -> naturalSpawnerReset(ctx.getSource())))
+                .then(Commands.literal("spawnerbiomebench")
+                        .then(Commands.argument("dimension", net.minecraft.commands.arguments.DimensionArgument.dimension())
+                                .then(Commands.argument("samples", IntegerArgumentType.integer(1, 5_000_000))
+                                        .executes(ctx -> spawnerBiomeBench(ctx.getSource(),
+                                                net.minecraft.commands.arguments.DimensionArgument.getDimension(ctx, "dimension"),
+                                                IntegerArgumentType.getInteger(ctx, "samples"))))))
                 .then(Commands.literal("burstreport").executes(ctx -> burstReport(ctx.getSource())))
                 .then(Commands.literal("modcallbackreport").executes(ctx -> modCallbackReport(ctx.getSource())))
                 .then(Commands.literal("modcallbackreset").executes(ctx -> modCallbackReset(ctx.getSource())))
@@ -881,7 +920,7 @@ public final class NestworldCommand {
                         .then(buildBeDomainTestNode()))
                 .then(buildModuleTestNode())
                 // DISTANCEMANAGER-CME-001 regression test (TEST-ONLY, runs on MAIN across ticks).
-                .then(Commands.literal("test").then(DmCme001RegressionTest.buildNode())));
+                .then(Commands.literal("test").then(DmCme001RegressionTest.buildNode()).then(WorldIdentityRegressionTest.buildNode())));
 
         // /spark — in-game access to the spark standalone agent (see SparkBridge).
         // Only when the real spark mod is absent (dev runtime can't load it);
@@ -2946,6 +2985,13 @@ public final class NestworldCommand {
         return 1;
     }
 
+    /** SPAWNER-BIOME-FAST-001: read-only equivalence + cost benchmark of the spawner biome fast path. */
+    private static int spawnerBiomeBench(CommandSourceStack src, ServerLevel level, int samples) {
+        String report = net.nestworld.region.SpawnerBiomeFast.bench(level, samples, 20261130L);
+        src.sendSuccess(() -> Component.literal(report), false);
+        return 1;
+    }
+
     private static int naturalSpawnerReset(CommandSourceStack src) {
         net.nestworld.region.NaturalSpawnerMetrics.reset();
         src.sendSuccess(() -> Component.literal("NW natural-spawner metrics reset"), true);
@@ -3759,6 +3805,35 @@ public final class NestworldCommand {
         src.sendSuccess(() -> Component.literal(
                 "Pinned mod '" + ns.trim() + "' — all its entities and block entities tick "
                 + "on main (takes effect next tick)."), true);
+        return 1;
+    }
+
+    private static int bePolicyStatus(CommandSourceStack src) {
+        NestworldPins pins = NestworldRegionSystem.get().getPins();
+        String line = NestworldDimensionRegion.bePolicyCacheStatus() + " pinsVersion=" + pins.bePolicyVersion()
+                + " posPins=" + pins.bePositionPinCount();
+        src.sendSuccess(() -> Component.literal(line), false);
+        return 1;
+    }
+
+    private static int bePolicyCascadeSafe(CommandSourceStack src, String type, boolean add) {
+        NestworldPins pins = NestworldRegionSystem.get().getPins();
+        if (add) {
+            String err = pins.markCascadeSafe(type);
+            src.sendSuccess(() -> Component.literal(err == null ? "cascade-safe +" + type : "error: " + err), false);
+        } else {
+            boolean r = pins.unmarkCascadeSafe(type);
+            src.sendSuccess(() -> Component.literal("cascade-safe -" + type + " removed=" + r), false);
+        }
+        return 1;
+    }
+
+    private static int bePolicyPinPos(CommandSourceStack src, net.minecraft.core.BlockPos pos, boolean pin) {
+        NestworldPins pins = NestworldRegionSystem.get().getPins();
+        if (pin) pins.pinBlockEntityPosition(src.getLevel().dimension(), pos.asLong());
+        else pins.unpinBlockEntityPosition(src.getLevel().dimension(), pos.asLong());
+        src.sendSuccess(() -> Component.literal((pin ? "pinned " : "unpinned ") + pos.toShortString()
+                + " in " + src.getLevel().dimension().location() + " posPins=" + pins.bePositionPinCount()), false);
         return 1;
     }
 

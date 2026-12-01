@@ -170,6 +170,7 @@ public class NestworldRegionSystem {
         INSTANCE = new NestworldRegionSystem();
         INSTANCE.init(event.getServer());
         net.nestworld.region.jfr.CrashForensics.register();   // owner 2026-11-13: thread dump + Core state in crash reports
+        net.nestworld.addons.AddonRecommendations.onServerStarting(event.getServer());   // ADDON-RECOMMEND-001 (admin-only, never installs)
         // API-1A.6 (docs/contracts/SetVelocityPrimitive.md): install the region-aware
         // setVelocity backend for THIS server instance. VelocityBackendRegistry's server-token
         // check means a stale uninstall from a previous integrated-server session (same JVM)
@@ -273,6 +274,8 @@ public class NestworldRegionSystem {
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         LogManager.getLogger("NestWorld/DIAG").info("[API1B6] LIFECYCLE(telemetry) event=LOGIN player={} playerObj={}",
                 event.getEntity().getUUID(), Integer.toHexString(System.identityHashCode(event.getEntity())));
+        if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp)
+            net.nestworld.addons.AddonRecommendations.onPlayerLoggedIn(sp);   // ADDON-RECOMMEND-001: op hint only if enabled
     }
 
     @SubscribeEvent
@@ -945,8 +948,10 @@ public class NestworldRegionSystem {
      *  #dimensions}'s javadoc). Prefer this over comparing against {@link #getOverworld()}
      *  directly in new code. Accepts {@link Level} (not {@link ServerLevel}) to match how
      *  existing call sites are typed (e.g. {@code Entity.level()}). */
+    private static final java.util.concurrent.atomic.AtomicBoolean worldAliasRejectionLogged = new java.util.concurrent.atomic.AtomicBoolean();
+
     public boolean isManagedLevel(Level level) {
-        return level instanceof ServerLevel sl && dimensions.containsKey(sl.dimension());
+        return getDimensionRegion(level) != null;
     }
 
     /** Same as {@link #isManagedLevel(Level)} but from a dimension key directly, for call
@@ -960,7 +965,17 @@ public class NestworldRegionSystem {
      *  {@code level}, or null if it isn't managed. Null-safe on non-{@link ServerLevel}
      *  input (matches {@link #isManagedLevel(Level)}'s guard). */
     public NestworldDimensionRegion getDimensionRegion(Level level) {
-        return level instanceof ServerLevel sl ? dimensions.get(sl.dimension()) : null;
+        if (!(level instanceof ServerLevel sl)) return null;
+        NestworldDimensionRegion region = dimensions.get(sl.dimension());
+        // Simulation levels may temporarily borrow a real dimension key. Ownership belongs
+        // to the registered ServerLevel instance, never to an alias with the same name.
+        if (region != null && region.getLevel() != sl) {
+            if (!worldAliasRejectionLogged.get() && worldAliasRejectionLogged.compareAndSet(false, true)) {
+                LOGGER.info("[WORLD-IDENTITY] Kept simulation alias {} outside canonical region routing", sl.dimension().location());
+            }
+            return null;
+        }
+        return region;
     }
 
     /** Same as {@link #getDimensionRegion(Level)} but from a dimension key directly, for call
@@ -1021,7 +1036,9 @@ public class NestworldRegionSystem {
         }
         for (int i = 0; i < freeRunning.size(); i++) {
             try {
-                boolean confirmed = paused.get(i).await(
+                boolean confirmed = NestworldTuning.SAVE_RENDEZVOUS_SERVICE_MAIN && level.getServer().isSameThread()
+                        ? nestworldAwaitRendezvousServicingMain(level, paused.get(i))
+                        : paused.get(i).await(
                         NestworldTuning.FREE_RUNNING_SAVE_RENDEZVOUS_TIMEOUT_NANOS, java.util.concurrent.TimeUnit.NANOSECONDS);
                 if (!confirmed) {
                     LOGGER.warn("Region #{} did not confirm save rendezvous within {}ms — saving anyway",
@@ -1050,6 +1067,21 @@ public class NestworldRegionSystem {
         // is false, so that call would go straight to vanilla instead of re-entering this queue.
         INSTANCE.nestworldDrainPendingScheduleTicks();
         return freeRunning;
+    }
+
+    /** MINING-STALL-001 (flag saveRendezvousServiceMain): bounded rendezvous wait that keeps servicing MAIN
+     *  work, see {@link NestworldTuning#SAVE_RENDEZVOUS_SERVICE_MAIN}. Same timeout as the plain await. */
+    private static boolean nestworldAwaitRendezvousServicingMain(ServerLevel level, java.util.concurrent.CountDownLatch latch)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + NestworldTuning.FREE_RUNNING_SAVE_RENDEZVOUS_TIMEOUT_NANOS;
+        while (latch.getCount() > 0) {
+            if (System.nanoTime() >= deadline) return false;
+            ExecutionDomains.serviceMainCalls();
+            if (!level.getChunkSource().pollTask()) {
+                latch.await(50_000L, java.util.concurrent.TimeUnit.NANOSECONDS);
+            }
+        }
+        return true;
     }
 
     /** Releases every region {@link #nestworldPauseFreeRunningRegionsForSave} paused. */

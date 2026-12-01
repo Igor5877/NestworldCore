@@ -30,10 +30,16 @@ public abstract class StorageServiceMixin implements NwGridBound {
     private void nw$refreshNode(IGridNode node, Operation<Void> op) {
         StorageService self = (StorageService) (Object) this;
         Grid g = nw$grid;
-        Staging.apply(g, node, () -> op.call(node),
+        Staging.apply(g, node, () -> {
+                    // AE2-NETDIAG-001: observation only (mounts before/after for storage hosts when the journal is active)
+                    int before = net.nestworld.compat.ae2.glue.NetDiag.mountCount(self, node);
+                    op.call(node);
+                    if (before >= 0) net.nestworld.compat.ae2.glue.DiagJournal.storageRefresh(node, before,
+                            net.nestworld.compat.ae2.glue.NetDiag.mountCount(self, node), g);
+                },
                 () -> Staging.stageRebuild(g, node, "storage-node", () -> {
                     if (node.getGrid() == g) self.refreshNodeStorageProvider(node);
-                    else Staging.dropStale();                       // node left this grid before the drain
+                    else Staging.dropStale(g, node);                // node left this grid before the drain
                 }));
     }
 

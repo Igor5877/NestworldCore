@@ -93,7 +93,8 @@ public final class NestworldDimensionRegion {
      *  main each tick so ChunkMap entity tracking is never mutated concurrently.
      *  Bounded (anti-grief spawn-flood cap) — offer() refuses atomically when full,
      *  so there is no separate counter to fall out of sync with the queue. */
-    private final LinkedBlockingQueue<Entity> deferredSpawns =
+    private record PendingEntitySpawn(ServerLevel destination, Entity entity) {}
+    private final LinkedBlockingQueue<PendingEntitySpawn> deferredSpawns =
             new LinkedBlockingQueue<>(NestworldTuning.DEFERRED_SPAWN_QUEUE_CAP);
 
     /** Entity-tracking removals queued by region threads (off-main discard, e.g.
@@ -120,9 +121,9 @@ public final class NestworldDimensionRegion {
     private static final boolean TIMING_LOG =
             !"false".equalsIgnoreCase(System.getProperty("nestworld.timingLog", "true"));
     private static final int TIMING_LOG_INTERVAL = 200;
-    private final long[] phaseNanos = new long[6];
+    private final long[] phaseNanos = new long[NESTWORLD_PHASE_COUNT];
     private int timedTicks = 0;
-    private final long[] phaseNanosCumulative = new long[6];
+    private final long[] phaseNanosCumulative = new long[NESTWORLD_PHASE_COUNT];
     private long timedTicksCumulative = 0;
 
     // Self-test driven by env var NESTWORLD_AUTOSPLIT=<tick>: forces a split at
@@ -344,6 +345,123 @@ public final class NestworldDimensionRegion {
         return policy;
     }
 
+    // -----------------------------------------------------------------------
+    // BEPOLICY-001: MAIN-only cache of blockEntityPolicy() per ticker (see NestworldTuning.BE_POLICY_CACHE).
+    // An entry is reused only while (a) the ticker's CURRENT underlying BlockEntityType is the same object
+    // (RebindableTickingBlockEntityWrapper may rebind to another type at the same position), (b) the position is
+    // the same, (c) NestworldPins.bePolicyVersion() is unchanged and (d) the pins instance is the same. The entry holds the
+    // TYPE part only (BEPOLICY-002, 2026-11-30): position pins are applied live on every lookup and do not bump the version. The
+    // routing step (blockEntityRegionFor) is NOT cached: the grid can change on split/merge.
+    // -----------------------------------------------------------------------
+    private static final class BePolicyEntry {
+        Object typeKey;
+        long pos;
+        long version;
+        int policy;
+        int seenPhase;
+    }
+
+    private final it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap<net.minecraft.world.level.block.entity.TickingBlockEntity, BePolicyEntry>
+            bePolicyCache = new it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap<>();
+    private NestworldPins bePolicyCachePins;
+    private int bePolicyPhase;
+    private long bePolicyVerifyCounter;
+    /** Set when verify found a mismatch: the cache stays off for the rest of the run (all dimensions). */
+    static volatile boolean bePolicyCacheDisabled;
+    static final java.util.concurrent.atomic.AtomicLong BE_POLICY_HITS = new java.util.concurrent.atomic.AtomicLong();
+    static final java.util.concurrent.atomic.AtomicLong BE_POLICY_MISSES = new java.util.concurrent.atomic.AtomicLong();
+    static final java.util.concurrent.atomic.AtomicLong BE_POLICY_VERIFIED = new java.util.concurrent.atomic.AtomicLong();
+    static final java.util.concurrent.atomic.AtomicLong BE_POLICY_MISMATCHES = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Same result as {@code blockEntityPolicy(pins, ticker.getType(), ticker.getPos())}; MAIN thread only. */
+    private int cachedBlockEntityPolicy(NestworldPins pins,
+                                        net.minecraft.world.level.block.entity.TickingBlockEntity ticker, BlockPos pos) {
+        Object typeKey;
+        if (!NestworldTuning.BE_POLICY_CACHE || bePolicyCacheDisabled || (typeKey = ticker.nestworldTypeKey()) == null) {
+            return blockEntityPolicy(pins, ticker.getType(), pos);
+        }
+        if (pins != bePolicyCachePins) {
+            bePolicyCache.clear();
+            bePolicyCachePins = pins;
+        }
+        long posLong = pos.asLong();
+        BePolicyEntry e = bePolicyCache.get(ticker);
+        long version = pins.bePolicyVersion();   // sampled BEFORE any recompute (writers bump after mutating)
+        if (e != null && e.typeKey == typeKey && e.pos == posLong && e.version == version) {
+            e.seenPhase = bePolicyPhase;
+            BE_POLICY_HITS.incrementAndGet();
+            int cached = withPositionPin(pins, e.policy, posLong);   // BEPOLICY-002: entry = type part, position pins live
+            if (NestworldTuning.BE_POLICY_CACHE_VERIFY > 0 && ++bePolicyVerifyCounter % NestworldTuning.BE_POLICY_CACHE_VERIFY == 0) {
+                String typeId = ticker.getType();
+                int stock = blockEntityPolicy(pins, typeId, pos);
+                BE_POLICY_VERIFIED.incrementAndGet();
+                if (stock != cached) {
+                    BE_POLICY_MISMATCHES.incrementAndGet();
+                    bePolicyCacheDisabled = true;
+                    LOGGER.error("BEPOLICY-001 verify MISMATCH in {} at {} type {}: cached policy {} (version {}) != stock {} "
+                                    + "(version now {}) -- policy cache DISABLED for this run",
+                            key.location(), pos, typeId, e.policy, e.version, stock, pins.bePolicyVersion());
+                    return stock;
+                }
+            }
+            return cached;
+        }
+        BE_POLICY_MISSES.incrementAndGet();
+        int policy = blockEntityTypePolicy(pins, ticker.getType());     // BEPOLICY-002: cache the type part only
+        if (e == null) {
+            e = new BePolicyEntry();
+            bePolicyCache.put(ticker, e);
+        }
+        e.typeKey = typeKey;
+        e.pos = posLong;
+        e.version = version;
+        e.policy = policy;
+        e.seenPhase = bePolicyPhase;
+        return withPositionPin(pins, policy, posLong);
+    }
+
+    /** BEPOLICY-002: {@link #blockEntityPolicy} = type part + position pins (CORE-PINZONE-001), position read live. Position
+     *  pin churn (AE2 neighbour affinity on chunk load/unload) no longer invalidates the whole per-ticker cache. */
+    private int withPositionPin(NestworldPins pins, int typePolicy, long posLong) {
+        if (typePolicy != BE_POLICY_PINNED && !pins.isBePositionPinEmpty() && pins.isBePositionPinned(key, posLong)) {
+            return BE_POLICY_PINNED;
+        }
+        return typePolicy;
+    }
+
+    /** BEPOLICY-001: BlockEntityType identity -> getType() string, for TickAttribution only (any thread). The id of a
+     *  registered type never changes; tickers without a type key fall back to getType(). */
+    private static final java.util.concurrent.ConcurrentHashMap<Object, String> BE_TYPE_IDS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String beTypeIdForAttribution(net.minecraft.world.level.block.entity.TickingBlockEntity ticker) {
+        Object typeKey = NestworldTuning.BE_POLICY_CACHE ? ticker.nestworldTypeKey() : null;
+        if (typeKey == null) return ticker.getType();
+        String id = BE_TYPE_IDS.get(typeKey);
+        if (id == null) {
+            id = ticker.getType();
+            BE_TYPE_IDS.putIfAbsent(typeKey, id);
+        }
+        return id;
+    }
+
+    /** Called once per BE phase (MAIN): drops entries for tickers that were not due in the previous phase. */
+    private void bePolicyCacheNextPhase() {
+        int phase = ++bePolicyPhase;
+        if ((phase & 127) == 0 && !bePolicyCache.isEmpty()) {
+            int keepFrom = phase - 1;
+            bePolicyCache.values().removeIf(en -> en.seenPhase < keepFrom);
+        }
+    }
+
+    /** One-line status for /nestworld (BEPOLICY-001). */
+    static String bePolicyCacheStatus() {
+        return "bePolicyCache=" + (NestworldTuning.BE_POLICY_CACHE && !bePolicyCacheDisabled ? "on" : "off")
+                + (bePolicyCacheDisabled ? "(disabled by verify mismatch)" : "")
+                + " hits=" + BE_POLICY_HITS.get() + " misses=" + BE_POLICY_MISSES.get()
+                + " verified=" + BE_POLICY_VERIFIED.get() + " mismatches=" + BE_POLICY_MISMATCHES.get()
+                + " verifyEvery=" + NestworldTuning.BE_POLICY_CACHE_VERIFY;
+    }
+
     /** The region whose thread executes block-entity work of {@code policy} at chunk (cx,cz), or
      *  null for the main thread: pinned → main; cascade-safe → its grid region (band included);
      *  otherwise the region whose interior contains the chunk; border band / no region → main. */
@@ -416,16 +534,28 @@ public final class NestworldDimensionRegion {
     }
 
     boolean queueEntitySpawn(Entity e) {
-        return deferredSpawns.offer(e);
+        if (e.level() != level) return false;
+        return deferredSpawns.offer(new PendingEntitySpawn(level, e));
     }
 
     private void drainDeferredSpawns() {
         long deadlineNanos = System.nanoTime() + NestworldTuning.DEFERRED_SPAWN_BUDGET_NANOS;
-        Entity e;
+        PendingEntitySpawn pending;
         int nestworldProcessed = 0;
-        while ((e = deferredSpawns.poll()) != null) {
+        while ((pending = deferredSpawns.poll()) != null) {
+            Entity e = pending.entity();
             try {
-                level.addFreshEntity(e);
+                // Preserve the exact destination, even if dimension keys are changed by a
+                // simulation. If an entity legitimately moved while queued, use its current
+                // server world rather than registering it in two different worlds.
+                ServerLevel destination = pending.destination();
+                if (e.level() != destination) {
+                    if (!(e.level() instanceof ServerLevel current)) {
+                        throw new IllegalStateException("Queued server entity changed to a non-server world");
+                    }
+                    destination = current;
+                }
+                destination.addFreshEntity(e);
             } catch (Throwable t) {
                 LOGGER.warn("Deferred entity spawn failed: {}", t.toString());
             }
@@ -542,6 +672,9 @@ public final class NestworldDimensionRegion {
      *  cross-dimension pin table (passed in — not owned here, see the constructor javadoc). */
     private void tickBlockEntityList(NestworldPins pins,
                                       List<net.minecraft.world.level.block.entity.TickingBlockEntity> list) {
+        // MINING-STALL-001: attribution collected per list, published once per chunk/type (TickAttribution.BlockEntityBatch).
+        TickAttribution.BlockEntityBatch nestworldAttr = new TickAttribution.BlockEntityBatch(level.dimension().location().toString());
+        try {
         for (net.minecraft.world.level.block.entity.TickingBlockEntity ticker : list) {
             if (BE_TRACE_POS != null && BE_TRACE_POS.equals(ticker.getPos())) {
                 BlockPos pos = ticker.getPos();
@@ -570,14 +703,10 @@ public final class NestworldDimensionRegion {
                     BlockEntityDomainHandoff.tickOrRoute(level, ticker);
                 }
                 long nestworldTickAttrNanos = System.nanoTime() - nestworldTickAttrStart;
-                String nestworldBeType = ticker.getType();
-                int nestworldNsCut = nestworldBeType.indexOf(':');
-                TickAttribution.recordBlockEntityTick(
-                        nestworldNsCut < 0 ? nestworldBeType : nestworldBeType.substring(0, nestworldNsCut),
-                        nestworldTickAttrNanos);
                 BlockPos nestworldBePos = ticker.getPos();
-                TickAttribution.recordChunkCost(level.dimension().location().toString(),
-                        new net.minecraft.world.level.ChunkPos(nestworldBePos), nestworldTickAttrNanos, true);
+                nestworldAttr.add(beTypeIdForAttribution(ticker),
+                        net.minecraft.world.level.ChunkPos.asLong(nestworldBePos.getX() >> 4, nestworldBePos.getZ() >> 4),
+                        nestworldTickAttrNanos);
             } catch (Throwable err) {
                 if (pins.isAutoPinEnabled()) {
                     BlockPos p = ticker.getPos();
@@ -586,6 +715,9 @@ public final class NestworldDimensionRegion {
                 }
                 LOGGER.warn("Block entity tick failed at {}: {}", ticker.getPos(), err.toString());
             }
+        }
+        } finally {
+            nestworldAttr.flush();
         }
     }
 
@@ -596,11 +728,12 @@ public final class NestworldDimensionRegion {
                 new IdentityHashMap<>();
         List<net.minecraft.world.level.block.entity.TickingBlockEntity> mainBes = new ArrayList<>();
         boolean traced = false;
+        bePolicyCacheNextPhase();   // BEPOLICY-001
         for (net.minecraft.world.level.block.entity.TickingBlockEntity ticker : due) {
             BlockPos pos = ticker.getPos();
             if (BE_TRACE_POS != null && BE_TRACE_POS.equals(pos)) traced = true;
             int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
-            int policy = blockEntityPolicy(pins, ticker.getType(), pos);
+            int policy = cachedBlockEntityPolicy(pins, ticker, pos);   // BEPOLICY-001
             if (policy != BE_POLICY_NORMAL) {
                 blockTickHeat.record(cx, cz);
             } else {
@@ -933,11 +1066,17 @@ public final class NestworldDimensionRegion {
     // Per-tick entry point
     // -----------------------------------------------------------------------
 
+    // TICKPHASE-SPLIT-001 (2026-11-30): "entityXfer" used to time t2..t3, which also contained the MAIN player tick,
+    // pinned entities on MAIN and predictive generation. It now covers checkAndReassign only; the other three are
+    // separate phases APPENDED after the original six (indices 0-5 and their names unchanged for parsers).
     private static final String[] NESTWORLD_PHASE_NAMES =
-            {"vanilla(+3-pool-phases)", "signals", "entityXfer", "regionPool(entity)", "ghostZones+tracker", "splitMerge"};
+            {"vanilla(+3-pool-phases)", "signals", "entityXfer", "regionPool(entity)", "ghostZones+tracker", "splitMerge",
+             "playerTick", "pinnedEntities", "predictiveGen"};
+    private static final int NESTWORLD_PHASE_COUNT = 9;
 
-    private void nestworldLogSpike(long tickWallNanos, long t0, long t1, long t2, long t3, long t4, long t5, long t6) {
-        long[] phaseNs = {t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4, t6 - t5};
+    private void nestworldLogSpike(long tickWallNanos, long t0, long t1, long t2, long t2x, long t2p, long t2q, long t3,
+            long t4, long t5, long t6) {
+        long[] phaseNs = {t1 - t0, t2 - t1, t2x - t2, t4 - t3, t5 - t4, t6 - t5, t2p - t2x, t2q - t2p, t3 - t2q};
         int dominant = 0;
         for (int i = 1; i < phaseNs.length; i++) if (phaseNs[i] > phaseNs[dominant]) dominant = i;
         double tickWallMs = tickWallNanos / 1e6;
@@ -948,11 +1087,18 @@ public final class NestworldDimensionRegion {
         String line = String.format("[%s] %s  tick_wall=%.1fms  dominant=%s(%.1fms,%.0f%%)  regions=%d",
                 key.location(), stamp, tickWallMs, NESTWORLD_PHASE_NAMES[dominant], dominantMs, dominantPct,
                 grid.getAllRegions().size());
-        if (dominant == 0) {
+        // MINING-STALL-001: ServerLevel records these sub-phases for the OVERWORLD only (see its patch); printing
+        // them on another dimension's spike attributed the overworld's last tick to that dimension.
+        if (dominant == 0 && key == net.minecraft.world.level.Level.OVERWORLD) {
             long[] sub = ServerLevel.nestworldLastSubphaseNanos;
             line += String.format("  [preChunkSource=%.1fms chunkSource=%.1fms blockEvents=%.1fms entitiesAndBE=%.1fms entityMgmt=%.1fms]",
                     sub[0] / 1e6, sub[1] / 1e6, sub[2] / 1e6, sub[3] / 1e6, sub[4] / 1e6);
         }
+        // TICKPHASE-SPLIT-001: full per-phase breakdown, appended (existing prefix unchanged for grep/cut parsers).
+        line += String.format("  phases[vanilla=%.1f signals=%.1f entityXfer=%.1f playerTick=%.1f pinnedEntities=%.1f"
+                        + " predictiveGen=%.1f regionPool=%.1f ghostZones=%.1f splitMerge=%.1f]",
+                phaseNs[0] / 1e6, phaseNs[1] / 1e6, phaseNs[2] / 1e6, phaseNs[6] / 1e6, phaseNs[7] / 1e6,
+                phaseNs[8] / 1e6, phaseNs[3] / 1e6, phaseNs[4] / 1e6, phaseNs[5] / 1e6);
         LOGGER.warn("NestWorld tick spike: {}", line);
         try {
             java.nio.file.Files.writeString(java.nio.file.Path.of("spark-spikes.txt"),
@@ -996,7 +1142,7 @@ public final class NestworldDimensionRegion {
         double totalMs = 0;
         for (long v : phaseNanosCumulative) totalMs += v / 1e6;
         java.util.List<TickPhaseEntry> out = new java.util.ArrayList<>();
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < NESTWORLD_PHASE_COUNT; i++) {
             double avgMs = phaseNanosCumulative[i] / 1e6 / timedTicksCumulative;
             double pct = totalMs > 0 ? (phaseNanosCumulative[i] / 1e6) / totalMs * 100.0 : 0.0;
             out.add(new TickPhaseEntry(NESTWORLD_PHASE_NAMES[i], avgMs, pct));
@@ -1015,7 +1161,7 @@ public final class NestworldDimensionRegion {
         StringBuilder sb = new StringBuilder(String.format(
                 "NW tick phases [%s] (cumulative since boot, %,d ticks, avg tick_wall=%.3fms):%n",
                 key.location(), timedTicksCumulative, totalMs / n));
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < NESTWORLD_PHASE_COUNT; i++) {
             double avgMs = phaseNanosCumulative[i] / 1e6 / n;
             double pct = totalMs > 0 ? (phaseNanosCumulative[i] / 1e6) / totalMs * 100.0 : 0.0;
             sb.append(String.format("  %-24s avg=%.4fms (%.1f%%)%n", NESTWORLD_PHASE_NAMES[i], avgMs, pct));
@@ -1076,6 +1222,7 @@ public final class NestworldDimensionRegion {
 
         // 3. Reassign entities that moved between regions
         entityTransfer.checkAndReassign();
+        long t2x = System.nanoTime();   // TICKPHASE-SPLIT-001: end of entityXfer proper
 
         // 3b. Tick players on the main thread — their state is shared with the
         // network thread, so region-thread ticking races on position and causes
@@ -1134,8 +1281,10 @@ public final class NestworldDimensionRegion {
         if (playerTickBuckets != null) {
             pool.runWorkRound(playerTickBuckets, RegionPhase.PLAYER_TICK_EXPERIMENT);
         }
+        long t2p = System.nanoTime();   // TICKPHASE-SPLIT-001: end of playerTick
         // 3c. Tick pinned entity types on the main thread (mod-compat escape hatch).
         if (!pins.isEmpty()) tickPinnedEntitiesOnMain(pins);
+        long t2q = System.nanoTime();   // TICKPHASE-SPLIT-001: end of pinnedEntities
 
         // 3d. Predictive frontier: request generation of chunks ahead of moving players.
         predictiveGen.tick(level);
@@ -1183,16 +1332,22 @@ public final class NestworldDimensionRegion {
 
         phaseNanos[0] += t1 - t0;
         phaseNanos[1] += t2 - t1;
-        phaseNanos[2] += t3 - t2;
+        phaseNanos[2] += t2x - t2;
         phaseNanos[3] += t4 - t3;
         phaseNanos[4] += t5 - t4;
         phaseNanos[5] += t6 - t5;
+        phaseNanos[6] += t2p - t2x;
+        phaseNanos[7] += t2q - t2p;
+        phaseNanos[8] += t3 - t2q;
         phaseNanosCumulative[0] += t1 - t0;
         phaseNanosCumulative[1] += t2 - t1;
-        phaseNanosCumulative[2] += t3 - t2;
+        phaseNanosCumulative[2] += t2x - t2;
         phaseNanosCumulative[3] += t4 - t3;
         phaseNanosCumulative[4] += t5 - t4;
         phaseNanosCumulative[5] += t6 - t5;
+        phaseNanosCumulative[6] += t2p - t2x;
+        phaseNanosCumulative[7] += t2q - t2p;
+        phaseNanosCumulative[8] += t3 - t2q;
         timedTicksCumulative++;
 
         // 2026-09-03 live redstone-desync investigation: every-tick (not averaged) block-state
@@ -1205,14 +1360,18 @@ public final class NestworldDimensionRegion {
         }
         if (++timedTicks >= TIMING_LOG_INTERVAL) {
             if (TIMING_LOG) {
-                LOGGER.info("[{}] Tick phases avg ms over {} ticks: vanilla={} signals={} entityXfer={} regionPool={} ghostZones={} splitMerge={}",
+                LOGGER.info("[{}] Tick phases avg ms over {} ticks: vanilla={} signals={} entityXfer={} regionPool={} ghostZones={} splitMerge={}"
+                                + " playerTick={} pinnedEntities={} predictiveGen={}",
                         key.location(), timedTicks,
                         String.format("%.2f", phaseNanos[0] / 1e6 / timedTicks),
                         String.format("%.2f", phaseNanos[1] / 1e6 / timedTicks),
                         String.format("%.2f", phaseNanos[2] / 1e6 / timedTicks),
                         String.format("%.2f", phaseNanos[3] / 1e6 / timedTicks),
                         String.format("%.2f", phaseNanos[4] / 1e6 / timedTicks),
-                        String.format("%.2f", phaseNanos[5] / 1e6 / timedTicks));
+                        String.format("%.2f", phaseNanos[5] / 1e6 / timedTicks),
+                        String.format("%.2f", phaseNanos[6] / 1e6 / timedTicks),
+                        String.format("%.2f", phaseNanos[7] / 1e6 / timedTicks),
+                        String.format("%.2f", phaseNanos[8] / 1e6 / timedTicks));
             }
             java.util.Arrays.fill(phaseNanos, 0L);
             timedTicks = 0;
@@ -1237,7 +1396,7 @@ public final class NestworldDimensionRegion {
 
         if (NestworldTuning.SPIKE_LOG_THRESHOLD_NANOS > 0
                 && nestworldTickWallNanos >= NestworldTuning.SPIKE_LOG_THRESHOLD_NANOS) {
-            nestworldLogSpike(nestworldTickWallNanos, t0, t1, t2, t3, t4, t5, t6);
+            nestworldLogSpike(nestworldTickWallNanos, t0, t1, t2, t2x, t2p, t2q, t3, t4, t5, t6);
         }
     }
 

@@ -126,6 +126,11 @@ public final class Ae2CompatibilityRegistry {
                 Tier.API_ONLY, SupportStatus.UNKNOWN, "manifest (Airis)");
         addon("aeinfinity", "0.7.0", "dfd0dbfd615113e8f325d67ef652778e40b474171098eb024d35cfee5351e3cb",
                 Tier.CUSTOM_MACHINES, SupportStatus.UNKNOWN, "manifest (Airis)");
+        // AE2-COMPAT-DEVMODS-001 (dev islands, 2026-12-01): BYTECODE-SCREEN-1 clean + full diff against the audited build
+        addon("ae2_ftbquest_detector", "1.1-nestworld.1", "d3d4dd2c05134ababccb24d18e993b72a110f05b04af24f26cb387364f71abd0",
+                Tier.API_ONLY, SupportStatus.UNKNOWN, "manifest screen + diff vs 1.1-SNAPSHOT (DEVMODS-001)");
+        addon("aeinfinity", "0.9.9", "a02319c731c8dcf3ae284d6a8e9a19c99cf98b97876d2a84ec09761e32e036a4",
+                Tier.CUSTOM_MACHINES, SupportStatus.UNKNOWN, "manifest screen + diff vs 0.7.0 (DEVMODS-001)");
         addon("unae2addon", "1.0.0", "e3ebb9b6ca49fbdd7071302f50696e99d6c54e52a3b67f92f870de1b16441a41",
                 Tier.CUSTOM_MACHINES, SupportStatus.UNKNOWN, "manifest (Airis)");
         addon("extendedae_plus", "1.5.4.1", "9e7b1cf9eef9ca97c0c6c70aa456bd172cd18f2093e3149e2617e1f80ab05909",

@@ -331,6 +331,14 @@ final class GridOwnership {
         return k == null ? null : k.toString();
     }
 
+    /** MAIN (NetDiag): the cached participant verdict of this grid — "claimable", the refusal text, or null (not computed). */
+    static String verdictFor(Grid grid) {
+        Object[] c = CACHE.get(grid);
+        if (c == null) return null;
+        Participants p = (Participants) c[2];
+        return p.refusal() == null ? "claimable positions=" + p.size() : p.refusal();
+    }
+
     /** MAIN: drop the cached participant set (LATE-STORAGE-BUS: a target chunk became FULL again). */
     static void invalidate(Grid grid) { CACHE.remove(grid); }
 

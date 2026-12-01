@@ -114,7 +114,7 @@ public final class OwnedBlockCallbacks {
     /** Deliver a deferred BLOCK callback of an owned grid's host at the START of that grid's next phase (under P(G), before
      *  any device tick of the phase) instead of as an independent domain job that runs after the phase began. */
     public static final boolean QUEUE = Boolean.getBoolean("nestworld.compatAe2.blockCallbackQueue");
-    private record Pending(BlockEntity host, BlockPos pos, ServerLevel level, Runnable call, long[] atEmit, int emitTick) {}
+    private record Pending(BlockEntity host, BlockPos pos, ServerLevel level, Runnable call, long[] atEmit, int emitTick, String label, String producer) {}
     private static final Map<Grid, java.util.concurrent.ConcurrentLinkedQueue<Pending>> PENDING =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     static final LongAdder staleRemoved = new LongAdder(), staleLifecycle = new LongAdder();
@@ -124,8 +124,8 @@ public final class OwnedBlockCallbacks {
     static final LongAdder queued = new LongAdder(), drainedPhase = new LongAdder(), drainedMain = new LongAdder(),
             queuedStale = new LongAdder();
 
-    static void enqueue(Grid g, ServerLevel level, BlockPos pos, BlockEntity host, Runnable call, long[] atEmit) {
-        PENDING.computeIfAbsent(g, k -> new java.util.concurrent.ConcurrentLinkedQueue<>()).add(new Pending(host, pos, level, call, atEmit, nowTick()));
+    static void enqueue(Grid g, ServerLevel level, BlockPos pos, BlockEntity host, Runnable call, long[] atEmit, String label) {
+        PENDING.computeIfAbsent(g, k -> new java.util.concurrent.ConcurrentLinkedQueue<>()).add(new Pending(host, pos, level, call, atEmit, nowTick(), label, Thread.currentThread().getName()));
         queued.increment();
     }
 
@@ -137,9 +137,10 @@ public final class OwnedBlockCallbacks {
         for (Pending e; (e = q.poll()) != null; ) {
             // lifecycle only — never read the world here (an off-thread getBlockEntity can block on a chunk load while MAIN
             // waits for this domain: pH2-A 2026-12-01 hang). A replaced / unloaded host is marked removed by its own lifecycle.
-            if (e.host.isRemoved()) { queuedStale.increment(); staleRemoved.increment(); continue; }
-            if (e.host instanceof NwAeBlockEntity life && life.nw$removed()) { queuedStale.increment(); staleLifecycle.increment(); continue; }
             int lat = Math.max(0, nowTick() - e.emitTick);
+            if (e.host.isRemoved()) { queuedStale.increment(); staleRemoved.increment(); journal("STALE", e, lat); continue; }
+            if (e.host instanceof NwAeBlockEntity life && life.nw$removed()) { queuedStale.increment(); staleLifecycle.increment(); journal("STALE", e, lat); continue; }
+            journal(phaseStart ? "DRAINED_PHASE_START" : "DRAINED_MAIN", e, lat);
             synchronized (QLAT) { QLAT[Math.min(lat, QLAT.length - 1)]++; }
             if (lat > qMaxLat) qMaxLat = lat;
             long[] now = GridWorker.phaseState(g);
@@ -148,6 +149,11 @@ public final class OwnedBlockCallbacks {
             (phaseStart ? drainedPhase : drainedMain).increment();
             HostDomainCallbackDelivery.runMarkedPublic(e.call);
         }
+    }
+
+    /** AE2-NETDIAG-001 BLOCK_CALLBACK events for queue outcomes (delay = emit→drain in server ticks). */
+    private static void journal(String result, Pending e, int lat) {
+        DiagJournal.blockCallback("BLOCK", result, e.label, e.host, null, e.producer, null, lat);
     }
 
     /** MAIN, before a phase of a grid that is NOT owned any more: take P(G) and drain (never left behind). */
@@ -162,6 +168,11 @@ public final class OwnedBlockCallbacks {
     }
 
     static String latStr() { long[] l; synchronized (QLAT) { l = QLAT.clone(); } return java.util.Arrays.toString(l); }
+
+    static int pendingFor(Grid g) {
+        var q = PENDING.get(g);
+        return q == null ? 0 : q.size();
+    }
 
     static int pendingTotal() {
         int n = 0;

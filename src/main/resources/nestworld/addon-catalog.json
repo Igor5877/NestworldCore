@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "issued": "2026-11-17T09:00:00Z",
+  "expires": "2027-11-17T00:00:00Z",
+  "addons": [
+    {
+      "addonModId": "nestworld_compat_ae2",
+      "name": "NestWorld Compat: AE2",
+      "side": "server",
+      "kind": "PERFORMANCE",
+      "forModId": "ae2",
+      "forModName": "Applied Energistics 2",
+      "reasonUk": "AE2 менше навантажує основний потік (індекс скринь Sophisticated, кеші мережі, MM-кеш рецептів); без аддона ядро тримає AE2 на основному потоці — безпечно, але повільніше",
+      "reasonEn": "AE2 puts less load on the main thread (Sophisticated chest index, grid caches, MM recipe cache); without it the Core keeps AE2 on the main thread — safe but slower",
+      "links": { "github": "https://github.com/Igor5877/NestworldCore/tree/claude/nestworld-hybrid-arch-invq4h/compat/nestworld-compat-ae2" },
+      "versions": [
+        { "version": "0.9.1", "minCoreApi": 1, "forModRange": "[15.4.10,15.4.11]" }
+      ]
+    },
+    {
+      "addonModId": "nestworld_compat_mm",
+      "name": "NestWorld Compat: MasterfulMachinery",
+      "side": "server",
+      "kind": "PERFORMANCE",
+      "forModId": "mm",
+      "forModName": "MasterfulMachinery",
+      "reasonUk": "контролер MM разом із портами виконується як одна група поза основним потоком",
+      "reasonEn": "the MM controller and its ports run as one group off the main thread",
+      "links": { "github": "https://github.com/Igor5877/NestworldCore/tree/claude/nestworld-hybrid-arch-invq4h/compat/nestworld-compat-mm" },
+      "versions": [
+        { "version": "0.2.0", "minCoreApi": 1, "forModRange": "*" }
+      ]
+    },
+    {
+      "addonModId": "nestworld_compat_mekanism",
+      "name": "NestWorld Compat: Mekanism",
+      "side": "server",
+      "kind": "SAFETY",
+      "forModId": "mekanism",
+      "forModName": "Mekanism",
+      "reasonUk": "прибирає гонку реєстру Mekanism на багатопотоковому ядрі",
+      "reasonEn": "removes the Mekanism registry race on the multithreaded Core",
+      "links": { "github": "https://github.com/Igor5877/NestworldCore/tree/claude/nestworld-hybrid-arch-invq4h/compat/nestworld-compat-mekanism" },
+      "versions": [
+        { "version": "0.1.1", "minCoreApi": 1, "forModRange": "[10.4.16]" }
+      ]
+    }
+  ]
+}
