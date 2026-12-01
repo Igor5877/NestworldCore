@@ -171,6 +171,14 @@ public class BoundaryManager {
         final boolean interestFull = interestOn && interestFullBandNow();
         final boolean interestVerify = interestOn && !interestFull && VERIFY_EVERY > 0 && syncSeqNow % VERIFY_EVERY == 0;
         if (interestOn) interestCallStart(syncSeqNow);
+        interestOwners = null;
+        if (interestOn && !interestFull) {
+            interestOwners = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            for (Long k : interest.keySet()) {
+                WorldRegion r = grid.getRegionFor(BlockPos.of(k));
+                if (r != null) interestOwners.add(r);
+            }
+        }
         if (verifyThisCall) verifyCalls++;
         long nestworldStart = System.nanoTime();
         long nestworldNbtNanos = 0;
@@ -198,6 +206,14 @@ public class BoundaryManager {
             final boolean ownerSeeding = gsnap != null && !interestFull && interestOwnerSeeding(owner);
             final boolean filter = gsnap != null && !interestFull && !ownerSeeding;
             boolean droppedForTest = false;
+            // GHOSTZONES-INTEREST-001: a free-running owner that published no tag last time and has no interest position
+            // in its bounds keeps its snapshot without the timed lock wait -- exactly the original lock-miss result. A
+            // read in its band registers a position, and the next sync takes the lock and publishes it.
+            if (filter && !interestVerify && owner.isFreeRunning() && interestOwners != null && !interestOwners.contains(owner)
+                    && owner.nestworldGetGhostSnapshot() instanceof GhostSnapshot prevG && prevG.isEmpty() && !prevG.full) {
+                interestLockSkips++;
+                continue;
+            }
             // GHOSTZONES-COST-001: a free-running owner whose published snapshot is empty and whose border-band
             // chunks hold no block entity keeps its empty snapshot without the timed lock wait (see skipEmptyBand).
             boolean verifySkip = false;
@@ -428,7 +444,8 @@ public class BoundaryManager {
     }
 
     private final java.util.Map<WorldRegion, Long> interestOwnerFirstSeen = new java.util.IdentityHashMap<>();
-    private long interestOwnerSeedSyncs;
+    private long interestOwnerSeedSyncs, interestLockSkips;
+    private java.util.Set<WorldRegion> interestOwners;
 
     /** A region created less than SEED seconds ago (split / merge child, restored layout) publishes its full band. */
     private boolean interestOwnerSeeding(WorldRegion owner) {
@@ -577,13 +594,13 @@ public class BoundaryManager {
         if (!INTEREST_FLAG) return "interest=off (-Dnestworld.ghostZonesInterest=false)";
         long calls = interestCallsFiltered + interestCallsFull;
         return String.format(java.util.Locale.ROOT,
-                "interest=%s%s set=%,d (max %,d, retain %ds, slab %d block(s), seed %ds%s) syncs filtered/full=%,d/%,d ownerSeedSyncs=%,d"
+                "interest=%s%s set=%,d (max %,d, retain %ds, slab %d block(s), seed %ds%s) syncs filtered/full=%,d/%,d ownerSeedSyncs=%,d lockSkips=%,d"
                         + " saved/skipped per sync=%.1f/%.1f last=%,d/%,d evicted=%,d | reads=%,d firstReads=%,d resolvedLate=%,d"
                         + " (after seed %,d) staleErrors=%d | verify every=%d runs=%,d entries=%,d exposure=%,d mismatches=%,d%s",
                 interestActive ? "ACTIVE" : "DISABLED", interestDisabledReason == null ? "" : " (" + interestDisabledReason + ")",
                 interest.size(), INTEREST_MAX, INTEREST_RETAIN_NANOS / 1_000_000_000L, INTEREST_SLAB_BLOCKS,
                 INTEREST_SEED_NANOS / 1_000_000_000L, System.nanoTime() < interestSeedUntilNanos ? " ACTIVE" : "",
-                interestCallsFiltered, interestCallsFull, interestOwnerSeedSyncs,
+                interestCallsFiltered, interestCallsFull, interestOwnerSeedSyncs, interestLockSkips,
                 calls == 0 ? 0.0 : (double) interestSavedTotal / Math.max(1, interestCallsFiltered),
                 calls == 0 ? 0.0 : (double) interestSkippedTotal / Math.max(1, interestCallsFiltered),
                 interestSavedThisCall, interestSkippedThisCall, interestEvicted, interestReads.sum(), interestFirstReads.sum(),
