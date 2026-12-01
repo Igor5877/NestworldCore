@@ -355,6 +355,7 @@ public class BoundaryManager {
         volatile long lastReadNanos;
         volatile boolean missPending;
         volatile String missReader;
+        volatile String missStack;
         volatile long missAtNanos;
 
         Interest(long addedSeq, long now) {
@@ -375,6 +376,21 @@ public class BoundaryManager {
             interestVerifyExposure;
     private final java.util.concurrent.atomic.AtomicLong interestStaleErrors = new java.util.concurrent.atomic.AtomicLong();
     private int interestMissLogs;
+    private final java.util.concurrent.atomic.AtomicInteger interestStacksCaptured = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Diagnostic for the first first-reads: which consumer code reads across the border (top non-Core frames). */
+    private static String readerStack() {
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (StackTraceElement f : new Throwable().getStackTrace()) {
+            String c = f.getClassName();
+            if (c.startsWith("net.nestworld.region.BoundaryManager") || c.startsWith("net.nestworld.region.RegionChunkView")
+                    || c.startsWith("java.")) continue;
+            sb.append(n == 0 ? "" : " <- ").append(c.substring(c.lastIndexOf('.') + 1)).append('.').append(f.getMethodName());
+            if (++n >= 8) break;
+        }
+        return sb.toString();
+    }
 
     /** MAIN, start of a sync: layout-change seeding, retention eviction, per-call counters. */
     private void interestCallStart(long seq) {
@@ -453,6 +469,7 @@ public class BoundaryManager {
             }
             if (!in.missPending) {
                 in.missReader = Thread.currentThread().getName();
+                if (interestStacksCaptured.getAndIncrement() < 20) in.missStack = readerStack();
                 in.missAtNanos = now;
                 in.missPending = true;
             }
@@ -467,9 +484,9 @@ public class BoundaryManager {
         if (afterSeed) interestMissesAfterSeed++;
         if (interestMissLogs < 50) {
             interestMissLogs++;
-            LOGGER.info("GHOSTZONES-INTEREST-001 first read served one sync late: {} pos {} owner #{} reader {}{} ({} so far)",
+            LOGGER.info("GHOSTZONES-INTEREST-001 first read served one sync late: {} pos {} owner #{} reader {}{} ({} so far){}",
                     typeId(be), BlockPos.of(key), owner.getId(), in.missReader, afterSeed ? "" : " (seed phase)",
-                    interestMissesResolved);
+                    interestMissesResolved, in.missStack == null ? "" : " stack: " + in.missStack);
         }
     }
 
