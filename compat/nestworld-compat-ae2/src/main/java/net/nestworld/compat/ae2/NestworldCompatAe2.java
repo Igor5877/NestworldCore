@@ -35,6 +35,13 @@ public final class NestworldCompatAe2 {
             MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.entity.player.PlayerContainerEvent.Open e) ->
                     net.nestworld.compat.ae2.glue.DiagJournal.menuOpened(e.getEntity(), e.getContainer()));
         }
+        // AE2-DEGRADED-SELFPIN-001: manifest not eligible ⇒ the addon itself keeps AE2 pinned to MAIN for this run
+        if (Ae2CompatMixinPlugin.isActive() && net.nestworld.compat.ae2.glue.DegradedSelfPin.ENABLED) {
+            MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStartedEvent e) ->
+                    net.nestworld.compat.ae2.glue.DegradedSelfPin.onServerStarted());
+            MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStoppingEvent e) ->
+                    net.nestworld.compat.ae2.glue.DegradedSelfPin.onServerStopping());
+        }
         if (net.nestworld.compat.ae2.glue.BusTransit.FLAG) {
             // WP3-B commit scheduler: after AE2's TickHandler (server END) → LOWEST
             MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST, false,

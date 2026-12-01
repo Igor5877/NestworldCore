@@ -154,7 +154,12 @@ public final class NetDiag {
     private static void body(MinecraftServer server, CompoundTag args, CompoundTag out, CompoundTag threads, ListTag verdict) {
         CompoundTag addon = out.getCompound("addon");
         boolean pinned = addon.getByte("ae2Pinned") != 0;
-        if ("DEGRADED".equals(addon.getString("kernelMode")) && !pinned) verdict.add(v("KERNEL_DEGRADED_AND_AE2_NOT_PINNED"));
+        if (addon.getByte("selfPinned") != 0) {
+            verdict.add(v("AE2_SELF_PINNED_DEGRADED " + addon.getList("selfPinnedNamespaces", Tag.TAG_STRING).size()
+                    + " namespaces (manifest not eligible: the addon keeps the AE2 ecosystem on the main thread for this run)"));
+        } else if ("DEGRADED".equals(addon.getString("kernelMode")) && !pinned) {
+            verdict.add(v("KERNEL_DEGRADED_AND_AE2_NOT_PINNED"));
+        }
         if ("NOT_ELIGIBLE".equals(addon.getString("manifest"))) {
             verdict.add(v("MANIFEST_NOT_ELIGIBLE " + addon.getList("mismatches", Tag.TAG_COMPOUND).size() + " mismatch(es)"));
         }
@@ -447,7 +452,7 @@ public final class NetDiag {
                             verdict.add(v("FORMATION_PLANE_NOT_PLACING " + posStr(hostBe(ow)) + " " + ((AEBasePart) ow).getSide()
                                     + ": last result " + fd.nw$diagLastResult() + " (" + fd.nw$diagLastReason() + "), "
                                     + fd.nw$diagNotPlaced() + " attempts in a row placed nothing"));
-                        } else if (Boolean.TRUE.equals(blocked)) {
+                        } else if (Boolean.TRUE.equals(blocked) && fd.nw$diagNotPlaced() > 0) {   // blocked right after a placement is normal
                             verdict.add(v("FORMATION_PLANE_BLOCKED " + posStr(hostBe(ow)) + " " + ((AEBasePart) ow).getSide()
                                     + ": placement strategy blocked flag set (cleared only by a neighbour update of the target)"));
                         }
@@ -657,6 +662,17 @@ public final class NetDiag {
         a.put("flags", flags);
         a.putByte("gridWorkerIngress", (byte) (GridWorker.ingressActive() ? 1 : 0));
         pins(a);
+        // AE2-DEGRADED-SELFPIN-001
+        a.putByte("selfPinned", (byte) (DegradedSelfPin.active() ? 1 : 0));
+        if (DegradedSelfPin.active()) {
+            ListTag sp = new ListTag();
+            for (String ns : DegradedSelfPin.pinned) if (sp.size() < 64) sp.add(StringTag.valueOf(ns));
+            a.put("selfPinnedNamespaces", sp);
+            a.putString("selfPinApi", String.valueOf(DegradedSelfPin.api));
+            a.putByte("selfPinPersisted", (byte) (DegradedSelfPin.persisted ? 1 : 0));
+        } else if (!Ae2Compat.manifestEligible && !DegradedSelfPin.ENABLED) {
+            a.putString("selfPinApi", "disabled(-Dnestworld.compatAe2.degradedSelfPin=false)");
+        }
         return a;
     }
 
