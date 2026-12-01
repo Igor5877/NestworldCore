@@ -44,6 +44,59 @@ public final class NestworldShutdownWatchdog {
         arm(reason, logger, DEFAULT_DELAY_MS);
     }
 
+    /** STOP-SAVE-001 item 2: halt only when the save is not making progress (see {@link #armProgressAware}). */
+    public static final boolean PROGRESS_AWARE =
+            !"false".equalsIgnoreCase(System.getProperty("nestworld.shutdownWatchdogProgressAware", "true"));
+    /** Hard upper bound from arming, below the owner's systemd stop timeout (240 s). */
+    static final long HARD_LIMIT_MS = Long.getLong("nestworld.shutdownWatchdogHardMs", 200_000L);
+    /** A chunk written within this window counts as "the save is still making progress". */
+    static final long PROGRESS_WINDOW_MS = Long.getLong("nestworld.shutdownWatchdogProgressWindowMs", 15_000L);
+
+    /**
+     * STOP-SAVE-001 item 2: armed when the graceful stop begins (before the pre-stop save and the stopping handlers).
+     * After the usual {@link #DEFAULT_DELAY_MS} it halts — unless chunks were written within the last
+     * {@link #PROGRESS_WINDOW_MS} (a save is in progress), in which case it keeps waiting while progress continues, up
+     * to {@link #HARD_LIMIT_MS} after arming. A stuck save or handler (no chunk writes) and leaked non-daemon threads
+     * after a completed stop are halted at the usual delay, as before. With
+     * {@code -Dnestworld.shutdownWatchdogProgressAware=false} it is the old fixed-delay timer.
+     */
+    public static void armProgressAware(String reason, Logger logger) {
+        if (!PROGRESS_AWARE) {
+            arm(reason, logger, DEFAULT_DELAY_MS);
+            return;
+        }
+        final long armed = System.nanoTime();
+        Thread watchdog = new Thread(() -> {
+            try {
+                Thread.sleep(DEFAULT_DELAY_MS);
+                long extendedSince = 0;
+                while (true) {
+                    long now = System.nanoTime();
+                    long sinceArmMs = (now - armed) / 1_000_000L;
+                    long lastWrite = StopSave.lastChunkWriteNanos();
+                    boolean progressing = lastWrite != 0 && (now - lastWrite) / 1_000_000L < PROGRESS_WINDOW_MS;
+                    if (!progressing || sinceArmMs >= HARD_LIMIT_MS) {
+                        logger.error("NestWorld: JVM still alive {}ms after a {} attempt (save progressing={}, chunks written={},"
+                                + " hard limit {}ms) -- forcing exit", sinceArmMs, reason, progressing,
+                                StopSave.chunksWritten(), HARD_LIMIT_MS);
+                        Runtime.getRuntime().halt(1);
+                    }
+                    if (extendedSince == 0) {
+                        extendedSince = now;
+                        logger.warn("NestWorld: shutdown watchdog reached {}ms during a {} but the save is still writing chunks"
+                                + " ({} so far) -- extending while it progresses (hard limit {}ms)", sinceArmMs, reason,
+                                StopSave.chunksWritten(), HARD_LIMIT_MS);
+                    }
+                    Thread.sleep(1000L);
+                }
+            } catch (InterruptedException ignored) {
+                // never interrupted in practice; returning leaves the JVM to exit normally
+            }
+        }, "NestWorld-Shutdown-Forced-Exit-Watchdog[" + reason + "]");
+        watchdog.setDaemon(true);
+        watchdog.start();
+    }
+
     public static void arm(String reason, Logger logger, long delayMs) {
         Thread watchdog = new Thread(() -> {
             try {

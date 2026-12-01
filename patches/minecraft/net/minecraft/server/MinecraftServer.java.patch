@@ -127,10 +127,14 @@
              this.f_129754_.m_6182_("nextTickWait");
              this.f_129728_ = true;
              this.f_129727_ = Math.max(Util.m_137550_() + 50L, this.f_129726_);
-@@ -661,8 +_,36 @@
+@@ -661,8 +_,40 @@
              this.f_129717_ = true;
              JvmProfiler.f_185340_.m_183597_(this.f_129737_);
           }
++         // NestWorld STOP-SAVE-001 (2): the graceful-stop halt timer is armed HERE, before the pre-stop save and the
++         // stopping handlers (a hung handler is covered too), and is progress-aware: it never cuts a save that is still
++         // writing chunks (hard limit nestworld.shutdownWatchdogHardMs, default 200 s). Dedicated servers only (see below).
++         if (this.m_6982_()) net.nestworld.region.NestworldShutdownWatchdog.armProgressAware("graceful /stop", f_129750_);
 +         // NestWorld STOP-SAVE-001: save first (autosave path), before stopping handlers and region shutdown.
 +         net.nestworld.region.StopSave.onTickLoopExit(this);
 +         net.minecraftforge.server.ServerLifecycleHooks.handleServerStopping(this);
@@ -143,7 +147,7 @@
 +         // API-1B-CLOSURE: dedicated servers only. An integrated server stops while its client JVM
 +         // deliberately keeps running (quit to title, open another world); arming here halted the
 +         // whole client 90 s after leaving any single-player world (reproduced in a real client).
-+         if (this.m_6982_()) net.nestworld.region.NestworldShutdownWatchdog.arm("graceful /stop", f_129750_);
++         // (STOP-SAVE-001: the graceful-stop arm moved above the pre-stop save.)
        } catch (Throwable throwable1) {
           f_129750_.error("Encountered an unexpected exception", throwable1);
 +         if (this.m_6982_()) net.nestworld.region.NestworldShutdownWatchdog.arm("crash-driven shutdown", f_129750_);
