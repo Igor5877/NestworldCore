@@ -33,6 +33,24 @@ public abstract class GridMixin implements NwGrid {
     @Unique private final ReentrantLock nw$p = new ReentrantLock(true);
     @Unique private int nw$phaseDepth;
     @Unique private final GridStaging nw$staging = new GridStaging();
+    @Unique private volatile String nw$lastPhaseThread;
+    @Unique private volatile long nw$lastPhaseMillis;
+
+    @Override
+    public String nw$lastPhaseThread() {
+        return nw$lastPhaseThread;
+    }
+
+    @Override
+    public long nw$lastPhaseMillis() {
+        return nw$lastPhaseMillis;
+    }
+
+    @Override
+    public void nw$lastPhase(String thread, long millis) {
+        nw$lastPhaseThread = thread;
+        nw$lastPhaseMillis = millis;
+    }
 
     @Override
     public ReentrantLock nw$p() {

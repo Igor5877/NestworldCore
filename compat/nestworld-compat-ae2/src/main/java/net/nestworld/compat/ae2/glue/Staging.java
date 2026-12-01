@@ -90,6 +90,7 @@ public final class Staging {
         if (st.isEmpty()) return;
         if (g.getPivot() == null) {                                     // dead grid: nothing to apply to
             COUNTERS.droppedStaged.add(st.rebuilds.size() + st.watcherOps.size());
+            if (!st.rebuilds.isEmpty()) DiagJournal.remountDropped("dead_grid", g, null, st.rebuilds.size());   // observation
             st.rebuilds.clear();
             st.watcherOps.clear();
             return;
@@ -122,6 +123,13 @@ public final class Staging {
         COUNTERS.droppedStaged.increment();
     }
 
+    /** {@link #dropStale()} with the AE2-NETDIAG-001 journal observation (STORAGE_REMOUNT_DROPPED). */
+    public static void dropStale(Grid g, Object owner) {
+        COUNTERS.droppedStaged.increment();
+        Object o = owner instanceof appeng.api.networking.IGridNode n ? n.getOwner() : owner;
+        DiagJournal.remountDropped("node_left_grid", g, o, 1);
+    }
+
     /**
      * Review 1.4: the only tolerated failure is the proven stale case (AE2 throws IllegalArgumentException
      * from refresh*Provider when the node/provider is no longer part of the grid). Anything else may have
@@ -134,8 +142,10 @@ public final class Staging {
             it.replay().run();
         } catch (IllegalArgumentException gone) {
             COUNTERS.droppedStaged.increment();
+            DiagJournal.remountDropped("stale_replay", null, it.owner() instanceof appeng.api.networking.IGridNode n ? n.getOwner() : it.owner(), 1);
         } catch (RuntimeException e) {
             COUNTERS.stagingErrors.increment();
+            DiagJournal.remountDropped("drain_aborted:" + e.getClass().getSimpleName(), null, it.owner(), 1);
             Ae2Compat.LOG.error("[nestworld-compat-ae2] staged AE2 service mutation failed; switching to serialization", e);
             KERNEL.unaudited("staged AE2 service mutation failed: " + e);
             throw e;

@@ -71,6 +71,35 @@ public final class Ae2Kernel {
         return Mode.values()[mode.get()];
     }
 
+    // ------------------------------------------------------------------ AE2-NETDIAG-001 (observation only)
+
+    /** Reason of the first mode transition (the unaudited path / admission that left NORMAL); null while NORMAL. */
+    public volatile String modeReason;
+    /** Wall time (ms) and thread of the last mode transition; 0 / null while NORMAL. */
+    public volatile long modeSinceMillis;
+    public volatile String modeThread;
+    /** Observer of mode transitions ({@code from, to, reason}); never changes the transition. */
+    public volatile TransitionListener transitionListener;
+
+    @FunctionalInterface
+    public interface TransitionListener {
+        void transition(String from, String to, String reason);
+    }
+
+    private void noteMode(String from, String to, String reason) {
+        if (modeReason == null || "NORMAL".equals(from)) modeReason = reason;
+        modeSinceMillis = System.currentTimeMillis();
+        modeThread = Thread.currentThread().getName();
+        TransitionListener l = transitionListener;
+        if (l != null) {
+            try {
+                l.transition(from, to, reason);
+            } catch (Throwable ignored) {
+                // observation only
+            }
+        }
+    }
+
     /** Tests only. */
     public void setHook(Hook hook) {
         this.hook = hook;
@@ -306,7 +335,7 @@ public final class Ae2Kernel {
         (s.redirect != null ? s.redirect : s.deferred).add(a);   // FIFO position of its notifications
         s.own.add(a);
         pending.add(a);                                          // before publication (happens-before)
-        mode.compareAndSet(NORMAL, QUIESCING);
+        if (mode.compareAndSet(NORMAL, QUIESCING)) noteMode("NORMAL", "QUIESCING", diagnostic);
         point(Point.AFTER_PUBLISH);
     }
 
@@ -314,7 +343,7 @@ public final class Ae2Kernel {
     public UnauditedPathException unaudited(String what) {
         diagnostics.accept("AE2 unaudited path: " + what);
         metrics.unauditedPaths.increment();
-        mode.compareAndSet(NORMAL, QUIESCING);
+        if (mode.compareAndSet(NORMAL, QUIESCING)) noteMode("NORMAL", "QUIESCING", what);
         return new UnauditedPathException(what);
     }
 
@@ -475,6 +504,7 @@ public final class Ae2Kernel {
         point(Point.BEFORE_CAS);
         if (!mode.compareAndSet(QUIESCING, DEGRADED)) return;
         metrics.transitions.increment();
+        noteMode("QUIESCING", "DEGRADED", modeReason);
         point(Point.AFTER_CAS);
         g.lock();
         boolean savedDegraded = s.degraded;

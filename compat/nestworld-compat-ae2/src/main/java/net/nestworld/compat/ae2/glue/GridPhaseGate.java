@@ -79,6 +79,11 @@ public final class GridPhaseGate {
                 + " skipped=" + pYieldSkipped.sum() + " topologyPhaseActive=" + pTopologyPhaseActive.sum() + "}";
     }
 
+    /** AE2-NETDIAG-001: the thread running an outer phase of {@code g} right now, or null. */
+    static Thread phaseOwner(Grid g) {
+        return g == null ? null : PHASE_OWNER.get(g);
+    }
+
     public static boolean holds(Grid g) {
         return g != null && ((NwGrid) g).nw$p().isHeldByCurrentThread();
     }
@@ -104,7 +109,11 @@ public final class GridPhaseGate {
             }
             boolean outer = n.nw$phaseDepth() == 0;
             n.nw$phaseDepth(n.nw$phaseDepth() + 1);
-            if (outer) { PHASE_OWNER.put(g, Thread.currentThread()); LAST_ACQUIRE.get()[0] = System.nanoTime(); }
+            if (outer) {
+                PHASE_OWNER.put(g, Thread.currentThread());
+                LAST_ACQUIRE.get()[0] = System.nanoTime();
+                n.nw$lastPhase(Thread.currentThread().getName(), System.currentTimeMillis());   // AE2-NETDIAG-001 observation
+            }
             try {
                 if (drain) Staging.point("phase-active", g);
                 return body.get();

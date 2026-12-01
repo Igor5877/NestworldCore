@@ -109,6 +109,11 @@ public final class GridWorker {
         }
     }
 
+    /** AE2-NETDIAG-001: NetworkStorage insert/extract by non-owner threads take P(G) (worker ingress mixin active). */
+    static boolean ingressActive() {
+        return ENABLED && handle != null;
+    }
+
     public static boolean isWorkerThread() {
         Object h = handle;
         if (h == null || IS_DOMAIN == null) return false;

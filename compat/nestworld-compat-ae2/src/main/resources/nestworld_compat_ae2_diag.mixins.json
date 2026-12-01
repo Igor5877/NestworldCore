@@ -1,0 +1,24 @@
+{
+  "required": false,
+  "minVersion": "0.8.5",
+  "package": "net.nestworld.compat.ae2.diag.mixin",
+  "plugin": "net.nestworld.compat.ae2.glue.DiagMixinPlugin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "nestworld_compat_ae2.refmap.json",
+  "mixins": [
+    "StorageServiceDiagAccessor",
+    "ProviderStateDiagAccessor",
+    "NetworkStorageDiagAccessor",
+    "DriveDiagAccessor",
+    "ChestDiagAccessor",
+    "EnergyServiceDiagAccessor",
+    "DriveDiagMixin",
+    "ChestDiagMixin",
+    "ChestMonitorHandlerDiagMixin",
+    "DriveWatcherDiagMixin",
+    "StorageHelperDiagMixin",
+    "FormationPlaneDiagMixin"
+  ],
+  "injectors": { "defaultRequire": 0 },
+  "mixinextras": { "minVersion": "0.4.1" }
+}

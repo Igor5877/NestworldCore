@@ -12,4 +12,11 @@ public interface NwGrid {
     void nw$phaseDepth(int depth);
 
     GridStaging nw$staging();
+
+    /** AE2-NETDIAG-001 (observation only): name of the thread that last started an outer phase of this grid, and when (ms). */
+    String nw$lastPhaseThread();
+
+    long nw$lastPhaseMillis();
+
+    void nw$lastPhase(String thread, long millis);
 }
