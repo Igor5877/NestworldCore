@@ -127,10 +127,12 @@
              this.f_129754_.m_6182_("nextTickWait");
              this.f_129728_ = true;
              this.f_129727_ = Math.max(Util.m_137550_() + 50L, this.f_129726_);
-@@ -661,8 +_,34 @@
+@@ -661,8 +_,36 @@
              this.f_129717_ = true;
              JvmProfiler.f_185340_.m_183597_(this.f_129737_);
           }
++         // NestWorld STOP-SAVE-001: save first (autosave path), before stopping handlers and region shutdown.
++         net.nestworld.region.StopSave.onTickLoopExit(this);
 +         net.minecraftforge.server.ServerLifecycleHooks.handleServerStopping(this);
 +         net.minecraftforge.server.ServerLifecycleHooks.expectServerStopped(); // Forge: Has to come before MinecraftServer#onServerCrash to avoid race conditions
 +         // NestWorld: graceful /stop gets the SAME forced-exit guarantee as the crash path

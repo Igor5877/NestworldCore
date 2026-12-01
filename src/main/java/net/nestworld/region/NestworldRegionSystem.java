@@ -213,6 +213,7 @@ public class NestworldRegionSystem {
 
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
+        StopSave.testHangStoppingHandler();   // STOP-SAVE-001 test hook (no-op unless nestworld.test.hangStoppingHandler)
         // Capture the session's profile link to spark-history.txt before everything tears down.
         SparkBridge.writeHistoryOnShutdown(event.getServer());
         // API-1A.6: uninstall unconditionally on every stop -- VelocityBackendRegistry's own
