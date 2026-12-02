@@ -24,13 +24,26 @@ public final class LockWaits {
     public static final boolean ON = net.nestworld.compat.ae2.glue.RigTools.flag("ae2LockWaitLog");
     public static final boolean STALL = net.nestworld.compat.ae2.glue.RigTools.flag("stallDump");
     static final long LONG_NS = TimeUnit.MILLISECONDS.toNanos(100);
-    static final LongAdder contended = new LongAdder(), contendedInMekTx = new LongAdder(), longWaits = new LongAdder(), stalls = new LongAdder();
+    static final LongAdder contendedInMekNonMain = new LongAdder(), contendedInMekWhileWorkerParked = new LongAdder(), contended = new LongAdder(), contendedInMekTx = new LongAdder(), longWaits = new LongAdder(), stalls = new LongAdder();
     static volatile long maxWaitNs;
+    static final java.util.Map<String, LongAdder> PARKED_BY = new java.util.concurrent.ConcurrentHashMap<>();
+    static final java.util.List<String> PARKED_SAMPLES = new java.util.ArrayList<>();
 
     /** Non-MAIN blocking acquisition with logging. {@code holder} may be null. */
+    /** always on (contention slow path only): a non-MAIN, non-worker thread blocks on an AE2 lock while the worker is
+     *  parked in a synchronous MAIN call — one edge of the MAIN-blocked cycle class (§17). */
+    public static final LongAdder foreignWaitWhileParked = new LongAdder();
+
     public static void lock(ReentrantLock l, java.util.function.Supplier<Thread> holder, String site) {
-        if (!ON) { l.lock(); return; }
+        if (!ON) {
+            if (!l.tryLock()) {
+                if (MainService.workerParked && !GridWorker.isWorkerThread() && !Ae2Compat.onMainThread()) foreignWaitWhileParked.increment();
+                l.lock();
+            }
+            return;
+        }
         if (l.tryLock()) return;
+        if (MainService.workerParked && !GridWorker.isWorkerThread() && !Ae2Compat.onMainThread()) foreignWaitWhileParked.increment();
         contend();
         long t0 = System.nanoTime();
         try {
@@ -48,7 +61,16 @@ public final class LockWaits {
         contended.increment();
         boolean mek = StackWalker.getInstance().walk(s -> s.anyMatch(f -> f.getClassName().startsWith("mekanism.common.content.network")
                 || f.getClassName().contains("ForeignGuard") || f.getClassName().startsWith("mekanism.common.content.transporter")));
-        if (mek) contendedInMekTx.increment();
+        if (mek) { contendedInMekTx.increment(); if (!Ae2Compat.onMainThread()) contendedInMekNonMain.increment(); }
+        if (mek && MainService.workerParked) {
+            contendedInMekWhileWorkerParked.increment();
+            String w = StackWalker.getInstance().walk(st -> st.skip(1).limit(26)
+                    .map(f -> f.getClassName().replaceAll(".*\\.", "") + "." + f.getMethodName() + ":" + f.getLineNumber())
+                    .filter(n -> !n.contains("mixinextras") && !n.contains("$$Lambda")).collect(java.util.stream.Collectors.joining(" < ")));
+            String key = Thread.currentThread().getName().replaceAll("[0-9]+", "#") + " | " + w.replaceAll(":[0-9]+", "");
+            PARKED_BY.computeIfAbsent(key.length() > 400 ? key.substring(0, 400) : key, k -> new LongAdder()).increment();
+            synchronized (PARKED_SAMPLES) { if (PARKED_SAMPLES.size() < 4) PARKED_SAMPLES.add(Thread.currentThread().getName() + " " + w + " | parkedCall=" + MainService.parkedKey); }
+        }
     }
 
     public static void done(long t0) {
@@ -99,8 +121,16 @@ public final class LockWaits {
         t.start();
     }
 
+    static String parkedSamples() {
+        StringBuilder sb = new StringBuilder("{");
+        PARKED_BY.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue().sum(), x.getValue().sum())).limit(6)
+                .forEach(e -> sb.append(e.getValue().sum()).append(" × ").append(e.getKey()).append(" ;; "));
+        synchronized (PARKED_SAMPLES) { sb.append("} samples=").append(PARKED_SAMPLES); }
+        return sb.toString();
+    }
+
     public static String status() {
         return "ae2LockWaits{on=" + ON + " contended=" + contended.sum() + " contendedInMekTransmitterCode=" + contendedInMekTx.sum()
-                + " longWaits(>100ms)=" + longWaits.sum() + " maxWaitMs=" + maxWaitNs / 1_000_000 + " stallDumps(must be 0)=" + stalls.sum() + "}";
+                + " contendedInMekNonMain=" + contendedInMekNonMain.sum() + " contendedInMekWhileWorkerParked=" + contendedInMekWhileWorkerParked.sum() + " longWaits(>100ms)=" + longWaits.sum() + " maxWaitMs=" + maxWaitNs / 1_000_000 + " stallDumps(must be 0)=" + stalls.sum() + " parkedContentionSamples=" + parkedSamples() + "}";
     }
 }

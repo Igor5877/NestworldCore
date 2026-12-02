@@ -85,9 +85,9 @@ public final class ChestGuard {
         beginScope();
         enterLocal(logic);          // inside the scope: held until endScope
     }
-    static final class LocalLock extends ReentrantLock {
+    /** LEAF-LOCKS: counted per thread, flushes buffered block-update notifications at the outermost release. */
+    static final class LocalLock extends LeafLocks.Lock {
         LocalLock() {}
-        Thread ownerThread() { return getOwner(); }
     }
     static final LongAdder localDelegated = new LongAdder(), localServiced = new LongAdder();
     /** Guarded objects are long-lived and few (~hundreds): a lock-free map (identity semantics: these classes do not

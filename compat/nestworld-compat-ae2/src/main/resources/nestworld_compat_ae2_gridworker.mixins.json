@@ -7,6 +7,8 @@
   "refmap": "nestworld_compat_ae2.refmap.json",
   "mixins": [
     "NetworkStorageGridMixin",
+    "LeafLevelMixin",
+    "LeafServerLevelMixin",
     "GrowthAcceleratorMainHopMixin",
     "ExtendedAeWirelessConnectorDeferMixin",
     "ExtendedAeWirelessHubDeferMixin",

@@ -854,3 +854,50 @@ transmitter entries (`onNeighborTileChange`, `onNeighborBlockChange`, `refreshCo
 the caller is not inside a Mekanism entry and defer to the next registry WRITE section (≤ 1 tick refresh delay) on
 contention — needs a way to know the caller holds a foreign lock (only through Core: addons must not depend on each
 other), so the AE2-side fix is smaller.
+
+## 17. LEAF-LOCKS (0.10.2) — AE2 locks are leaves with respect to foreign mods' locks (2026-12-02)
+
+**Rule.** No foreign block / block-entity neighbour callback runs while the current thread holds an AE2 lock (P(G) or a
+ChestGuard local lock). Not Mekanism-specific: any mod that takes its own lock inside a neighbour callback (and any future
+guard of the Mekanism kind) is covered. Code: glue/LeafLocks.java, gridworker/mixin/LeafLevelMixin.java,
+LeafServerLevelMixin.java; P(G) (GridMixin `nw$p`) and ChestGuard `LocalLock` are `LeafLocks.Lock` (a ReentrantLock that
+counts the thread's outermost holds).
+
+**Buffered entry points** (issued while an AE2 lock is held): `Level.updateNeighbourForOutputSignal` (→ Forge
+`onNeighborChange` of every horizontal neighbour; reached from every `BlockEntity.setChanged`), `Level.neighborShapeChanged`,
+`ServerLevel.updateNeighborsAt`, `updateNeighborsAtExceptFromFacing`, both `neighborChanged` overloads. The census entry
+classes of the 29 196 (I1-A) are all reached through these: `TileEntityTransmitter.onNeighborTileChange` (via
+`BlockTransmitter.onNeighborChange` ← `updateNeighbourForOutputSignal` ← `setChanged`, e.g. crazyae2addons
+`RecipeFabricatorBE.cancelDiskWork`), `Transmitter.refreshConnections(side)` (inside the former),
+`TileEntityTransmitter.onNeighborBlockChange` (← `neighborChanged`).
+
+**Delivery.** In the original order when the OUTERMOST AE2 lock of the thread is released (same thread, same tick,
+before the locked device tick / phase / facade operation returns). Delivery runs with no AE2 lock held.
+- Re-entrancy: a delivered notification may enter AE2 and take AE2 locks again (a storage bus re-scanning its
+  neighbour); what it buffers forms a nested level delivered at ITS outermost release (the buffer is swapped before
+  delivery), i.e. in the same nesting order as stock. Recursion depth equals the stock call depth of the same cascade;
+  a guard of 64 nested flushes leaves anything deeper buffered for the next release (`flushSkipped`, must be 0).
+- Exceptions: every buffered notification is delivered even if one throws; the first throwable is rethrown after the
+  last one; the buffer is emptied before delivery, so it is never left armed (`flushExceptions` counted).
+- Worker threads: their notifications are already moved to MAIN by Core worldOps (T4); the buffer only adds "after the
+  phase's lock release" before Core's routing.
+
+**Still allowed under an AE2 lock into foreign code:** capability calls into machines (insert / extract / simulate).
+With Mekanism `fine` these take only L2 leaves: Proxy*Handler mixins take no lock in `fine` (ProxyItemForeignMixin et al.:
+`ForeignGuard.enter(P_PROXY)` locks only in `global`); container mutations take the owner's leaf (multiblock containers:
+the master's leaf; transmitter buffers: the network's leaf), callbacks of a leaf are deferred to its release
+(MEK-FOREIGN-THREAD-001 §9.1/§9.3) and then reach `setChanged` → our buffer; ejectors run in the tile's own tick, never
+synchronously from an insert; the transporter capability (`CursedTransporterItemHandler`) takes no S/L1.
+
+**Observable difference (equivalence):** a neighbour sees the update after the AE2 operation completes instead of in
+the middle of it — same tick, same thread, same order. AE2 paths under an AE2 lock do not read a neighbour's reaction to
+their own notification within the locked section: storage buses react to neighbour changes by alerting their own tick
+(`StorageBusPart.onNeighborChanged` → re-scan on the next device tick); interfaces / pattern providers push and never read
+comparator levels; level emitters read the network, not neighbours; planes place / break one block per operation and
+read only their target position. The same deferral already exists for AE2 energy sections (LevelMixin M1) and in the
+Mekanism guard for container callbacks.
+
+**Counters (always on with gridWorker, cheap, in `gridcensus worker` and the stop line `LEAF-LOCKS at stop`):**
+`buffered`, `delivered`, `pending(b-d)` (0 at quiescence), `flushes`, `flushExceptions`, `flushSkipped(must be 0)`,
+`inlineUnderLock` (must be 0 with leafLocks on; with `-Dnestworld.compatAe2.leafLocks=false` = negative control it counts
+the foreign callbacks that ran under an AE2 lock).

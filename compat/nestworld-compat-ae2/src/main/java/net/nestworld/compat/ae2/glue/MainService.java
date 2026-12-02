@@ -43,6 +43,9 @@ public final class MainService {
 
     /** The grid whose phase the current AE2 worker thread is running (worker only). */
     static final ThreadLocal<Grid> CURRENT = new ThreadLocal<>();
+    /** LEAF-LOCKS census: the (single) AE2 worker is parked in a synchronous MAIN call right now. */
+    public static volatile boolean workerParked;
+    public static volatile String parkedKey;
     static final LongAdder kernelRefused = new LongAdder(), noGridRefused = new LongAdder(), delegatedIngress = new LongAdder(),
             mainLockServiced = new LongAdder(), nestedLockRefused = new LongAdder();
 
@@ -66,8 +69,15 @@ public final class MainService {
         try {
             // IFACE-LEDGER: a serviced call may run on MAIN nested inside an unrelated MAIN operation (MAIN services calls
             // while it waits for a lock) — it is its own logical operation for the per-inventory "outermost" bookkeeping
-            Supplier<T> run = IfaceLedger.ON ? () -> { Object ctx = IfaceLedger.suspend(); try { return body.get(); } finally { IfaceLedger.resume(ctx); } } : body;
-            return (T) CALL.invokeExact(key, (Object) g, (Supplier<?>) run);
+            Supplier<T> run0 = IfaceLedger.ON ? () -> { Object ctx = IfaceLedger.suspend(); try { return body.get(); } finally { IfaceLedger.resume(ctx); } } : body;
+            // LEAF-LOCKS: a serviced call runs under the parked worker's AE2 locks
+            Supplier<T> run = LeafLocks.ON ? () -> { LeafLocks.beginServiced(); try { return run0.get(); } finally { LeafLocks.endServiced(); } } : run0;
+            workerParked = true; parkedKey = key;
+            try {
+                return (T) CALL.invokeExact(key, (Object) g, (Supplier<?>) run);
+            } finally {
+                workerParked = false;
+            }
         } catch (RuntimeException | Error e) {
             throw e;
         } catch (Throwable t) {

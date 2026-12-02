@@ -30,7 +30,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(value = Grid.class, remap = false)
 public abstract class GridMixin implements NwGrid {
-    @Unique private final ReentrantLock nw$p = new ReentrantLock(true);
+    @Unique private final ReentrantLock nw$p = new net.nestworld.compat.ae2.glue.LeafLocks.Lock(true);   // LEAF-LOCKS
     @Unique private int nw$phaseDepth;
     @Unique private final GridStaging nw$staging = new GridStaging();
     @Unique private volatile String nw$lastPhaseThread;

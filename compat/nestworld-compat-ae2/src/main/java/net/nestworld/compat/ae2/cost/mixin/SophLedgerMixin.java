@@ -24,7 +24,7 @@ public abstract class SophLedgerMixin implements SophLedger.Counted {
     private ItemStack nw$sl0(int slot, ItemStack stack, boolean sim, Operation<ItemStack> op) {
         SophLedger.Rec r = sim ? null : SophLedger.enter(this);
         try {
-            if (r != null && SophLedger.TEST_LOSE_ONE && stack.getCount() >= 2 && !net.nestworld.compat.ae2.glue.Ae2Compat.onMainThread()
+            if (r != null && SophLedger.TEST_LOSE_ONE && stack.getCount() >= 2
                     && SophLedger.TEST_DONE.compareAndSet(false, true)) {
                 ItemStack less = stack.copy(); less.shrink(1);
                 ItemStack rem = op.call(slot, less, sim);

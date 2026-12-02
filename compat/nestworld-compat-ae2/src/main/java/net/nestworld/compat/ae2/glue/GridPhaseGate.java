@@ -96,6 +96,7 @@ public final class GridPhaseGate {
 
     /** Main: one Grid.on*Tick call under P(G). {@code drain} runs staged work first (server END only). */
     public static <T> T phase(Grid g, boolean drain, Supplier<T> body) {
+        LeafLocks.drainMainPending();
         NwGrid n = (NwGrid) g;
         ReentrantLock p = n.nw$p();
         long t0 = System.nanoTime();

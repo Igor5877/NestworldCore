@@ -1686,6 +1686,7 @@ public final class BusTransit {
         while (REGION_STEPS.get() > 0 && System.nanoTime() < deadline) Thread.onSpinWait();
         C.stopWaitNanos.add(System.nanoTime() - t0);
         Ae2Compat.LOG.info("[nestworld-compat-ae2] CONSERVATION at stop (no region step running={}): {}", REGION_STEPS.get() == 0, ledger());
+        if (GridWorker.ENABLED) Ae2Compat.LOG.info("[nestworld-compat-ae2] LEAF-LOCKS at stop: {}", LeafLocks.status());
         if (IfaceLedger.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] IFACE-CONSERVATION at stop: {}", IfaceLedger.status());
         if (WriteDetector.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] WRITE-DETECTOR at stop: {}", WriteDetector.status());
         if (MekInterplay.ON || LockWaits.ON || LockWaits.STALL) Ae2Compat.LOG.info("[nestworld-compat-ae2] MEK-INTERPLAY at stop: {}", MekInterplay.status());
