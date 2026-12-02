@@ -47,6 +47,9 @@ public class RegionSplitManager {
      *  automatic split heuristic from queuing splits. Nothing else changes: manual /nestworld split, merges (manual and
      *  auto), layout restore and free-running behave exactly as with the default {@code true}. */
     public static final boolean AUTO_SPLIT = !"false".equalsIgnoreCase(System.getProperty("nestworld.autoSplit"));
+    /** MODAPI-AUTHOR-KIT-001 (test layouts): {@code -Dnestworld.autoMerge=false} keeps manually split regions apart
+     *  (an idle region is otherwise merged back after ~25 s). Default true = unchanged behaviour. */
+    public static final boolean AUTO_MERGE = !"false".equalsIgnoreCase(System.getProperty("nestworld.autoMerge"));
     static final double MERGE_MS_THRESHOLD = 10.0;
     private static final int    SPLIT_CHECKS_REQUIRED = 5;  // 100 game ticks
     private static final int    MERGE_CHECKS_REQUIRED = 25; // 500 game ticks
@@ -267,7 +270,7 @@ public class RegionSplitManager {
                 // split threshold would just reproduce the same bottleneck one step later
                 // (split/merge thrash), defeating the point of catching it here at all.
                 region.splitPressureChecks = 0;
-                if (++region.mergePressureChecks >= MERGE_CHECKS_REQUIRED && !region.pinned) {
+                if (++region.mergePressureChecks >= MERGE_CHECKS_REQUIRED && !region.pinned && AUTO_MERGE) {
                     mergeCandidates.add(region); // persists until merged or cost rises
                 }
             } else {
