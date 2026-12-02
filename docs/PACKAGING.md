@@ -255,3 +255,50 @@ the API on a deployed NestWorld jar at least once.
 - Extending this same module-extraction pattern to any future primitive (API-1B and beyond) —
   each would need its own evaluation of what it needs from `:clean` vs. what, if anything, is
   genuinely Core-specific.
+
+
+## Versioning, publishing and consuming (MODAPI-AUTHOR-KIT-001, 2026-12-02)
+
+**Version scheme.** The Mod API has its own semantic version, independent of the Core build number (47.4.N):
+MAJOR = incompatible change, MINOR = additions (new facades/methods), PATCH = fixes. Current: **1.1.0**
+(1.0.0-SNAPSHOT + keyed domains, pins, report sections, journal, `NestWorldApiVersion`). One source of truth:
+`project(':modapi').version` in `build.gradle`; the build fails if `NestWorldApiVersion.API_VERSION` differs; the
+provider mod `nestworld_modapi` declares the same version; Core's `mods.toml` declares the exact range it was verified
+against (`[1.1.0]`), and the universal-jar canary refuses a Core whose built-in provider is outside it.
+
+**Runtime query.** `net.nestworld.modapi.NestWorldApiVersion`: `API_VERSION`, `platform()` (NESTWORLD | STOCK_FORGE),
+`coreVersion()`, `nestworldBacked(Feature)` per feature. Core registers itself (`PlatformRegistry`) in its mod
+constructor; ask in `FMLCommonSetupEvent` or later.
+
+**Publishing (local only, nothing is pushed anywhere).**
+```
+./gradlew :modapi:publishToMavenLocal                               # ~/.m2/repository/net/nestworld/...
+./gradlew :modapi:publishAllPublicationsToNestworldFileRepoRepository  # build/nestworld-maven/ (plain Maven layout)
+```
+`build/nestworld-maven/` has the standard Maven repository layout (pom, jar, sources, checksums, maven-metadata), so the
+same directory can later be uploaded unchanged to a hosted Maven repository such as GitHub Packages. Published
+coordinates:
+
+| coordinate | role |
+|---|---|
+| `net.nestworld:nestworld-mod-api-forge-1.20.1:1.1.0` (+ `-sources`) | compile-time API (official/MCP names): `compileOnly` |
+| `net.nestworld:nestworld-modapi-provider:1.1.0` | runtime FML mod `nestworld_modapi` (SRG names): jar-in-jar or install |
+| `net.nestworld:modapi:1.1.0` | side effect of the `java-library` default publication; ignore (open point V2) |
+
+**What a consumer's build needs** — see `examples/nestworld-example-mod/build.gradle` (consumes the published
+coordinates only, no `project(...)`): `compileOnly` the API, `jarJar` the provider pinned to the API version
+(form B), `reobf { jarJar {} }`, and a mandatory `nestworld_modapi` dependency `[1.1.0,2.0.0)` in `mods.toml`.
+**Runtime presence, decision: form B (jar-in-jar of the provider mod) for third-party mods.** Why (PKG-002 D2): the
+consumer must never contain `net.nestworld.modapi.*` classes itself (split package with Core's built-in copy); carrying
+the provider *mod* as jar-in-jar works on stock Forge without any extra install by the server owner, and on NestWorld
+FML keeps a single copy because the identifier (`net.nestworld:nestworld-modapi-provider`) equals the built-in one.
+Verified: the example mod (provider 1.1.0 inside) boots on stock Forge 47.4.20 and on NestWorld Core 47.4.611.
+Form A (the owner installs `nestworld-modapi-provider-<v>.jar` on stock Forge) remains valid.
+
+Open points:
+- **V1 consumer range vs Core's exact range.** FML selects the newest provider among all copies. If a mod carries a
+  NEWER provider than the Core was verified with (e.g. 1.2.0 on a Core verified for `[1.1.0]`), FML picks 1.2.0 and
+  Core's range rejects it: the server refuses to start with a clear FML message. Options: (a) keep exact ranges (safe,
+  forces a Core update); (b) Core accepts `[1.1.0,2.0.0)` and relies on the ABI gate. Recommendation: (b) once the ABI
+  gate has been exercised against a real newer minor.
+- **V2** the extra `net.nestworld:modapi` publication should be disabled or documented.
