@@ -586,7 +586,12 @@ public class RegionThread extends Thread {
                     entNanos += System.nanoTime() - e0;
                     publishEntitySnapshot();
                     if (++timedTicks >= 200) {
-                        LOGGER.info("[{}] avg ms over {} ticks: entities={} ({} owned, {} ticked{}) localTick={}",
+                        // CORE-LOG-HOTPATH-001: written by DiagReporter, not here (this runs under the region's chunk
+                        // write lock); an idle region (nothing owned, ticked or deferred) logs at DEBUG
+                        boolean nestworldIdle = region.getOwnedEntityIds().isEmpty() && lastTickedCount == 0
+                                && lastDeferredCount == 0 && lastWorkDeferred == 0;
+                        DiagReporter.log(LOGGER, nestworldIdle ? org.apache.logging.log4j.Level.DEBUG : org.apache.logging.log4j.Level.INFO,
+                                "[{}] avg ms over {} ticks: entities={} ({} owned, {} ticked{}) localTick={}",
                                 getName(), timedTicks,
                                 String.format("%.2f", entNanos / 1e6 / timedTicks),
                                 region.getOwnedEntityIds().size(), lastTickedCount,

@@ -349,7 +349,7 @@ public final class SerialKpi {
         Window w = HISTORY.compute(System.currentTimeMillis(), 10_000);
         if (w == null) return;
         Window m = HISTORY.compute(System.currentTimeMillis(), 60_000);
-        LOGGER.info("Serial KPI: serialMs={} waitMs={} parallelMs={} serialFraction={} (10s, n={}) tickMs={} p95serialMs={}"
+        DiagReporter.log(LOGGER, org.apache.logging.log4j.Level.INFO, "Serial KPI: serialMs={} waitMs={} parallelMs={} serialFraction={} (10s, n={}) tickMs={} p95serialMs={}"
                         + " interTickMs={} region={} domain={} busyThreads={} amdahl={} | 1m serialMs={} p95={} parallelMs={}"
                         + " | selfCostUs={} (last 200 ticks; since boot {}) selfCpuUs={}",
                 f2(w.serialAvg), f2(w.waitAvg), f2(w.parallelAvg), String.format("%.3f", w.serialFraction), w.n,

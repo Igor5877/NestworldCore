@@ -126,7 +126,8 @@ public final class SaveRendezvousThrottle {
 
     public void log(String level, long nowNanos) {
         lastLogNanos = nowNanos;
-        LOGGER.info("[{}] save-rendezvous last ~10s: windows={} savedChunks={} avgWindowMs={} maxWindowMs={} "
+        DiagReporter.log(LOGGER, org.apache.logging.log4j.Level.INFO,   // CORE-LOG-HOTPATH-001: off the Server thread
+                "[{}] save-rendezvous last ~10s: windows={} savedChunks={} avgWindowMs={} maxWindowMs={} "
                         + "skippedByDutyCycle={} skippedNoTimeBudget={} (maxDuty={}% maxInterval={}ms)",
                 level, windows, savedChunks,
                 windows == 0 ? "0.0" : String.format("%.1f", windowNanosSum / 1e6 / windows),

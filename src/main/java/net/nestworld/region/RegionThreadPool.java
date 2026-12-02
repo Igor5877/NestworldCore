@@ -262,7 +262,8 @@ public class RegionThreadPool {
             nestworldWaitNanos += nestworldT2 - nestworldT1;
             nestworldWorkerCountAccum += workers.size();
             if (++nestworldTimedTicks >= TIMING_LOG_INTERVAL) {
-                LOGGER.info("regionPool breakdown avg ms over {} ticks: dispatch={} wait={} avgWorkers={}",
+                DiagReporter.log(LOGGER, org.apache.logging.log4j.Level.INFO,   // CORE-LOG-HOTPATH-001: off the Server thread
+                        "regionPool breakdown avg ms over {} ticks: dispatch={} wait={} avgWorkers={}",
                         nestworldTimedTicks,
                         String.format("%.3f", nestworldDispatchNanos / 1e6 / nestworldTimedTicks),
                         String.format("%.3f", nestworldWaitNanos / 1e6 / nestworldTimedTicks),

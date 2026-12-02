@@ -760,7 +760,8 @@ public final class NestworldDimensionRegion {
             for (var e : beBuckets.entrySet()) {
                 sb.append(" #").append(e.getKey().getId()).append('=').append(e.getValue().size());
             }
-            LOGGER.info("BE phase [{}]: due={} main={} buckets:{}", key.location(), due.size(), mainBes.size(), sb);
+            DiagReporter.log(LOGGER, org.apache.logging.log4j.Level.INFO,   // CORE-LOG-HOTPATH-001: off the Server thread
+                    "BE phase [{}]: due={} main={} buckets:{}", key.location().toString(), due.size(), mainBes.size(), sb.toString());
         }
         long nestworldMainBeStart = System.nanoTime();
         tickBlockEntityList(pins, mainBes);
@@ -1379,7 +1380,8 @@ public final class NestworldDimensionRegion {
         }
         if (++timedTicks >= TIMING_LOG_INTERVAL) {
             if (TIMING_LOG) {
-                LOGGER.info("[{}] Tick phases avg ms over {} ticks: vanilla={} signals={} entityXfer={} regionPool={} ghostZones={} splitMerge={}"
+                DiagReporter.log(LOGGER, org.apache.logging.log4j.Level.INFO,   // CORE-LOG-HOTPATH-001: off the Server thread
+                        "[{}] Tick phases avg ms over {} ticks: vanilla={} signals={} entityXfer={} regionPool={} ghostZones={} splitMerge={}"
                                 + " playerTick={} pinnedEntities={} predictiveGen={}",
                         key.location(), timedTicks,
                         String.format("%.2f", phaseNanos[0] / 1e6 / timedTicks),
