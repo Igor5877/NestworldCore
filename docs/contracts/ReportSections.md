@@ -81,3 +81,35 @@ report I/O worker ("NestWorld server diagnostics") after the item journal; `Inte
 - At most 8 files, each at most 64 KiB (UTF-8); a larger value is skipped; an existing file is never replaced.
 - The value is written exactly as collected (JSON text, possibly `{"error": …}`); the module lists the names
   in `summary.json` under `reportSections`.
+
+## Mod API facade — `net.nestworld.modapi.diagnostics.NestWorldReports` (MODAPI-FACADES-001)
+
+Status: INTERNAL-FIRST DRAFT (implemented 2026-12-02). `InspectorSections.register` stays for existing reflective
+callers; new code uses the facade (zero Core dependency, works on stock Forge).
+
+```java
+String NestWorldReports.registerSection(String modId, String name, ReportSectionProvider provider);              // op 2
+String NestWorldReports.registerSection(String modId, String name, int minOpLevel, ReportSectionProvider provider);
+void   NestWorldReports.unregisterSection(String modId, String name);
+boolean NestWorldReports.isAvailable();                       // a Core collector is present
+interface ReportSectionProvider { CompoundTag provide(MinecraftServer server, CompoundTag args); }
+```
+
+- Id = `report.<modId>.<name>` (the facade adds the prefix; `modId` `[a-z][a-z0-9_]{1,63}`, `name` `[a-z0-9_.-]`, ≤ 31,
+  full id ≤ 48 — the registry limit). Re-registering replaces. A mod can only create ids under its own `modId` prefix
+  (self-declared, like pins).
+- Threading, budget, failure: exactly the collector rules above (MAIN only, sorted order, 50 ms / 150 ms / 64 KiB,
+  provider exceptions isolated per section, report I/O waits ≤ 400 ms). Delivery: best effort — a section can be
+  missing (timeout, stopping server); a missing section means "unknown", never "fine".
+- Visibility: reports collect at op 4; the inspector shows the section to op ≥ `minOpLevel` (default 2 = viewer).
+- Registration before NestWorld Core is constructed: kept by the facade and replayed at install.
+- Stock Forge: registration accepted, provider never called, `isAvailable()` false.
+
+Tests: `ModApiFacadeStandaloneTests` (stock, replay, op level, validation), `ModApiFacadeTests.runServer` (a facade
+section is collected by `ReportSections.collect` on MAIN and unregisters).
+
+Migration note — AE2 addon `glue/NetDiag.registerSection` (frozen): `InspectorSections.register("report.ae2.netdiag",
+2, NetDiag::snapshot)` by reflection → `NestWorldReports.registerSection("ae2", "netdiag", NetDiag::snapshot)` (the
+facade's `modId` is the id prefix; the addon keeps the existing `report.ae2.netdiag` id, so files and the site do not
+change). Open point R1: should the prefix be the caller's own mod id (`nestworld_compat_ae2`) instead of the adapted
+mod (`ae2`)? Today's id uses the adapted mod; the facade allows either. Recommendation: adapted mod, as today.

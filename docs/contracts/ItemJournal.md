@@ -199,3 +199,35 @@ Rules:
 - The event goes through the normal `JournalTap.offer` path (no second queue): a full queue drops
   it and counts it in the existing dropped counter.
 - External events are observation-only: they describe what a mod saw and never change gameplay.
+
+## Mod API facade — `net.nestworld.modapi.diagnostics.NestWorldJournal` (MODAPI-FACADES-001)
+
+Status: INTERNAL-FIRST DRAFT (implemented 2026-12-02). `ExternalJournal` stays for existing reflective callers.
+
+```java
+if (NestWorldJournal.active()) {                         // registry volatile read + Core's one volatile read
+    NestWorldJournal.event("mymod", "BUS_EXPORT")        // source [a-z0-9_]{1,32}, kind [A-Z0-9_]{1,48}
+        .player(uuid).item("minecraft:iron_ingot").requested(64).accepted(60)
+        .level(level.dimension()).pos(pos).target("ae2:storage_bus").detail("k=v")
+        .offer();                                        // never blocks, never throws
+}
+long NestWorldJournal.rejected();
+boolean NestWorldJournal.validNames(String source, String kind);
+```
+
+- Same semantics as "External events" above (field mapping, limits, namespacing, observation only). Unset amounts and
+  position are passed as `Long.MIN_VALUE` = NONE.
+- Delivery: best effort (inactive → dropped, full queue → dropped + counted, invalid names → dropped + `rejected()`).
+  Temporal: the row's tick and thread are taken at `offer()`. Visibility: rows are visible to journal subscribers only
+  (integrity module / reports).
+- `active()` stays cheap: build the event only when it is true.
+- Stock Forge: `active()` false, `offer()` no-op, `rejected()` 0.
+
+Tests: `ModApiFacadeStandaloneTests` (builder → backend field mapping incl. defaults, stock behaviour),
+`ModApiFacadeTests.runServer` (`active()` equals `ExternalJournal.active()` on a real server).
+
+Migration note — AE2 addon `glue/DiagJournal` (frozen): `ExternalJournal.active()` / `offer(source, kind, player, item,
+requested, accepted, dim, posAsLong, target, detail)` via MethodHandles → `NestWorldJournal.active()` /
+`NestWorldJournal.event("ae2", kind).player(..).item(..).requested(..).accepted(..).level(..).pos(..).target(..)
+.detail(..).offer()`. Open point J1: a typed `dim` from `ResourceKey<Level>` and a raw `String` are both offered; the
+Core row stores the string either way.
