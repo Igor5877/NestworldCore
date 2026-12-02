@@ -131,11 +131,11 @@ Final pair series and soak: see §8.
 
 | # | difference | size | what a player could observe | status |
 |---|---|---|---|---|
-| T1 | overlapStart: the worker's END phase of tick T (AE2 device ticks) runs concurrently with MAIN's block-entity phase of tick T+1 | AE2 device code reads world state that may already be partly T+1 | an AE2 bus/interface reacting to a machine's output one tick earlier or later than on pinned AE2; no item can be lost or duplicated (all transfers go through owner-executed transit / guards) | owner decision |
-| T2 | DeferredTickOps: wake/sleep/alert of a worker-owned device requested by another thread are applied at the grid's next phase | ≤ 1 tick | an interface/bus fed by a pipe may start working one tick later | owner decision (documented ≤1 tick) |
-| T3 | asyncMainService: MAIN-serviced device ticks (pattern providers, crafting-card interfaces, …) run on MAIN up to ~1 tick after their due tick | ≤ 1 tick | crafting pushes / pattern provider output one tick later | owner ACCEPTED 2026-11-30 (option B) |
-| T4 | Core worldOps: neighbour/comparator notifications caused by worker-side inventory changes are applied on MAIN after the phase (Core ExecutionDomains.domainNeighbor) | ≤ 1 tick | a comparator next to a chest that AE2 fills updates its redstone one tick later; a cable bus next to it sees the change at the next phase (BLOCK-CB-QUEUE) | Core proposal CORE-WORLDOPS-SAME-DOMAIN |
-| T5 | BLOCK-CB-QUEUE: cable-bus neighbour callbacks of owned hosts are delivered at the start of the next phase (98.5 % same tick, max 1 tick, PL2-A) | ≤ 1 tick | a storage bus re-scans a newly placed chest one tick later; an IO bus in redstone-pulse mode fires one tick later | measured; equivalent ordering relative to AE2 device ticks |
+| T1 | overlapStart: the worker's END phase of tick T (AE2 device ticks) runs concurrently with MAIN's block-entity phase of tick T+1 | AE2 device code reads world state that may already be partly T+1 | an AE2 bus/interface reacting to a machine's output one tick earlier or later than on pinned AE2; no item can be lost or duplicated (all transfers go through owner-executed transit / guards) | **ACCEPTED by the owner 2026-12-02 ~08:10 ("Так" to the lead's question)** |
+| T2 | DeferredTickOps: wake/sleep/alert of a worker-owned device requested by another thread are applied at the grid's next phase | ≤ 1 tick | an interface/bus fed by a pipe may start working one tick later | **ACCEPTED by the owner 2026-12-02 ~08:10 ("Так" to the lead's question)** |
+| T3 | asyncMainService: MAIN-serviced device ticks (pattern providers, crafting-card interfaces, …) run on MAIN up to ~1 tick after their due tick | ≤ 1 tick | crafting pushes / pattern provider output one tick later | **ACCEPTED by the owner 2026-12-02 ~08:10 ("Так" to the lead's question)** |
+| T4 | Core worldOps: neighbour/comparator notifications caused by worker-side inventory changes are applied on MAIN after the phase (Core ExecutionDomains.domainNeighbor) | ≤ 1 tick | a comparator next to a chest that AE2 fills updates its redstone one tick later; a cable bus next to it sees the change at the next phase (BLOCK-CB-QUEUE) | **ACCEPTED by the owner 2026-12-02 ~08:10 ("Так" to the lead's question)** |
+| T5 | BLOCK-CB-QUEUE: cable-bus neighbour callbacks of owned hosts are delivered at the start of the next phase (98.5 % same tick, max 1 tick, PL2-A) | ≤ 1 tick | a storage bus re-scans a newly placed chest one tick later; an IO bus in redstone-pulse mode fires one tick later | **ACCEPTED by the owner 2026-12-02 ~08:10 ("Так" to the lead's question)** |
 | T6 | LATE-STORAGE-BUS: while its target chunk is below FULL, that storage bus ticks on MAIN for the worker | none (same code, same thread kind as pinned) | nothing | — |
 | T7 | CHEM-P2P-LANE (flag, untested): chemical P2P tunnel tax debited at the grid's next phase | ≤ 1 phase, energy only | grid energy display differs by the tax of one tick; transfers unchanged (AE2 ignores the tax result) | pending test |
 | T8 | inline-refused bus ops (`ownedInlineRefused`) and MainService refusals (`refusedOps`) skip one op | one op | one missed bus operation | gate: must stay 0 (0 in every run) |
@@ -170,6 +170,8 @@ in **docs/contracts/ExecutionDomainKeyed-PROPOSAL.md**. Summary:
 4. Conservation fixtures pass on the final jar (`--modes chestguard`, `emptycfg`, `transitfx`: invariant 0).
 5. Owner decisions recorded: overlapStart ordering (§5.3), DeferredTickOps / asyncMainService ≤1 tick (§5.4), the pin stays as
    fallback (§1a a) or pin-free work is commissioned (§1a b), CORE-WORLDOPS-SAME-DOMAIN (§6).
+   **Recorded 2026-12-02 ~08:10: the owner accepted the residual timing differences T1–T5 (§5a) — "Так" to the lead's
+   question.** Milestone 1 may go to the owner's server once the release gate (§15) is complete.
 6. Backup + rollback text as for every live deploy (AGENTS.md); 0 players or announced; restart via systemctl.
 
 ## 8. Final series (filled when done)
@@ -612,3 +614,243 @@ measured in K2 on the keyed handle with both settings). Recommend (b): exempt ke
 **K2 gate (when implemented):** pool 1; the X-series protocol (A/B pair, forced nether, 30-min soak, craft load) on
 the keyed handle: transit / iface / CPU ledgers 0, detector CONFLICTS/OVERLAPS 0, `orphanKeys` 0, `keyedForeignBeAccess`
 0, MAIN/worker ms within the noise of 0.10.0u.
+
+## 12. PINNED-REGION-WRITE — the owner's CURRENT configuration (AE2 pinned) (2026-12-02, in progress)
+
+**Finding (CONFIRMED, pinned B = live AE2 mode):** block entities of the Packaged add-ons that are NOT in the owner's
+pin list (`packagedexcrafting`, `packagedavaritia`, `packageddraconic`, `packagedexexcrafting`, `packagedexexexcrafting`;
+`packagedauto` IS pinned) host AE2 grid nodes and tick on region threads (here NestWorld-Region-0). Their tick ejects
+crafted items into the AE2 network (`AEEliteCrafterBlockEntity.ejectItems:120 → StorageHelper.poweredInsert →
+NetworkStorage.insert`) while MAIN runs AE2's grid phase on the same network. Live pin file = rig copy (identical,
+checked read-only): the same 5 namespaces are unpinned on the owner's server.
+- Census (`pinnedEntryCensus`, cost/mixin/PinnedEntryCensusMixin.java), pinned 30 min P1-B (comparison-20261202-075339):
+  region entries into NetworkStorage 6 987, of which during a MAIN grid phase 5 669, **true overlaps (both threads inside
+  insert/extract of the same NetworkStorage at the same instant) 2 221** — all with the Packaged crafters as the region
+  caller; MAIN side: interface ticks, crafting-CPU inserts, ServerTickEvent handlers. Overlap samples show MAIN
+  iterating a crafting CPU's inventory map (`Object2LongOpenHashMap` iterator in `CraftingCpuLogic`) while the region
+  thread inserts into the same network — unsynchronised access to AE2's internal maps.
+- The WRITE-DETECTOR's region pairs on Sophisticated chests (X2-B 95, P1-B 1 311 / 30 min) are mostly this path (the
+  crafter's network insert reaches a chest through a storage bus); one more true overlap class: a region-ticked
+  `mekanism_extras` logistical transporter inserting into a Sophisticated chest that an AE2 storage bus (MAIN) writes at
+  the same instant (P3-BP sample) — the general Core case (MAIN-pinned AE2 writing a region-owned BE's inventory).
+- Ledgers in the 30-min pinned soak: Sophisticated ledger exact on all 28 touched handlers (6 written by both MAIN and a
+  region thread; 1.35 M ops), interface ledger exact (977 inv.), CPU ledger exact, no CME/exception attributable.
+  **No loss measured** in what is ledgered; AE2's cell storage / KeyCounter internals are not ledgered (UNKNOWN).
+  Lose-one control of the Sophisticated ledger: first attempt ran with a dead mixin (inherited @Shadow) — rerun pending.
+- Negative control / fix candidate P3-BP (packaged* pinned at start via `/nestworld pinmod`): region entries 0, overlaps
+  0, during-phase 0 (comparison-20261202-074405). Side effect to clear before recommending it: the detector saw 900
+  overlaps on MasterfulMachinery `ItemPortHandler` in that run (writers not yet attributed — sample cap; P6 rerun
+  pending).
+
+**Is it a general Core hole?** Yes, two forms: (1) a non-pinned BE that is part of a MAIN-pinned subsystem (an AE2
+grid node host from an add-on namespace) ticks on a region thread and calls into that subsystem; (2) a MAIN-pinned
+subsystem writes, through a capability, into a region-owned BE while its region ticks (free-running regions). Neither
+is specific to Sophisticated's wrapper.
+
+**Fix location (proposal, nothing changed):** (a) cheapest, config: pin the 5 Packaged namespaces (owner's "так"),
+after the MM-port side effect is attributed; (b) addon, systemic for form (1): the AE2 addon session-pins any BE type
+that hosts an AE2 grid node and whose namespace is not pinned (Core ≥ 569 `NestworldApi.pinModForSession`), cost one
+check per node creation; (c) Core, form (2): a cross-domain capability census + attribution feeding the existing
+auto-pin, or a capability-access guard — Core decision, not done here. ChestGuard in pinned mode would not help
+form (1): the shared state is the AE2 network itself.
+
+## 15. RELEASE GATE milestone 1 (2026-12-02) — nestworld-compat-ae2 0.10.1 on the owner's current stack
+
+**Release jar:** `nestworld-compat-ae2-0.10.1-all.jar`, sha256 `36b42564ece14d34c08bd0a803d56e634378466ed9b3db2493ffb0a62d844e76`,
+built (`gradlew clean build`, unit tests pass) from commit f81fff580 on `ae2-next` (working tree clean for the addon).
+Contains: model A (0.10.0k fixes: import-cursor LOSS fix 9f9f1cd63, IFACE-PART-GUARD eec9e5521), self-pin logic
+(MainThreadSelfPin / DEGRADED self-pin, unchanged since 0.9.11), AE2-TEARDOWN-OVERRIDE-001 (cherry-picked from
+ae2-netdiag-001 675ee5622 + 12c975439 → 0e5a8acc1 + 430264993), `rigTools` master switch (every TEST-ONLY / rig-only
+flag inert without `-Dnestworld.compatAe2.rigTools=true`; one startup WARN lists any such flag that is set).
+Compatibility manifest: identical to 0.9.14's; startup gate on the rig pack (AE2 15.4.11, owner's mod set) prints
+`compatibility manifest ELIGIBLE` and `nwcompatae2 status` → `0.10.1 | active=true mode=NORMAL manifest=ELIGIBLE
+unauditedPaths=0`.
+
+**Stack under test (as the owner's server runs today):** Core 47.4.608 (main line; installer sha256 79e1bcaa…, universal
+jar contains KeyedDomainEngine, DiagReporter, StopSave) — supporting runs on 47.4.595; addons mm 0.2.0 (sha 44563a2a…,
+the owner's copy), dimpockets 0.1.0, Mekanism addon 0.2.0 (sha 309e2d17…) with `frequencyTickFast=true,
+frequencyTickVerify=64`, NO Mekanism foreign guard; pins = the owner's (world copy); AE2 flags = the owner's set
+(busTransit, busImportCursor, fixtures=false, appliedEnhFixtures=false, appliedEnhInline=false, sophExtractIndex=on,
+machinesMemo + Verify=64, mmRecipeSetCache, listMemo + Verify=64) — B = exactly that, A = that + the 16 model-A lines
+below. Rig tools for the instruments: `rigTools=true ifaceLedger=true writeDetector=true` (+ `testCraftLoad=8x64` in the
+craft pairs). World: tmpfs copy of the owner's world, level.dat of **2026-11-30** (freshest copy on the host).
+
+| run | Core | TPS | MAIN ms/tick | MSPT avg / p95 | worker ms/tick | transit ledger | iface ledger | detector CONFLICTS / OVERLAPS | AE2 `extraction mismatch` | jobs started/finished/cancelled | evidence (comparison-20261202-…) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| G1-B / G1-A | 595 | 15.03 / 17.88 | 62.4 / 41.5 | 55.7·140.7 / 48.1·93.4 | — / 36.3 | 0 / 0 | 0/0 / 0/0 | 0/0 / 0/0 | 0 / 0 | — | 083037 / 083929 |
+| G2-A / G2-B | 595 | 17.51 / 15.54 | 40.9 / 60.4 | 48.0·93.9 / 54.0·133.2 | 35.5 / — | 0 / 0 | 0/0 | 0/0 | 0 | — | 084927 / 085818 |
+| G3-B / G3-A | 595 | 15.91 / 16.88 | 59.3 / 41.2 | 52.5·139.2 / 50.4·116.0 | — / 36.8 | 0 / 0 | 0/0 | 0/0 | 0 | — | 090708 / 091557 |
+| G4-T (A, forced nether) | 595 | 17.79 | 41.5 | 46.2·76.8 | — | 0 | 0/0 | 0/0 | 0 | — | 092452 |
+| G5-BC / G5-AC (craft load) | 595 | 15.81 / 16.92 | 59.8 / 41.2 | 50.9·124.1 / 48.6·77.1 | — | 0 / 0 | 0/0 | 0/0 | 0 | 410/405/0 / 360/356/0 | 093353 / 094246 |
+| H1-B / H1-A | **608** | 17.78 / 19.34 | 54.2 / 39.0 | 47.0·123.9 / 41.5·78.5 | — / 33.1 | 0 / 0 | 0/0 | 0/0 | 0 | — | 095629 / 100503 |
+| H2-BC / H2-AC (craft load) | **608** | 14.72 / 15.25 | 65.0 / 43.7 | 54.8·99.8 / 51.3·109.5 | — / 39.8 | 0 / 0 | 0/0 | 0/0 | 0 | 314/309/0 / 410/406/0 | 101339 / 102222 |
+| H3-L (A, exact live flags, NO rig tools) | **608** | 18.19 | 41.2 | 44.3·84.5 | 37.1 | 0 (stop line) | n/a | n/a | 0 | — | 103118 |
+| H4-A 60 min (snapshots 0/10/20/30/40 min all 0) | **608** | 19.65 | 31.9 | 37.1·82.2 | 24.7 | 0 | 0/0 | 0/0 | 0 | — | 104009 (pre-stop save 381 ms) |
+Craft pairs: CPU ledger invariant 0, execMismatch 0, SHORT-DELIVERY 0, cancelled 0 in all four; finished jobs per tick
+A/B = 0.117/0.142 (595) and 0.148/0.117 (608) with the same 8 chosen jobs — the difference changes sign between pairs
+(stock and machine state of the world copy), i.e. comparable, no systematic loss of crafting throughput. Validity counters
+(job failed, watchdog, CME, recursion, commit failures, dedupe / bePolicy mismatches) 0 in every run.
+
+**H3-L (exact live flag set + model A, no rig tools) on 608:** startup: `RIG ... INERT ... [appliedEnhFixtures=false,
+fixtures=false]` (the owner's own `=false` lines; harmless, expected on his server), `compatibility manifest ELIGIBLE`,
+`[NW-MEK] Gate ACTIVE`, Core `47.4.608`. `gridcensus worker`: ownedGrids 31, promotions 64, failures 0, refusedClaims 0,
+kernelRefused 0, refusedOps 0, testOnlyCovered=[]; worker/tick mean 37.1 ms. `gridcensus coverage`: 31 grids — grid #1
+(4 081 nodes) CLAIMABLE, 3 small grids B (storage bus → `ae2:condenser` ×4, → `mekanismgenerators:fission_reactor_port`
+×2 on the 35-node grid, → `minecraft:barrel` ×1), all other grids CLAIMABLE. Clean stop: `pre-stop save done in 1461 ms
+(players 0, chunks 724)`, `All dimensions are saved`, harness "world stopped gracefully". **The stop-time
+`CONSERVATION at stop` line needs no rig tool** (always on with `busTransit=true`):
+`transitLedger{in=5142038 out=5142038 heldNow=0 invariant(in-out-held)=0 voidedHeld(must be 0)=0 … terminalHeldRescued(must be 0)=0}`.
+The interface / CPU ledgers and the write detector are rig tools (cost on every inventory write); on the live server
+the cheap always-on signals are the transit ledger stop line and AE2's own `extraction mismatch` warning count.
+Grid #1 verdict is dynamic in the first minutes after start: netdiag 2 min into H4-A showed `GRID_NOT_ON_WORKER:
+uncovered class-2 ingress: 6 (PartExExportBus->mm:gigantic_fluid_port_input)` (MM linked ports not yet in one region
+domain after startup), 10 min later `claimable positions=3091` / CLAIMABLE — the grid runs pinned-equivalent (B) until
+then, which is the designed fallback.
+
+## 16. Release note — milestone 1 for the owner's server (supersedes §10 for deployment)
+
+**What changes for players:** nothing visible by design. AE2's big networks are run on a separate CPU thread instead of
+the main server thread; the main thread gets ≈ 15–20 ms per tick back on the test copy (MAIN 54–65 → 39–44 ms/tick).
+Accepted by the owner (2026-12-02): up to 1 tick later for a few AE2 reactions (§5a T1–T5).
+
+**Deploy (lead, owner's "так", 0 players or announced, backup first, restart via systemctl):**
+1. Core 47.4.608 (if not already there) — separate step of the lead.
+2. Replace the AE2 addon jar with `nestworld-compat-ae2-0.10.1-all.jar` (sha256 36b42564ece14d34…, commit f81fff580).
+   Other addons unchanged (mm 0.2.0, dimpockets 0.1.0, Mekanism addon as today, no Mekanism foreign guard).
+3. ADD these lines to `user_jvm_args.txt` (keep every existing line):
+```
+-Dnestworld.compatAe2.gridWorker=true
+-Dnestworld.compatAe2.gridOwnership=true
+-Dnestworld.compatAe2.overlapStart=true
+-Dnestworld.compatAe2.asyncMainService=true
+-Dnestworld.compatAe2.craftCalcOffMain=true
+-Dnestworld.compatAe2.pYieldUs=200
+-Dnestworld.domains.exclusiveFirst=true
+-Dnestworld.compatAe2.guardLocalLocks=true
+-Dnestworld.compatAe2.interfaceLocalLocks=true
+-Dnestworld.compatAe2.inlineUnownedGrids=true
+-Dnestworld.compatAe2.transitCrafting=true
+-Dnestworld.compatAe2.soulAdapter=true
+-Dnestworld.compatAe2.lateStorageBus=true
+-Dnestworld.compatAe2.ifaceBatchLock=true
+-Dnestworld.compatAe2.guardLockField=true
+-Dnestworld.compatAe2.blockCallbackQueue=true
+```
+   Never add: `rigTools`, anything starting with `test`, `writeDetector`, `ifaceLedger`, `sophLedger`,
+   `pinnedEntryCensus`, `mekInterplayCensus`, `ae2LockWaitLog`, `stallDump`, `unpinTestCoveredTypes`, `*Fixtures=true`,
+   `chemP2PLane`, `guardNegCache`, `blockCallbackSync`. (Without `rigTools=true` they do nothing anyway; the startup log
+   names them.)
+
+**Kill switch (same jar):** stop the server, remove the two lines `-Dnestworld.compatAe2.gridWorker=true` and
+`-Dnestworld.compatAe2.gridOwnership=true` (the other 14 then have no effect; removing all 16 is also fine), start.
+That is exactly today's behaviour (the "B" arm of every rig pair). No runtime switch.
+
+**First hour — checks (RCON, read-only) and expected values:**
+| command / place | expected |
+|---|---|
+| latest.log at startup | `[nestworld-compat-ae2] startup gate PASS … compatibility manifest ELIGIBLE`; `rig-only flags set but INERT (…): [appliedEnhFixtures=false, fixtures=false]` (his own `=false` lines — harmless); no `RIG TOOLS ACTIVE` line |
+| `nwcompatae2 status` | `0.10.1 | active=true mode=NORMAL manifest=ELIGIBLE unauditedPaths=0` |
+| `nwcompatae2 gridcensus worker` | `gridWorker enabled=true ownership=true`, `ownedGrids` ≈ 30, `failures=0 refused=0` on `domain 'ae2'`, `refusedClaims=0`, `worker/tick … mean` 30–40 ms, `kernelRefused(must be 0)=0`, `refusedOps=0`, `testOnlyCovered=[]`, `transitLedger{… invariant(in-out-held)=…}` small (live snapshot; exact only at stop) |
+| `nwcompatae2 gridcensus coverage` (after ~10 min) | the big grid `CLAIMABLE (A)`; small grids B only for condenser / fission reactor port / barrel storage buses. In the first minutes the big grid may show `GRID_NOT_ON_WORKER … mm:gigantic_fluid_port_input` — it becomes claimable once the MM area is in one region (rig: ≤ 10 min); meanwhile it runs as today |
+| `nwcompatae2 netdiag <x y z of an ME cable of the big grid>` | `gridThread: NestWorld-Domain-ae2`, `ownershipVerdict: claimable positions=…` |
+| `grep -c "extraction mismatch" logs/latest.log` | **0** |
+| latest.log | no `ConcurrentModificationException`, no `job failed`, no `bus transit commit step failed`, no ServerHangWatchdog |
+| `forge tps` | MSPT not worse than before the deploy |
+| at the next stop | `pre-stop save done …`, `All dimensions are saved`, and `[nestworld-compat-ae2] CONSERVATION at stop (no region step running=true): transitLedger{… invariant(in-out-held)=0 voidedHeld(must be 0)=0 … terminalHeldRescued(must be 0)=0 …}` |
+
+**What a problem looks like in the log:** `GenericStackInv simulation/modulation extraction mismatch` (an AE2
+inventory written by two threads — the IFACE-PART-GUARD class); `CONSERVATION at stop … invariant(in-out-held)=<not 0>`
+or `voidedHeld`/`terminalHeldRescued` ≠ 0 (items lost/created in bus transfers); `job failed` / `grid worker submit
+failed` / `bus transit commit step failed`; `refusedOps`, `kernelRefused`, `nestedLockRefused` ≠ 0 in `gridcensus
+worker`. Any of these ⇒ kill switch, keep the log.
+
+**Proved (on a copy of his world, his Core, his addons, his flags):** no item created or lost in bus transfers
+(transit ledger exact, every run incl. 60 min), in AE2 interface inventories (~980 of them, exact) and in crafting CPUs
+under a real crafting load (exact); no AE2 inventory written by MAIN and the AE2 thread at the same time (detector 0,
+and 1254 when the fixed hole is deliberately re-opened); same crafting results (no job lost, no short delivery);
+clean stop and save. **Not proved:** inventory types outside the checked set (exotic mod handlers), read-only races
+(GUI writes to configs while the AE2 thread reads), soul adapter and chemical P2P amounts (no ledger), behaviour
+together with the Mekanism foreign guard (`fine`) — analysed separately, not to be combined yet (§13); the separate
+pre-existing problem of the current setup (Packaged crafters on region threads writing into AE2, §12) is NOT fixed by
+this release.
+
+## 13. MEK-GUARD interplay — AE2 model A together with nestworld-compat-mekanism 0.3.2 `foreignGuard=fine` (2026-12-02)
+
+**Locks in play.** AE2 addon: P(G) per grid (fair ReentrantLock; held by the phase thread for a whole grid phase, taken
+by any other thread for NetworkStorage ingress — GridWorker.java:325 — and by ChestGuard grid-guarded objects);
+ChestGuard local locks (interface inventories, storage-bus targets; ChestGuard.java:128-171); the worker's synchronous
+MAIN calls (MainService.call: the worker holding P(G) parks until MAIN services the call; MAIN services while it waits
+for any AE2 lock — MainService.lockOnMain:96-115, ChestGuard.enterLocalLock MAIN loop). Mekanism addon (fine,
+MEK-FOREIGN-THREAD-001 §9.1): S (RW, read for every transmitter entry, write for registry housekeeping on MAIN),
+L1 per network (blocking only while no other L1 is held; a second L1 by tryLock, or **blocking for non-deferrable
+entries: transporter insert / transmitter tick** — `l1NestedBlocking`), L2 leaf per container owner (innermost: nothing
+is acquired while a leaf is held; container callbacks deferred to the leaf release).
+
+**AE2 → Mekanism (an AE2 lock held, then a Mekanism lock wanted).**
+| # | path | AE2 lock held | Mekanism lock wanted |
+|---|---|---|---|
+| A1 | worker / MAIN grid phase → storage bus or inline bus → Mekanism tile capability (machine slots, tanks) | P(G) (+ interface local lock in an interface tick) | L2 leaf only (Proxy* in `fine` takes no S/L1) |
+| A2 | storage bus on a thermal-evaporation valve (registerTanks) / chemical P2P ingress (ChemicalP2PInputGuardMixin) | P(G) or local lock | L2 leaf only |
+| A3 | any AE2 thread → a Mekanism **logistical transporter** capability (export bus / storage bus / pattern provider / interface push into a transporter) → `LogisticalTransporterBase.insert` | P(G) / local / MAIN servicing a parked worker | **S.read + L1(net), blocking** |
+| A4 | AE2 thread → neighbour update on a transmitter (setBlock / BE removal by AE2 → `onNeighborTileChange` → refreshConnections) | P(G) | S.read + L1, deferrable (tryLock + replay) |
+| A5 | MAIN services a parked worker call (pushPattern into a Mekanism machine, crafted-item insert, radioactive-barrel facade) while MAIN itself sits inside Mekanism code | whatever MAIN holds (possibly S.read + L1 from the network tick) | L2 leaf, or S/L1 via A3 |
+Transit owner steps (BusTransit regionProbe/regionImport/regionPush) run as Core domain tasks on the neighbour's owner
+thread (BusTransit.java:831-849 → BeDomainReady.enqueueTo) holding no AE2 lock; the network side of a transit record
+(process, BusTransit.java:1215-1236) holds P(G) but only touches the AE2 network.
+
+**Mekanism → AE2 (a Mekanism lock held, then an AE2 lock wanted).**
+| # | path | Mekanism lock held | AE2 lock wanted |
+|---|---|---|---|
+| M1 | MAIN registry tick: network `onUpdate` emits into acceptors → an AE2 interface / storage-bus-mounted handler / energy acceptor | S.read + L1(net) | ChestGuard local lock (interface) or P(G) (NetworkStorage ingress) — MAIN waits with servicing |
+| M2 | region-ticked `mekanism_extras` transmitter (transporter / pipe tick, pullFromAcceptors) → AE2 interface or storage-bus target | S.read + L1(net) | local lock / P(G) (plain blocking wait) |
+| M3 | Mekanism tile tick ejector → AE2 interface | none (leaf released before the neighbour call) | local lock / P(G) — terminal |
+
+**Combined wait-for graph.** Leaves are terminal on both sides (an L2 holder acquires nothing; an AE2 lock holder that
+only reaches leaves waits on a terminal). A cycle needs an AE2-lock holder blocked on S/L1 (A3, A4 non-deferred, A5)
+AND an S/L1 holder blocked on an AE2 lock (M1, M2):
+- **C1** worker [P(G)] —A3→ L1(N) held by MAIN in N's network tick —M1→ P(G)/interface lock of G. MAIN's lockOnMain
+  services worker calls, but the worker is not parked on a call (it waits for L1) ⇒ **deadlock**.
+- **C2** worker [P(G), I] —parked MainService call→ MAIN; MAIN [S.read, L1(N)] servicing it (entered from M1) —A5/A3→
+  L1(N′) held by region R —M2→ I or P(G) ⇒ **deadlock**.
+- **C3** worker [P(G)] —A3→ S.read queued behind MAIN's S.write request (non-reentrant reader with a queued writer)
+  —S.write waits for the existing reader R— R [S.read, L1] —M2→ P(G) ⇒ **deadlock**.
+- Pinned AE2 (gridWorker off) + `fine`: AE2 adds no lock that a foreign thread waits on (ChestGuard registers nothing,
+  NetworkStorage ingress is a pass-through without gridWorker, the chemical-P2P guard is not applied) ⇒ only
+  Mekanism's own graph ⇒ acyclic by MEK-FOREIGN-THREAD-001 §9.2. **The owner's next deploy (Mekanism 0.3.2 `fine`
+  with AE2 pinned) is not affected by this analysis.**
+So with model A a cycle is possible iff an AE2 lock holder enters Mekanism transmitter code (A3/A4/A5). The rig census
+(`mekInterplayCensus`, cost/mixin/MekInterplay*Mixin.java) counts exactly these entries.
+
+**Rig result (I1-A, comparison-20261202-114538: 0.10.1 model A + Mekanism 0.3.3 `fine` + detect/ledger, Core 608,
+craft load, 10 min):** both halves of the cycle occur on the owner's world, concurrently in one run.
+- AE2-lock holder → Mekanism S.read + L1 (blocking, no other L1 held): **29 196 entries** —
+  MAIN holding P(G) 16 430 (`AsyncMainDevices.drainOnMain` → MAIN-serviced device tick, e.g. crazyae2addons
+  `RecipeFabricatorBE.cancelDiskWork` → `BlockEntity.setChanged` → `Level.updateNeighbourForOutputSignal` →
+  Forge `onNeighborChange` → `TileEntityTransmitter.onNeighborTileChange` → `ForeignGuard.runTx` → refreshConnections);
+  MAIN holding an interface local lock 12 608; MAIN servicing a parked worker call 152; a region thread holding an
+  interface local lock 6. (Path A4 in the table above — not A3: the transporter capability `CursedTransporterItemHandler`
+  takes no S/L1.)
+- Mekanism S/L1 holder → AE2 lock: **4 855 AE2-lock contentions whose waiter stack is inside Mekanism transmitter code**
+  (`ae2LockWaits.contendedInMekTransmitterCode`; total contentions 12 283).
+- No deadlock in the 10 minutes (AE2 max lock wait 25 ms; one 100 ms+ wait unrelated: FluixPool ingress on MAIN);
+  Mekanism side: overlaps 0, `upgradeAttempts` 0, `l1NestedBlocking` 0, no wait > 100 ms; ledgers / detector of AE2 0.
+- **Verdict: a deadlock between MAIN (holding P(G) or an interface lock, blocked on L1(N)) and a thread holding L1(N)
+  that waits for the same AE2 lock is possible by construction and both edges are exercised ~50 and ~8 times per
+  second on this world — STRONGLY INDICATED risk, not observed. Model A must NOT be combined with `foreignGuard=fine`
+  until the fix below is in.** (Pinned AE2 + `fine`, the owner's current setup, is not affected: without gridWorker no
+  foreign thread waits on an AE2 lock.)
+
+**Minimal fix (ordering, no neutral results) — AE2 addon:** make every AE2 lock a leaf with respect to Mekanism's S/L1
+by not running block-update notifications while an AE2 lock is held: on the thread that holds P(G) or a ChestGuard
+local lock, buffer `Level.updateNeighbourForOutputSignal` / `neighborChanged` / `updateNeighborsAt(…)` / Forge
+`onNeighborChange` calls (the addon already wraps `updateNeighbourForOutputSignal`: `nw$outputSignal`) and run them in
+the same order at the release of the outermost AE2 lock on the same thread — same tick, before the device tick /
+phase / facade operation returns to its caller, exactly the deferral the Mekanism addon uses for container callbacks
+(§9.3 there). Observable difference: none beyond intra-tick ordering against other threads (already a free
+interleaving). Worker-side notifications are already moved to MAIN by Core worldOps (T4), so only MAIN / region
+holders need the buffer. Proof obligations: the census `ENTRIES_UNDER_AE2_LOCK` must become 0, the existing ledgers /
+detector 0, and a soak with `fine`. **Alternative on the Mekanism side** (not preferred: timing change): deferrable
+transmitter entries (`onNeighborTileChange`, `onNeighborBlockChange`, `refreshConnections`) take L1 by tryLock when
+the caller is not inside a Mekanism entry and defer to the next registry WRITE section (≤ 1 tick refresh delay) on
+contention — needs a way to know the caller holds a foreign lock (only through Core: addons must not depend on each
+other), so the AE2-side fix is smaller.
