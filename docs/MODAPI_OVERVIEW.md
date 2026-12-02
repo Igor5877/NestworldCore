@@ -23,6 +23,11 @@ own compat addons, may still change before it is frozen (read its "Open points")
 | `diagnostics.NestWorldReports` | add a read-only diagnostic section to player bug reports / the inspector | internal-first draft | your provider is called on MAIN, isolated (an exception or timeout affects only your section), bounded size | accepted, never called | [ReportSections.md](contracts/ReportSections.md) |
 | `diagnostics.NestWorldJournal` | add observation-only item-movement rows to the server's item journal | internal-first draft | best effort, never blocks or throws; rows namespaced `<source>:<kind>` | `active()` false | [ItemJournal.md](contracts/ItemJournal.md) |
 
+Version and platform at runtime: `NestWorldApiVersion` (API_VERSION = 1.1.0, `platform()` NESTWORLD | STOCK_FORGE,
+`nestworldBacked(feature)`). How to build against it and ship it: [PACKAGING.md](PACKAGING.md) ("Versioning,
+publishing and consuming"); a complete example: `examples/nestworld-example-mod`; practical rules:
+[MOD_AUTHOR_GUIDE.md](MOD_AUTHOR_GUIDE.md).
+
 Rules that apply to everything here
 - Facades are thread-safe unless their contract says "MAIN only" (domain `submit`/`claim`/`await*`).
 - No facade throws for runtime conditions (missing Core, stopping server, invalid target); only programming errors
