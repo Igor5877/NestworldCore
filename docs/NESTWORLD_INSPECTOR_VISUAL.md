@@ -1,5 +1,12 @@
 # NestWorld Inspector (visual admin mod)
 
+> **Superseded 2026-12-02 (INSPECTOR-001):** the mod is now CLIENT-ONLY (`nestworld_inspector` 0.2.0) and its server
+> half (`/nwinspect`, CoreBridge, channel `nestworld_inspector:main`) moved into the Core as `net.nestworld.inspect.*`
+> with the channel `nestworld:inspect`. Protocol and permissions: `docs/contracts/InspectorProtocol.md`; owner guide:
+> `docs/INSPECTOR_QUICKSTART.md`. The block-entity overlay described below is the "regions + block entities" overlay
+> mode (F7), fed by the Core's `near` query. The text below is kept as history.
+
+
 `compat/nestworld-inspector` — one Forge 1.20.1 jar (`nestworld_inspector`), both sides, optional on both.
 Shows an operator, in game, which region/thread every chunk and block entity of my core executes on, and why.
 Read-only: no gameplay change, no Core state is written.

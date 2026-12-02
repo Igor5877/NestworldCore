@@ -1983,3 +1983,12 @@ verifying accumulated state survives correctly across the boundary).
 None of these block writing `docs/NESTWORLD_API_ARCHITECTURE.md` itself, but all of them block
 calling Phase API-1 "done" — they must be resolved, in code, with the reasoning captured, before
 the skeleton is considered frozen.
+
+
+## Component: NestWorld Inspector server side (INSPECTOR-001, 2026-12-02)
+`net.nestworld.inspect.*` — Core-side data, history, alerts and the optional `nestworld:inspect` channel for the
+client-only admin mod. Contract: `docs/contracts/InspectorProtocol.md` (channel/handshake, permissions op 2/op 4,
+limits, failure semantics, what is never sent, collector threading). Class contracts in the javadoc of
+`InspectorChannel`, `InspectorServer`, `InspectorService`, `InspectorAlerts`, `InspectorMainCost`, `InspectorAudit`.
+Tests: `InspectorTests` (standalone and `/nestworld inspector selftest`), `NestworldPins.selfTest` (session release),
+client mod JUnit, protocol harness `/root/perf1b-rig/inspector/harness/nwi.js`.
