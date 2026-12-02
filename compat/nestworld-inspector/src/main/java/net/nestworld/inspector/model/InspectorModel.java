@@ -31,7 +31,7 @@ public final class InspectorModel {
     /** Sends one C2S frame (type + NBT body); false when it could not be sent. */
     public interface Sender { boolean send(String type, CompoundTag body); }
 
-    public static final String CLIENT_VERSION = "0.2.1";
+    public static final String CLIENT_VERSION = "0.2.2";
     public static final long HELLO_TIMEOUT_MS = 10_000;
     public static final long AUTO_RETRY_MS = 30_000;
     public static final int AUTO_RETRIES = 3;

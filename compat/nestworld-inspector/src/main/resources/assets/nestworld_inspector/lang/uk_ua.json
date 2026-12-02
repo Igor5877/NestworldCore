@@ -124,5 +124,6 @@
   "nestworld_inspector.pins.kind.be": "блок-сут.",
   "nestworld_inspector.pins.kind.entity": "сутність",
   "nestworld_inspector.mods.none": "на MAIN за це вікно нічого не виміряно",
-  "nestworld_inspector.goto_short": "тп"
+  "nestworld_inspector.goto_short": "тп",
+  "nestworld_inspector.dims.whole_dim": "весь вимір (не поділено)"
 }

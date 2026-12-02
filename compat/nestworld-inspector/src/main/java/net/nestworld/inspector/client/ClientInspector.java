@@ -114,6 +114,7 @@ public final class ClientInspector {
         }
         while (OVERLAY.consumeClick()) {
             overlay = Overlay.values()[(overlay.ordinal() + 1) % Overlay.values().length];
+            legendUntilMs = now + 8000;
             if (mc.player != null) {
                 mc.player.displayClientMessage(Component.translatable("nestworld_inspector.overlay." + overlay.name().toLowerCase()), true);
             }
@@ -160,18 +161,30 @@ public final class ClientInspector {
         if (dr != null) {
             for (Views.Region r : dr.regions()) {
                 if (r.maxCX() < pcx - view || r.minCX() > pcx + view || r.maxCZ() < pcz - view || r.minCZ() > pcz + view) continue;
-                // clip huge regions to the view square so lines stay near the player
-                int x0 = Math.max(r.minCX(), pcx - view - 1), x1 = Math.min(r.maxCX(), pcx + view + 1);
-                int z0 = Math.max(r.minCZ(), pcz - view - 1), z1 = Math.min(r.maxCZ(), pcz + view + 1);
+                // Only REAL region edges are drawn (an edge that lies inside the view square). A region that fills the
+                // whole view draws nothing: the old clipped box put lines where no boundary exists.
+                int vx0 = pcx - view, vx1 = pcx + view, vz0 = pcz - view, vz1 = pcz + view;
+                int x0 = Math.max(r.minCX(), vx0), x1 = Math.min(r.maxCX(), vx1);
+                int z0 = Math.max(r.minCZ(), vz0), z1 = Math.min(r.maxCZ(), vz1);
                 float[] c = rgb(GraphMath.loadColor(r.ms()));
-                AABB box = new AABB(x0 << 4, feet - 8, z0 << 4, (x1 + 1) << 4, feet + 24, (z1 + 1) << 4).deflate(0.05);
-                LevelRenderer.renderLineBox(ps, vc, box, c[0], c[1], c[2], 1f);
+                double bx0 = (x0 << 4), bx1 = ((x1 + 1) << 4), bz0 = (z0 << 4), bz1 = ((z1 + 1) << 4);
+                if (r.minCX() >= vx0) fence(ps, vc, bx0 + 0.05, bz0, bx0 + 0.05, bz1, feet, c, 1f);
+                if (r.maxCX() <= vx1) fence(ps, vc, bx1 - 0.05, bz0, bx1 - 0.05, bz1, feet, c, 1f);
+                if (r.minCZ() >= vz0) fence(ps, vc, bx0, bz0 + 0.05, bx1, bz0 + 0.05, feet, c, 1f);
+                if (r.maxCZ() <= vz1) fence(ps, vc, bx0, bz1 - 0.05, bx1, bz1 - 0.05, feet, c, 1f);
                 int b = dr.band();
                 if (b > 0 && r.maxCX() - r.minCX() >= 2 * b && r.maxCZ() - r.minCZ() >= 2 * b) {   // border band inner edge
-                    AABB inner = new AABB((r.minCX() + b) << 4, feet - 0.98, (r.minCZ() + b) << 4, (r.maxCX() + 1 - b) << 4,
-                            feet - 0.96, (r.maxCZ() + 1 - b) << 4);
                     float[] g = rgb(GraphMath.regionColor(r.id()));
-                    LevelRenderer.renderLineBox(ps, vc, inner, g[0], g[1], g[2], 0.6f);
+                    double gy = feet + 0.03;
+                    int ix0 = r.minCX() + b, ix1 = r.maxCX() - b, iz0 = r.minCZ() + b, iz1 = r.maxCZ() - b;
+                    double cx0 = Math.max(ix0, vx0) << 4, cx1 = (Math.min(ix1, vx1) + 1) << 4;
+                    double cz0 = Math.max(iz0, vz0) << 4, cz1 = (Math.min(iz1, vz1) + 1) << 4;
+                    if (cx0 < cx1 && cz0 < cz1) {
+                        if (ix0 >= vx0) cline(ps, vc, cx0, gy, cz0, cx0, gy, cz1, g, 0.6f);
+                        if (ix1 <= vx1) cline(ps, vc, cx1, gy, cz0, cx1, gy, cz1, g, 0.6f);
+                        if (iz0 >= vz0) cline(ps, vc, cx0, gy, cz0, cx1, gy, cz0, g, 0.6f);
+                        if (iz1 <= vz1) cline(ps, vc, cx0, gy, cz1, cx1, gy, cz1, g, 0.6f);
+                    }
                 }
             }
         }
@@ -206,6 +219,31 @@ public final class ClientInspector {
         return new float[] {((argb >> 16) & 255) / 255f, ((argb >> 8) & 255) / 255f, (argb & 255) / 255f};
     }
 
+    /** A region edge as a low fence along the ground: two rails (feet and +2 blocks) and a post every chunk. */
+    private static void fence(PoseStack ps, VertexConsumer vc, double ax, double az, double bx, double bz, double feet, float[] c, float a) {
+        cline(ps, vc, ax, feet + 0.05, az, bx, feet + 0.05, bz, c, a);
+        cline(ps, vc, ax, feet + 2.0, az, bx, feet + 2.0, bz, c, a);
+        double len = Math.max(Math.abs(bx - ax), Math.abs(bz - az));
+        int posts = (int) Math.min(64, Math.floor(len / 16));
+        for (int i = 0; i <= posts; i++) {
+            double t = posts == 0 ? 0 : (double) i / posts;
+            double px = ax + (bx - ax) * t, pz = az + (bz - az) * t;
+            cline(ps, vc, px, feet + 0.05, pz, px, feet + 2.0, pz, c, a);
+        }
+    }
+
+    private static void cline(PoseStack ps, VertexConsumer vc, double ax, double ay, double az, double bx, double by, double bz,
+            float[] c, float a) {
+        Matrix4f m = ps.last().pose();
+        Matrix3f n = ps.last().normal();
+        float dx = (float) (bx - ax), dy = (float) (by - ay), dz = (float) (bz - az);
+        float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len == 0) return;
+        dx /= len; dy /= len; dz /= len;
+        vc.vertex(m, (float) ax, (float) ay, (float) az).color(c[0], c[1], c[2], a).normal(n, dx, dy, dz).endVertex();
+        vc.vertex(m, (float) bx, (float) by, (float) bz).color(c[0], c[1], c[2], a).normal(n, dx, dy, dz).endVertex();
+    }
+
     private static void line(PoseStack ps, VertexConsumer vc, double ax, double ay, double az, double bx, double by, double bz) {
         Matrix4f m = ps.last().pose();
         Matrix3f n = ps.last().normal();
@@ -218,6 +256,8 @@ public final class ClientInspector {
     }
 
     // ------------------------------------------------------------------ HUD
+
+    private static long legendUntilMs;
 
     private static void renderHud(ForgeGui gui, GuiGraphics g, float partialTick, int width, int height) {
         Minecraft mc = Minecraft.getInstance();
@@ -260,13 +300,15 @@ public final class ClientInspector {
                     }
                 }
             }
-            lines.add(Component.translatable("nestworld_inspector.hud.legend." + overlay.name().toLowerCase()));
+            if (now < legendUntilMs) lines.add(Component.translatable("nestworld_inspector.hud.legend." + overlay.name().toLowerCase()));
         }
+        // top centre: the top-left corner usually belongs to a minimap, the top-right to status effects
         int y = 4;
         for (Component c : lines) {
-            for (var seq : font.split(c, Math.max(80, width - 12))) {   // wrap long lines (legend) at narrow GUI scales
-                g.fill(2, y - 1, 6 + font.width(seq), y + 9, 0x90000000);
-                g.drawString(font, seq, 4, y, 0xFFFFFFFF, false);
+            for (var seq : font.split(c, Math.max(80, Math.min(width - 12, 360)))) {   // wrap long lines (legend)
+                int tw = font.width(seq), x = (width - tw) / 2;
+                g.fill(x - 3, y - 1, x + tw + 3, y + 9, 0xA0000000);
+                g.drawString(font, seq, x, y, 0xFFFFFFFF, false);
                 y += 10;
             }
         }

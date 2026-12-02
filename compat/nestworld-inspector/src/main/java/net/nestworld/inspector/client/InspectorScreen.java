@@ -29,7 +29,7 @@ import net.nestworld.inspector.model.Views;
 @OnlyIn(Dist.CLIENT)
 public final class InspectorScreen extends Screen {
     public static final String[] TABS = {"overview", "dims", "mods", "memory", "pins", "addons", "drops"};
-    static final int WHITE = 0xFFFFFFFF, GRAY = 0xFFAAAAAA, HEAD = 0xFFFFDD44, BAD = 0xFFFF6666, GOOD = 0xFF66DD66, PANEL = 0x90000000;
+    static final int WHITE = 0xFFFFFFFF, GRAY = 0xFFAAAAAA, HEAD = 0xFFFFDD44, BAD = 0xFFFF6666, GOOD = 0xFF66DD66, PANEL = 0xF2101318;
     static final DateTimeFormatter HMS = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
 
     static int tab;            // remembered while the game runs
@@ -162,7 +162,7 @@ public final class InspectorScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mx, int my, float pt) {
-        renderBackground(g);
+        g.fill(0, 0, this.width, this.height, 0xE00A0C10);   // opaque backdrop: the world (and the overlay lines) must not show through
         clickRows.clear();
         g.fill(content.x() - 2, content.y() - 2, content.right() + 2, content.bottom() + 2, PANEL);
         InspectorModel m = model();
@@ -239,6 +239,20 @@ public final class InspectorScreen extends Screen {
         return y + lineH;
     }
 
+    /** A region that was never split spans the whole (practically unbounded) dimension: say so instead of raw limits. */
+    private static boolean unbounded(Views.Region r) {
+        return (long) r.maxCX() - r.minCX() > 100_000L || (long) r.maxCZ() - r.minCZ() > 100_000L;
+    }
+
+    private String regionBounds(Views.Region r) {
+        if (unbounded(r)) return tr("dims.whole_dim");
+        return r.minCX() + ".." + r.maxCX() + ", " + r.minCZ() + ".." + r.maxCZ();
+    }
+
+    private String regionSize(Views.Region r) {
+        return unbounded(r) ? "—" : String.valueOf(r.chunks());
+    }
+
     private int text(GuiGraphics g, String s, int x, int y, int color) {
         g.drawString(font, s, x, y, color, false);
         return y + lineH;
@@ -267,10 +281,12 @@ public final class InspectorScreen extends Screen {
         y = text(g, fit(Component.translatable("nestworld_inspector.ov.misc", Fmt.duration(o.uptimeS()), o.longTicks10m(),
                 o.players().size()).getString(), lw), x, y, GRAY);
         Views.History h = m.history(tier);
-        int gh = Math.max(30, (l.bottom() - y - 3 * lineH) / 2);
+        int avail = l.bottom() - y - 3 * lineH;
+        int tpsH = Math.max(24, Math.min(48, avail / 4));           // TPS is a flat line most of the time: keep it small
+        int gh = Math.max(30, avail - tpsH - 4);
         graph(g, h == null ? new float[0] : h.get("mspt"), h == null ? new float[0] : h.get("msptMax"), x, y + lineH, l.w() - 6, gh,
                 50f, Component.translatable("nestworld_inspector.graph.mspt"), true);
-        graph(g, h == null ? new float[0] : h.get("tps"), null, x, y + 2 * lineH + gh + 4, l.w() - 6, gh, 20f,
+        graph(g, h == null ? new float[0] : h.get("tps"), null, x, y + 2 * lineH + gh + 4, l.w() - 6, tpsH, 20f,
                 Component.translatable("nestworld_inspector.graph.tps"), false);
         // right: alerts + players
         int ry = r.y() + 20;
@@ -294,29 +310,45 @@ public final class InspectorScreen extends Screen {
         }
     }
 
-    /** Bars of {@code v} (colour by load when {@code loadColors}), max per column as a thin mark, a dashed budget line. */
+    /**
+     * History graph. Tick-time style ({@code loadColors}): bars of the mean coloured by load, the per-column maximum as a
+     * dim band above the bar, the axis scaled to the data (so a 2 ms server is not a flat line under a 50 ms axis); the
+     * dashed budget line is drawn only when it is inside the axis. Line style (TPS, memory): a 2 px line over a faint
+     * fill, axis fixed at 0..budget.
+     */
     private void graph(GuiGraphics g, float[] v, float[] maxV, int x, int y, int w, int h, float budget, Component title, boolean loadColors) {
-        g.fill(x, y, x + w, y + h, 0x60000000);
-        float top = GraphMath.niceMax(GraphMath.max(v), budget);   // scale to the means; maxima above the top are clipped
-        if (!loadColors) top = budget;   // TPS axis fixed 0..20
+        g.fill(x, y, x + w, y + h, 0xFF05070A);
+        g.fill(x, y + h - 1, x + w, y + h, 0xFF2A2F38);
+        float peak = GraphMath.max(maxV != null && maxV.length > 0 ? maxV : v);
+        float top = loadColors ? GraphMath.niceMax(peak, 5f) : budget;
         float[][] cols = GraphMath.columns(v, w);
         float[][] mcols = maxV == null ? null : GraphMath.columns(maxV, w);
+        int prevY = -1;
         for (int i = 0; i < w; i++) {
             float mean = cols[2][i];
-            if (Float.isNaN(mean)) continue;
+            if (Float.isNaN(mean)) { prevY = -1; continue; }
             int yy = GraphMath.y(mean, top, h);
-            g.fill(x + i, y + yy, x + i + 1, y + h, loadColors ? GraphMath.loadColor(mean) : 0xFF55AAFF);
-            if (mcols != null && !Float.isNaN(mcols[1][i])) {
-                int my = GraphMath.y(mcols[1][i], top, h);
-                g.fill(x + i, y + my, x + i + 1, y + my + 1, 0xFFFFFFFF);
+            if (loadColors) {
+                int col = GraphMath.loadColor(mean);
+                if (mcols != null && !Float.isNaN(mcols[1][i])) {
+                    int my = GraphMath.y(mcols[1][i], top, h);
+                    if (my < yy) g.fill(x + i, y + my, x + i + 1, y + yy, (GraphMath.loadColor(mcols[1][i]) & 0x00FFFFFF) | 0x50000000);
+                }
+                g.fill(x + i, y + yy, x + i + 1, y + h, col);
+            } else {
+                g.fill(x + i, y + yy, x + i + 1, y + h, 0x3055AAFF);
+                int from = prevY < 0 ? yy : Math.min(prevY, yy), to = prevY < 0 ? yy : Math.max(prevY, yy);
+                g.fill(x + i, y + from, x + i + 1, y + Math.min(h, to + 2), 0xFF55AAFF);
+                prevY = yy;
             }
         }
-        int by = y + GraphMath.y(budget, top, h);
-        for (int i = 0; i < w; i += 4) g.fill(x + i, by, x + i + 2, by + 1, 0xC0FFFFFF);
-        g.drawString(font, fit(title.getString() + " (" + Fmt.f1(top) + ")", w - 4), x + 2, y + 2, WHITE, true);
-        String span = Component.translatable("nestworld_inspector.tier." + new String[] {"10m", "2h", "24h"}[tier]).getString()
-                + "  n=" + v.length;
-        g.drawString(font, span, x + w - font.width(span) - 2, y + h - lineH, GRAY, true);
+        if (budget <= top && loadColors) {
+            int by = y + GraphMath.y(budget, top, h);
+            for (int i = 0; i < w; i += 4) g.fill(x + i, by, x + i + 2, by + 1, 0xC0FFFFFF);
+        }
+        g.drawString(font, fit(title.getString() + " (0–" + Fmt.f1(top) + ")", w - 4), x + 2, y + 2, WHITE, true);
+        String span = Component.translatable("nestworld_inspector.tier." + new String[] {"10m", "2h", "24h"}[tier]).getString();
+        g.drawString(font, span, x + w - font.width(span) - 2, y + 2, GRAY, true);
     }
 
     // ------------------------------------------------------------------ dimensions & regions
@@ -372,8 +404,7 @@ public final class InspectorScreen extends Screen {
             Layout.Rect row = new Layout.Rect(content.x(), y - 1, content.w(), lineH);
             if (r.id() == selectedRegion) { g.fill(row.x(), row.y(), row.right(), row.bottom(), 0x40FFFFFF); sel = r; }
             g.fill(x, y, x + 6, y + 7, GraphMath.regionColor(r.id()));
-            y = cells(g, x + 10, y, rw, GraphMath.loadColor(r.ms()), "#" + r.id(), r.minCX() + ".." + r.maxCX() + ", " + r.minCZ() + ".."
-                    + r.maxCZ(), String.valueOf(r.chunks()), Fmt.f2(r.ms()), tr(r.freeRunning() ? "free" : "barrier"),
+            y = cells(g, x + 10, y, rw, GraphMath.loadColor(r.ms()), "#" + r.id(), regionBounds(r), regionSize(r), Fmt.f2(r.ms()), tr(r.freeRunning() ? "free" : "barrier"),
                     String.valueOf(r.entities()));
             final int id = r.id();
             clickRows.add(new Object[] {row, (Runnable) () -> selectedRegion = id});

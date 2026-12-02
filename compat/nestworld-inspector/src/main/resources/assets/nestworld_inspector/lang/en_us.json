@@ -124,5 +124,6 @@
   "nestworld_inspector.pins.kind.be": "block ent.",
   "nestworld_inspector.pins.kind.entity": "entity",
   "nestworld_inspector.mods.none": "nothing measured on MAIN in this window",
-  "nestworld_inspector.goto_short": "tp"
+  "nestworld_inspector.goto_short": "tp",
+  "nestworld_inspector.dims.whole_dim": "whole dimension (not split)"
 }
