@@ -8,6 +8,6 @@
   "mixins": ["EnergyContainerForeignMixin", "ChemicalTankForeignMixin", "FluidTankForeignMixin", "VariableChemicalTankForeignMixin", "VariableFluidTankForeignMixin", "InventorySlotForeignMixin",
              "MultiblockDataForeignMixin", "TileEntityMekanismForeignMixin", "TileEntityTransmitterForeignMixin", "TransmitterForeignMixin",
              "TransporterForeignMixin", "ProxyEnergyForeignMixin", "ProxyChemicalForeignMixin",
-             "ProxyFluidForeignMixin", "ProxyItemForeignMixin", "ProxyHeatForeignMixin"],
+             "ProxyFluidForeignMixin", "ProxyItemForeignMixin", "ProxyHeatForeignMixin", "DynamicNetworkForeignMixin", "EnergyNetworkForeignMixin", "BufferedTransmitterForeignMixin", "PathfinderCacheForeignMixin", "AcceptorCacheAccessor", "AcceptorInfoAccessor"],
   "injectors": { "defaultRequire": 1 }
 }

@@ -16,6 +16,7 @@ public abstract class TransporterForeignMixin {
     @WrapMethod(method = "insert(Lnet/minecraft/world/level/block/entity/BlockEntity;Lmekanism/common/lib/inventory/TransitRequest;Lmekanism/api/text/EnumColor;ZI)Lmekanism/common/lib/inventory/TransitRequest$TransitResponse;")
     private TransitRequest.TransitResponse nestworld$insert(BlockEntity outputter, TransitRequest request, EnumColor color, boolean doEmit, int min,
                                                             Operation<TransitRequest.TransitResponse> original) {
+        if (ForeignGuard.FINE) return ForeignGuard.callTx(ForeignGuard.P_TRANSPORTER, (mekanism.common.content.network.transmitter.Transmitter<?, ?, ?>) (Object) this, () -> original.call(outputter, request, color, doEmit, min));
         int t = ForeignGuard.enter(ForeignGuard.P_TRANSPORTER);
         try { return original.call(outputter, request, color, doEmit, min); } finally { ForeignGuard.exit(t); }
     }
@@ -23,6 +24,7 @@ public abstract class TransporterForeignMixin {
     @WrapMethod(method = "insertRR(Lmekanism/common/tile/TileEntityLogisticalSorter;Lmekanism/common/lib/inventory/TransitRequest;Lmekanism/api/text/EnumColor;ZI)Lmekanism/common/lib/inventory/TransitRequest$TransitResponse;")
     private TransitRequest.TransitResponse nestworld$insertRR(TileEntityLogisticalSorter outputter, TransitRequest request, EnumColor color, boolean doEmit, int min,
                                                               Operation<TransitRequest.TransitResponse> original) {
+        if (ForeignGuard.FINE) return ForeignGuard.callTx(ForeignGuard.P_TRANSPORTER, (mekanism.common.content.network.transmitter.Transmitter<?, ?, ?>) (Object) this, () -> original.call(outputter, request, color, doEmit, min));
         int t = ForeignGuard.enter(ForeignGuard.P_TRANSPORTER);
         try { return original.call(outputter, request, color, doEmit, min); } finally { ForeignGuard.exit(t); }
     }

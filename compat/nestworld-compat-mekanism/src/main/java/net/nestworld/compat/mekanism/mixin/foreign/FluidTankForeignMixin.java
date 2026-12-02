@@ -22,6 +22,16 @@ public abstract class FluidTankForeignMixin implements ForeignContainer {
     @Shadow @Final private IContentsListener listener;
     @Shadow protected FluidStack stored;
     @Unique private volatile Thread nestworld$busy;
+    @Unique private final net.nestworld.compat.mekanism.foreign.FineLocks.Leaf nestworld$leaf = net.nestworld.compat.mekanism.foreign.FineLocks.newLeaf("container");
+
+    @Override public net.nestworld.compat.mekanism.foreign.FineLocks.Leaf nestworld$leaf() { return nestworld$leaf; }
+
+    /** fine mode: no callback under a leaf -- the listener notification runs right after the leaf is released, same thread */
+    @WrapMethod(method = "onContentsChanged()V")
+    private void nestworld$changed(Operation<Void> original) {
+        if (net.nestworld.compat.mekanism.foreign.ForeignGuard.FINE && net.nestworld.compat.mekanism.foreign.FineLocks.deferNotification(() -> original.call())) return;
+        original.call();
+    }
     @Unique private BigInteger nestworld$expected;
 
     @Override public Thread nestworld$busy() { return nestworld$busy; }

@@ -1,5 +1,15 @@
 # nestworld-compat-mekanism changelog
 
+## 0.3.1 — 2026-12-02 (MEK-FOREIGN-THREAD-001 v2)
+- `-Dnestworld.compatMek.foreignGuard=off|global|fine` (`true` = `global`, the 0.3.0 lock). `fine`: structure lock S
+  (read for transmitter/network entries, write for the registry housekeeping), one lock per network (L1), one leaf per
+  container owner (L2) for every container mutation with the change notification deferred to the leaf release, leaves
+  for the registry sets and PathfinderCache; incompatible-network merges deferred to the registry write section; the
+  energy network emits from a buffer copy. Deadlock-freedom argument in docs/compat/MEK-FOREIGN-THREAD-001.md §9.2.
+- Item ledger (detector mode). Watchdog default 100 ms with holder stack. `foreignGuard` reports per-lock statistics.
+- `-Dnestworld.compatMek.refreshFast=true` (+`refreshFastVerify=N`): no-change fast path for refreshConnections(side);
+  NOT equivalent on the tested pack (verify disables it) — keep off.
+
 ## 0.3.0 — 2026-12-02 (MEK-FOREIGN-THREAD-001)
 - New, default OFF: `-Dnestworld.compatMek.foreignGuard=true` — one global reentrant Mekanism guard taken on every
   thread by the network tick, transmitter ticks / neighbour callbacks / lifecycle, connection refresh, ticks of

@@ -192,3 +192,125 @@ feature; threads only wait for each other. The waits are the cost (§5.4).
   variable-capacity ledger hook: D1-*, NC1), `-b` (not run). Runs D2-*, NC2, C*, W1 used jar c.
 - Rig: `/root/perf1b-rig/mek-rig/` (`setup.sh` recreates the server dir and the tmpfs world; `bin/run.sh`, `bin/summ.sh`).
   The tmpfs world was deleted after the runs; the owner's server was not touched.
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 9. v2 (addon 0.3.1): fine-grained locking — `-Dnestworld.compatMek.foreignGuard=off|global|fine`
+
+`global` = the 0.3.0 mechanism unchanged (one lock G); `fine` = below; `off` = no guard (kill switch). Detector,
+ledgers and the TEST-ONLY control work in every mode. Evidence: `/root/perf1b-rig/mek-unpin/foreign-002/`.
+
+### 9.1 Lock hierarchy (code: `foreign/FineLocks.java`, `foreign/ForeignGuard.runTx`)
+
+| level | object | taken by | rule |
+|---|---|---|---|
+| S (read/write) | one `ReentrantReadWriteLock` | READ: every transmitter / network entry (transmitter tick, neighbour change, `refreshConnections`, transmitter lifecycle, transporter insert, the network loop); WRITE: the registry housekeeping of the network tick (MAIN, once per tick: deferred merges, changed chunks, invalid transmitters, orphans, commits) | WRITE is taken only at top level by the registry tick (never while holding READ — counter `upgradeAttempts`, 0). |
+| L1 | one lock per `DynamicNetwork` object (`@Unique` field) | after S.read: the network's `onUpdate` (MAIN loop) and every entry on a transmitter of that network | a thread acquires L1 BLOCKING only while it holds no other L1. A second network's L1 is only `tryLock`ed; if busy, the entry (void, idempotent: neighbour change / refresh / lifecycle) is re-run at the release of the outermost L1 on the same thread, same tick (`l1Deferred`). Non-deferrable entries (transmitter tick, transporter insert) never nest in practice (`l1NestedBlocking`, must be 0). |
+| L2 (leaf) | per container OWNER: the tile (`TileEntityMekanism`), the network (its buffers), the transmitter; else the container itself | every container mutation (`insert/extract/set*/grow*` of energy, chemical, fluid and item containers), on every thread — so the tile's own tick writes, capability-proxy calls, the network emit into an acceptor, transmitter pulls and player menu clicks (they go through the slot methods) are all atomic per owner | innermost: nothing is acquired while a leaf is held. The container's `onContentsChanged` (the only callback inside a container method: tile `setChanged` → neighbour updates, network `onContentsChanged`) is deferred to the leaf release on the same thread, before the container method returns to its caller (`notificationsDeferred`). |
+| R, P | registry sets (`track/untrack/invalidate/registerOrphanTransmitter`, ticket-level event), `PathfinderCache` statics | any thread | collections only, no callback inside. |
+
+Network identity: networks are merged and split only under S.WRITE (registry commit / orphan assignment, and the
+incompatible-network merge `BufferedTransmitter.recheckConnectionPrechecked`, which outside S.WRITE is deferred to the
+next registry WRITE section — `mergesDeferred`). While a thread holds S.READ no network object can be replaced, so
+"lock the L1 of `transmitter.getTransmitterNetwork()`" names a stable lock (no union-find cell is needed: the WRITE
+section is the only place where the transmitter→network mapping changes, and it excludes every L1 holder).
+
+The energy network emits from a copy of its buffer read under the buffer's leaf (`EnergyNetworkForeignMixin`):
+stock passes the live `FloatingLong`, which a region-thread insert mutates in place; with the copy, sent ≤ copy ≤ stored
+(only the network tick extracts), so the following `extract(sent)` always succeeds in full.
+
+### 9.2 Deadlock-freedom proof (wait-for graph is acyclic)
+
+Possible blocking waits and what the waiter may hold at that moment:
+1. wait for S.read — holds nothing or S.read (reentrant reads are granted even with a queued writer).
+2. wait for S.write — only the registry tick on MAIN, holding nothing (it runs at ServerTickEvent END, outside every
+   Mekanism tick).
+3. wait for an L1 — holds S.read and no L1, no leaf.
+4. wait for a leaf — may hold S.read and L1s, never a leaf.
+5. wait for R / P / M-A locks / ledger stripes — may hold anything; their holders wait for nothing.
+
+Holders: a leaf holder waits only on (5) → terminal. An L1 holder waits only on (4)/(5) (second L1s by tryLock, no
+wait) → terminal. An S.read holder waits on (3)/(4)/(5); (3)'s holders are L1 holders → terminal. The S.write holder
+(MAIN) waits on (4)/(5) only (every L1 holder also holds S.read, so none exists while it holds WRITE). The S.write
+waiter waits on S.read holders, which never wait for S.write (no upgrade). No cycle ⇒ no deadlock, by construction.
+External: no code under any of these locks makes a blocking hop to MAIN (Core's cross-region read protection is a
+bounded tryLock + timeout). AE2 model A remains excluded (§4).
+
+### 9.3 Ordering arguments (what an observer could see)
+- Leaf notification deferral: a container method's `onContentsChanged` runs after the leaf is released and before the
+  method returns; nested notifications (a notification that mutates another container) run at that container's leaf
+  release, i.e. in the same nesting order as stock. Only another thread could observe the content change before the
+  notification — which is already a free interleaving between threads.
+- `l1Deferred`: a neighbour change / refresh / lifecycle on a second network, triggered while the thread holds another
+  network's L1 and that network is busy, runs at the release of the outer L1 — same thread, same tick, after the current
+  network step. A refresh recomputes from current world state, so the result is the stock result at that point.
+- `mergesDeferred`: an incompatible-network merge (tubes/pipes) requested outside S.WRITE runs in the next registry
+  WRITE section (MAIN, ≤ 1 tick) — counted; Mekanism itself performs all other merges there.
+
+### 9.4 Results v2 (jar `nestworld-compat-mekanism-0.3.1.jar`, same rig and protocol as §5; `foreign-002/`)
+
+Correctness (`detect` + `ledger`, boot + 240 s of ticking per run):
+
+| run | mode | foreign container mutations | overlaps | ledgers energy / fluid / chemical | items |
+|---|---|---|---|---|---|
+| F1-OFF | off (negative control) | all UNGUARDED (neighbour refresh 4.57 M, SolarFlux energy 1.41 M, tile chemical 59.8 k, transmitter 36.7 k, network emit 28.2 k, …) | **34** | 0 / 0 / 0 mismatched | 20 mismatched (see below) |
+| F1-FINE | fine | all guarded (incl. the 22 refreshes at chunk load) | **0** | 0 / 0 / 0 | 20 (same) |
+| NC3-FINE | fine + TEST-ONLY lose-one | — | 0 | **1 / 1 / 1 mismatched, \|diff\| = 10 000 (1 J) / 1 / 1** — exact | +1 |
+
+Fine-mode lock statistics (F1-FINE; acquisitions / contended / total wait): S.read 14.6 M / 317 / 8 ms; S.write 3 973 /
+59 / 1 ms; L1 15.1 M / 550 / 22 ms; L2 7.6 M / 32 / 0 ms. `upgradeAttempts` 0, `l1NestedBlocking` 0, `l1Deferred` 0,
+`mergesDeferred` 0, `l1TryNested` 0, notifications deferred 1.09 M, no wait > 100 ms. Contention is < 0.01 % of
+acquisitions: region threads working on network X no longer wait for MAIN's unrelated Mekanism work.
+
+Items: the item ledger is NOT usable as proof: factory input slots (`FactoryInputInventorySlot.setStackUnchecked`, public
+override used by factory sorting, and `mekanism_extras`' `ExtraFactoryInputInventorySlot`) mutate stacks outside the
+recorded methods; the same 20 containers mismatch identically in `off` and `fine` (modelling gap, not a race). The item
+detector (overlaps) is unaffected and is 0 in `fine`.
+
+Cost — noise pair off/off, then 3 triplets (orders off,fine,global / fine,global,off / off,fine,global), no detector
+(`cost-v2.txt`; MSPT = median of the 5 s polls; region-thread waits = total wait on the feature's locks per run):
+
+| run | MSPT avg | p50 | p95 | MAIN lock waits | region-thread lock waits |
+|---|---|---|---|---|---|
+| N0 off / off | 44.7 / 41.8 | 32.9 / 32.2 | 128.5 / 119.6 | — | — |
+| T1 off / fine / global | 43.0 / 44.2 / 48.3 | 35.1 / 31.8 / 36.5 | 109.3 / 122.4 / 136.9 | — / 1.25 s (one 712 ms S.write wait) / 3.5 s (max 205 ms) | — / 0.16 s / 15.1 s |
+| T2 fine / global / off | 43.5 / 42.9 / 44.7 | 31.2 / 34.0 / 36.8 | 116.7 / 112.7 / 116.1 | 0.05 s / 4.0 s (max 579 ms) / — | 0.04 s / 14.8 s / — |
+| T3 off / fine / global | 43.2 / 42.5 / 42.1 | 34.6 / 33.8 / 33.7 | 113.4 / 116.3 / 110.0 | — / 0.01 s / 5.1 s (max **2 315 ms**) | — / 0.16 s / 16.1 s |
+| median off / fine / global | 43.2 / 43.5 / 42.9 | 35.1 / 31.8 / 34.0 | 113.4 / 116.7 / 112.7 | | |
+
+- Noise (off runs, 5 of them): MSPT avg 41.8–44.7, p50 32.2–36.8, p95 109–129; the off/off pair differs by 2.9 / 0.7 /
+  8.9 ms. **fine vs off: Δavg +0.4, Δp50 −3.3, Δp95 +3.3 — within noise. Acceptance target met on this rig.**
+  (global is also within MSPT noise in this quieter series, but carries multi-hundred-ms to 2.3 s waits.)
+- Uncontended price of fine (JFR T2, samples whose innermost frame is lock/guard/ThreadLocal code, minus the same in off):
+  MAIN +1.2 % of samples (≈ 0.5 ms/tick of CPU), region threads +2.2 %. ≈ 43 M lock acquisitions per run (S.read +
+  L1 + L2) → ≈ 0.2 µs each including the thread-local bookkeeping. Cheap follow-up: one per-thread state object instead
+  of five ThreadLocals.
+
+The long waits (865 ms in 0.3.0, 712 ms S.write in T1-fine, 579 ms and 2.3 s in global): STRONGLY INDICATED to be the
+holder thread blocked outside the lock design — in T2-global the holder's stack (watchdog at 100 ms) is inside a
+synchronous log4j console write (`TerminalConsoleAppender` → `FileOutputStream.write`; stdout of the rig goes to a file
+on the SATA disk, which stalls for seconds under load, HOST-RULES); in T1-fine both region threads went silent for
+~0.8 s together (log gap 02:21:53.27 → 54.09 on both) with no long GC pause, i.e. a process/host-wide stall. In `fine`
+such a stall only reaches MAIN through S.write (MAIN needs every reader to leave once per tick) or through a shared
+network / container. Cheap follow-up (not in 0.3.1): take S.write only when the registry has housekeeping work
+(dirty sets / pending merges), so MAIN normally never waits for readers.
+
+MEK-REFRESH-FAST-001 (`-Dnestworld.compatMek.refreshFast=true`): **refuted by its own verify.** F0: 13 155 fast exits,
+verify run #205 found a neighbour (overworld, a `mekanism:` cable, side east) that hands out a NEW `LazyOptional` per
+`getCapability` call: stock then replaces the cached acceptor and marks it dirty every refresh; the fast exit would skip
+that. Fast path disabled itself (first mismatch). An exact fast path would need per-neighbour-type knowledge that the
+capability object is stable; not attempted. Flag stays, default off, documented as not equivalent on this pack.
+
+### 9.5 Remaining uncovered (v2)
+1. Item ledger (above). 2. Detector blind spots (unresolved owners, §7.1; L2 still covers them — the fallback leaf is the
+container itself). 3. Multiblock formation in non-master parts and the global managers (radiation, frequencies,
+recipe-cache init), as §7. 4. AE2 model A interplay (§4) — not analysed for `fine`. 5. The S.write dependency described
+above. Player menu clicks on MAIN are now covered in `fine` (slot methods take the owner's leaf).
+
+### 9.6 Recommendation
+`fine` is correct on this copy (overlaps 34 → 0, ledgers exact, negative control exact), deadlock-free by construction
+(§9.2), and its MSPT / p95 are within the measured noise of `off`. Recommended order for the owner's server (each only
+on the owner's "так"): (1) 0.3.2 = 0.3.1 + S.write only when needed + one ThreadLocal state object, re-run one off/fine
+triplet; (2) deploy with `-Dnestworld.compatMek.foreignGuard=fine` (detector/ledger off) after backup; kill switch =
+`off` (restart). `global` stays only as an A/B reference. The structural alternative (the solar farm's network ticking on
+its own region) is no longer needed for the race; it remains the way to remove the MAIN network tick for that farm.

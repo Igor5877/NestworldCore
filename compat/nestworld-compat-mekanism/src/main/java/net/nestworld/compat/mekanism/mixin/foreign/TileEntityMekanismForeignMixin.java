@@ -17,7 +17,11 @@ import org.spongepowered.asm.mixin.Unique;
  * capability containers (or is a formed multiblock's master) ticks under the Mekanism guard on every thread.
  */
 @Mixin(value = TileEntityMekanism.class, remap = false)
-public abstract class TileEntityMekanismForeignMixin implements ForeignOwner {
+public abstract class TileEntityMekanismForeignMixin implements ForeignOwner, net.nestworld.compat.mekanism.foreign.ForeignLeafHolder {
+    @org.spongepowered.asm.mixin.Unique private final net.nestworld.compat.mekanism.foreign.FineLocks.Leaf nestworld$leaf = net.nestworld.compat.mekanism.foreign.FineLocks.newLeaf("tile");
+
+    @Override public net.nestworld.compat.mekanism.foreign.FineLocks.Leaf nestworld$leaf() { return nestworld$leaf; }
+
     @Unique private volatile Thread nestworld$ticker;
     /** 0 = not computed, 1 = owns containers, 2 = owns none (containers are created in the constructor and never change) */
     @Unique private byte nestworld$owns;

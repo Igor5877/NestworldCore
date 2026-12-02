@@ -18,6 +18,8 @@ public final class ForeignMixinPlugin implements IMixinConfigPlugin {
     private static final Set<String> CONTAINER = Set.of(PKG + "EnergyContainerForeignMixin", PKG + "ChemicalTankForeignMixin",
             PKG + "FluidTankForeignMixin", PKG + "VariableChemicalTankForeignMixin", PKG + "VariableFluidTankForeignMixin", PKG + "InventorySlotForeignMixin", PKG + "MultiblockDataForeignMixin");
     public static volatile String state = "OFF";
+    private static final Set<String> FINE_ONLY = Set.of(PKG + "DynamicNetworkForeignMixin", PKG + "EnergyNetworkForeignMixin",
+            PKG + "BufferedTransmitterForeignMixin", PKG + "PathfinderCacheForeignMixin", PKG + "AcceptorCacheAccessor", PKG + "AcceptorInfoAccessor");
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -29,7 +31,7 @@ public final class ForeignMixinPlugin implements IMixinConfigPlugin {
             try { eligible = MekGateV2.evaluate().eligible(); } catch (Throwable t) { eligible = false; }
         } else eligible = false;
         active = eligible;
-        state = eligible ? "ACTIVE guard=" + ForeignGuard.GUARD + " detect=" + ForeignGuard.DETECT + " ledger=" + ForeignGuard.LEDGER
+        state = eligible ? "ACTIVE mode=" + ForeignGuard.MODE + " detect=" + ForeignGuard.DETECT + " ledger=" + ForeignGuard.LEDGER
                 + (ForeignGuard.TEST_LOSE_ONE ? " TEST-ONLY testLoseOne" : "") : "INELIGIBLE (gate)";
         if (eligible) MekCompat.LOG.info("[NW-MEK] MEK-FOREIGN-THREAD-001 {}", state);
         else MekCompat.LOG.error("[NW-MEK] MEK-FOREIGN-THREAD-001 requested but the Mekanism gate is not ELIGIBLE: feature OFF");
@@ -38,7 +40,8 @@ public final class ForeignMixinPlugin implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (!active) return false;
-        if (CONTAINER.contains(mixinClassName)) return ForeignGuard.DETECT || ForeignGuard.LEDGER;
+        if (CONTAINER.contains(mixinClassName)) return ForeignGuard.DETECT || ForeignGuard.LEDGER || ForeignGuard.FINE;
+        if (FINE_ONLY.contains(mixinClassName)) return ForeignGuard.FINE;
         return ForeignGuard.GUARD || ForeignGuard.DETECT;
     }
 

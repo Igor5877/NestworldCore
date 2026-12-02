@@ -16,4 +16,7 @@ public interface ForeignContainer {
 
     /** current stored amount in ledger units (energy: FloatingLong value * 10 000 + decimal) */
     BigInteger nestworld$amount();
+
+    /** fine mode: the container's own leaf (used when its listener carries none) */
+    FineLocks.Leaf nestworld$leaf();
 }

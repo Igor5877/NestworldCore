@@ -83,7 +83,7 @@ public final class MekCompatMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (FREQ_MIXINS.contains(mixinClassName)) return active && freqActive;
         // MEK-FOREIGN-THREAD-001: the registry wrap lives in this config (same target as M-A, so the late foreign-target check stays strict)
-        if (mixinClassName.equals(FREQ_MIXIN_PREFIX + "foreign.NetworkRegistryForeignMixin"))
+        if (mixinClassName.equals(FREQ_MIXIN_PREFIX + "foreign.NetworkRegistryForeignMixin") || mixinClassName.equals(FREQ_MIXIN_PREFIX + "foreign.RegistryInvoker"))
             return active && (net.nestworld.compat.mekanism.foreign.ForeignGuard.GUARD || net.nestworld.compat.mekanism.foreign.ForeignGuard.DETECT);
         return active;
     }

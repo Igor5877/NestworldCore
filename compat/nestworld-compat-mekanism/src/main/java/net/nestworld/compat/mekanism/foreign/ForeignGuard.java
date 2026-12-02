@@ -41,12 +41,20 @@ import net.nestworld.compat.mekanism.glue.MekCompat;
  * container in-flight marker counts OVERLAPS (two threads inside a mutation of the same container at once).
  */
 public final class ForeignGuard {
-    public static final boolean GUARD = Boolean.getBoolean("nestworld.compatMek.foreignGuard");
+    /** -Dnestworld.compatMek.foreignGuard=off|global|fine ("true" = global, the 0.3.0 behaviour). */
+    public static final String MODE;
+    static {
+        String m = System.getProperty("nestworld.compatMek.foreignGuard", "off").trim().toLowerCase(java.util.Locale.ROOT);
+        MODE = m.equals("true") || m.equals("global") ? "global" : m.equals("fine") ? "fine" : "off";
+    }
+    public static final boolean GLOBAL = MODE.equals("global");
+    public static final boolean FINE = MODE.equals("fine");
+    public static final boolean GUARD = GLOBAL || FINE;
     public static final boolean DETECT = Boolean.getBoolean("nestworld.compatMek.foreignDetect");
     public static final boolean LEDGER = Boolean.getBoolean("nestworld.compatMek.foreignLedger");
     /** TEST-ONLY: drop one unit once per resource kind after a successful insert, bypassing the ledger. */
     public static final boolean TEST_LOSE_ONE = Boolean.getBoolean("nestworld.compatMek.testLoseOne");
-    static final long WATCH_MS = Long.getLong("nestworld.compatMek.foreignWatchMs", 2000);
+    static final long WATCH_MS = Long.getLong("nestworld.compatMek.foreignWatchMs", 100);
 
     static final class Lock extends ReentrantLock {
         Thread holder() { return getOwner(); }
@@ -101,7 +109,7 @@ public final class ForeignGuard {
             ENTRIES[path].increment();
             if (!isMain(Thread.currentThread())) ENTRIES_OFFMAIN[path].increment();
         }
-        if (GUARD && lock) { lock(); return path | LOCKED; }
+        if (GLOBAL && lock) { lock(); return path | LOCKED; }
         return path;
     }
 
@@ -159,10 +167,60 @@ public final class ForeignGuard {
         else { waitsOther.increment(); waitNanosOther.add(d); maxWaitNanosOther.accumulateAndGet(d, Math::max); }
     }
 
-    private static String stack(StackTraceElement[] st) {
+    static String stack(StackTraceElement[] st) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < Math.min(st.length, 24); i++) sb.append("\n    at ").append(st[i]);
         return sb.toString();
+    }
+
+    // ================================================================================== fine-mode transmitter entries
+    static final LongAdder l1NestedBlocking = new LongAdder();
+
+    private static FineLocks.Leaf netLock(mekanism.common.content.network.transmitter.Transmitter<?, ?, ?> t) {
+        if (t == null || !t.hasTransmitterNetwork()) return null;
+        Object n = t.getTransmitterNetwork();
+        return n instanceof ForeignNetworkLock l ? l.nestworld$l1() : null;
+    }
+
+    /**
+     * Fine mode entry for transmitter work (tick, neighbour change, refresh, lifecycle): S.read + the L1 of the
+     * transmitter's network. {@code deferrable}: when another network's L1 is already held by this thread and this one
+     * is busy, the (idempotent, void) work is re-run at the release of the outermost L1 on this thread, same tick.
+     */
+    public static void runTx(int path, mekanism.common.content.network.transmitter.Transmitter<?, ?, ?> t, boolean deferrable, Runnable body) {
+        int tag = enter(path, false);
+        try {
+            FineLocks.readLock();
+            try {
+                FineLocks.Leaf l = netLock(t);
+                int a = FineLocks.acquireL1(l);
+                if (a == -1) {
+                    if (deferrable) {
+                        FineLocks.deferAfterL1(() -> runTx(path, t, true, body));
+                        return;
+                    }
+                    l1NestedBlocking.increment();
+                    FineLocks.acquireL1Blocking(l);
+                    a = 1;
+                }
+                try {
+                    body.run();
+                } finally {
+                    if (a == 1) FineLocks.releaseL1(l);
+                }
+            } finally {
+                FineLocks.readUnlock();
+            }
+        } finally {
+            exit(tag);
+        }
+    }
+
+    public static <T> T callTx(int path, mekanism.common.content.network.transmitter.Transmitter<?, ?, ?> t, Supplier<T> body) {
+        Object[] out = new Object[1];
+        runTx(path, t, false, () -> out[0] = body.get());
+        @SuppressWarnings("unchecked") T r = (T) out[0];
+        return r;
     }
 
     public static <T> T call(int path, Supplier<T> body) {
@@ -212,11 +270,16 @@ public final class ForeignGuard {
 
     /** Container mutation entry (outermost only). kind: energy/fluid/chemical/item. Returns true if it set the busy flag. */
     /** detector for refreshConnections on a transmitter that belongs to a (MAIN-ticked) network */
+    /** GLOBAL: G held; FINE: the L1 of the network being refreshed is held (checked by FineLocks.refreshHeld). */
+    static boolean guardedNow() {
+        return FINE ? FineLocks.l1HeldAny() : G.isHeldByCurrentThread();
+    }
+
     public static void refreshSeen(boolean hasNetwork) {
         if (!DETECT || !hasNetwork) return;
         Thread cur = Thread.currentThread();
         if (isMain(cur)) return;
-        String key = PATH[OUTER.get()[0]] + "|OFF_MAIN->MAIN(network)|connectionState|" + (G.isHeldByCurrentThread() ? "guarded" : "UNGUARDED");
+        String key = PATH[OUTER.get()[0]] + "|OFF_MAIN->MAIN(network)|connectionState|" + (guardedNow() ? "guarded" : "UNGUARDED");
         DETECT_COUNTS.computeIfAbsent(key, k -> new LongAdder()).increment();
     }
 
@@ -227,6 +290,20 @@ public final class ForeignGuard {
      * calling setStack) are neither detected nor recorded twice.
      */
     public static <T> T mutate(ForeignContainer c, String kind, Object listener, java.util.function.Supplier<T> op,
+                               java.util.function.BiFunction<T, BigInteger, BigInteger> reported) {
+        if (FINE) {
+            FineLocks.Leaf leaf = FineLocks.leafOf(c, listener);
+            FineLocks.lockLeaf(leaf);
+            try {
+                return mutate0(c, kind, listener, op, reported);
+            } finally {
+                FineLocks.unlockLeaf(leaf);
+            }
+        }
+        return mutate0(c, kind, listener, op, reported);
+    }
+
+    private static <T> T mutate0(ForeignContainer c, String kind, Object listener, java.util.function.Supplier<T> op,
                                java.util.function.BiFunction<T, BigInteger, BigInteger> reported) {
         Object prev = CUR_OP.get();
         if (prev == c) return op.get();
@@ -255,7 +332,7 @@ public final class ForeignGuard {
             unresolvedOwner.increment();
             UNRESOLVED_BY.computeIfAbsent(listener == null ? "null" : listener.getClass().getName(), k -> new LongAdder()).increment();
         } else if (owner != cur) {
-            boolean held = G.isHeldByCurrentThread();
+            boolean held = FINE ? FineLocks.leafHeld(c, listener) : G.isHeldByCurrentThread();
             String key = PATH[path] + "|" + (isMain(cur) ? "MAIN" : "OFF_MAIN") + "->" + (isMain(owner) ? "MAIN" : "OFF_MAIN")
                     + "|" + kind + "|" + (held ? "guarded" : "UNGUARDED");
             DETECT_COUNTS.computeIfAbsent(key, k -> new LongAdder()).increment();
@@ -345,7 +422,7 @@ public final class ForeignGuard {
 
     // ================================================================================== report
     public static String report() {
-        StringBuilder sb = new StringBuilder("MEK-FOREIGN-THREAD-001 guard=" + GUARD + " detect=" + DETECT + " ledger=" + LEDGER
+        StringBuilder sb = new StringBuilder("MEK-FOREIGN-THREAD-001 mode=" + MODE + " detect=" + DETECT + " ledger=" + LEDGER
                 + " testLoseOne=" + TEST_LOSE_ONE + "\nentries(all/offMain):");
         for (int i = 1; i < PATH.length; i++) sb.append(' ').append(PATH[i]).append('=').append(ENTRIES[i].sum()).append('/').append(ENTRIES_OFFMAIN[i].sum());
         sb.append("\nwaits main=").append(waitsMain.sum()).append(" (").append(waitNanosMain.sum() / 1_000_000).append(" ms, max ")
@@ -361,6 +438,8 @@ public final class ForeignGuard {
         sb.append(" unresolvedOwner=").append(unresolvedOwner.sum());
         UNRESOLVED_BY.entrySet().stream().sorted((a, b) -> Long.compare(b.getValue().sum(), a.getValue().sum())).limit(6)
                 .forEach(e -> sb.append("\n  unresolved listener ").append(e.getKey()).append(" = ").append(e.getValue().sum()));
+        if (FINE) sb.append('\n').append(FineLocks.report()).append(" l1NestedBlocking(must be 0)=").append(l1NestedBlocking.sum());
+        sb.append('\n').append(RefreshFast.report());
         if (LEDGER) sb.append('\n').append(ledgerReport());
         return sb.toString();
     }

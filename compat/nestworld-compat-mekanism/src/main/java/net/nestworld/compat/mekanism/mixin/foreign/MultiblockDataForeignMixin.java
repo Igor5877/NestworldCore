@@ -10,7 +10,11 @@ import org.spongepowered.asm.mixin.Unique;
 
 /** MEK-FOREIGN-THREAD-001 detector: owner thread of a multiblock's shared containers = the thread ticking its master. */
 @Mixin(value = MultiblockData.class, remap = false)
-public abstract class MultiblockDataForeignMixin implements ForeignOwner {
+public abstract class MultiblockDataForeignMixin implements ForeignOwner, net.nestworld.compat.mekanism.foreign.ForeignLeafHolder {
+    @org.spongepowered.asm.mixin.Unique private final net.nestworld.compat.mekanism.foreign.FineLocks.Leaf nestworld$leaf = net.nestworld.compat.mekanism.foreign.FineLocks.newLeaf("multiblock");
+
+    @Override public net.nestworld.compat.mekanism.foreign.FineLocks.Leaf nestworld$leaf() { return nestworld$leaf; }
+
     @Unique private volatile Thread nestworld$ticker;
 
     @Override public Thread nestworld$ticker() { return nestworld$ticker; }
