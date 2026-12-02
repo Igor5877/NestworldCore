@@ -155,7 +155,6 @@ public final class ForeignGuard {
                 Thread h = G.holder();
                 String m = cur.getName() + " waits " + (System.nanoTime() - t0) / 1_000_000 + " ms for the Mekanism guard (global) held by "
                         + (h == null ? "?" : h.getName() + stack(h.getStackTrace()));
-                MekCompat.LOG.warn("[NW-MEK] MEK-FOREIGN-THREAD-001: {}", m);
                 appendWaitFile(m);
             }
         } catch (InterruptedException ie) {
@@ -167,13 +166,37 @@ public final class ForeignGuard {
         else { waitsOther.increment(); waitNanosOther.add(d); maxWaitNanosOther.accumulateAndGet(d, Math::max); }
     }
 
-    /** every long wait (> foreignWatchMs) with its holder stack, appended to logs/mek-foreign-waits.log (survives log rollover) */
-    static synchronized void appendWaitFile(String msg) {
-        try {
-            java.nio.file.Path p = java.nio.file.Path.of("logs", "mek-foreign-waits.log");
-            java.nio.file.Files.writeString(p, java.time.LocalTime.now() + " " + msg + "\n", java.nio.file.StandardOpenOption.CREATE,
-                    java.nio.file.StandardOpenOption.APPEND);
-        } catch (Exception ignored) {
+    /**
+     * every long wait (> foreignWatchMs) with its holder stack: queued here and written by a daemon reporter thread to the
+     * server log and to logs/mek-foreign-waits.log (survives log rollover). 0.3.3: the waiting thread never does I/O --
+     * in 0.3.2 the synchronous file write on a slow disk made one 100 ms MAIN wait last 3.3 s.
+     */
+    private static final java.util.concurrent.ConcurrentLinkedQueue<String> WAITQ = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static final java.util.concurrent.atomic.AtomicBoolean REPORTER = new java.util.concurrent.atomic.AtomicBoolean();
+
+    static void appendWaitFile(String msg) {
+        WAITQ.add(java.time.LocalTime.now() + " " + msg);
+        if (REPORTER.compareAndSet(false, true)) {
+            Thread t = new Thread(() -> {
+                while (true) {
+                    try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                    String m;
+                    StringBuilder sb = new StringBuilder();
+                    while ((m = WAITQ.poll()) != null) {
+                        MekCompat.LOG.warn("[NW-MEK] MEK-FOREIGN long wait: {}", m);
+                        sb.append(m).append('\n');
+                    }
+                    if (sb.length() > 0) {
+                        try {
+                            java.nio.file.Files.writeString(java.nio.file.Path.of("logs", "mek-foreign-waits.log"), sb.toString(),
+                                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }, "NestWorld-MekForeign-WaitReporter");
+            t.setDaemon(true);
+            t.start();
         }
     }
 

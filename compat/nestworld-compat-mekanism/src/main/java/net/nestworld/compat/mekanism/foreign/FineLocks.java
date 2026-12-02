@@ -75,7 +75,13 @@ public final class FineLocks {
         String msg = cur.getName() + " waits " + (System.nanoTime() - t0) / 1_000_000 + " ms for " + K[k] + " held by "
                 + (holder == null ? "?" : holder.getName() + ForeignGuard.stack(holder.getStackTrace()));
         LONG_WAIT_STACKS.putIfAbsent(K[k] + "|" + cur.getName(), msg);
-        MekCompat.LOG.warn("[NW-MEK] MEK-FOREIGN fine: {}", msg);
+        ForeignGuard.appendWaitFile(msg);
+    }
+
+    private static void longWaitWrite(long t0) {
+        longWaits.increment();
+        String msg = Thread.currentThread().getName() + " waits " + (System.nanoTime() - t0) / 1_000_000 + " ms for S.write; readers:" + readers();
+        LONG_WAIT_STACKS.putIfAbsent("S.write|" + Thread.currentThread().getName(), msg);
         ForeignGuard.appendWaitFile(msg);
     }
 
@@ -96,7 +102,8 @@ public final class FineLocks {
     public static void readLock() {
         ACQ[0].increment();
         ReentrantReadWriteLock.ReadLock r = S.readLock();
-        if (r.tryLock()) return;
+        TState ts = TState.get();
+        if (r.tryLock()) { ts.readDepth++; return; }
         long t0 = System.nanoTime();
         try {
             while (!r.tryLock(ForeignGuard.WATCH_MS, TimeUnit.MILLISECONDS)) longWait(0, S.writer(), t0);
@@ -104,10 +111,24 @@ public final class FineLocks {
             r.lock();
             Thread.currentThread().interrupt();
         }
+        ts.readDepth++;
         waited(0, t0);
     }
 
-    public static void readUnlock() { S.readLock().unlock(); }
+    public static void readUnlock() {
+        TState.get().readDepth--;
+        S.readLock().unlock();
+    }
+
+    /** diagnostics: the threads currently inside S.read, with their stacks */
+    static String readers() {
+        StringBuilder sb = new StringBuilder();
+        synchronized (TState.ALL) {
+            for (java.util.Map.Entry<Thread, TState> e : TState.ALL.entrySet())
+                if (e.getValue().readDepth > 0) sb.append("\n  reader ").append(e.getKey().getName()).append(ForeignGuard.stack(e.getKey().getStackTrace()));
+        }
+        return sb.length() == 0 ? " (no reader visible)" : sb.toString();
+    }
 
     public static void writeLock() {
         ACQ[1].increment();
@@ -120,7 +141,7 @@ public final class FineLocks {
         if (w.tryLock()) return;
         long t0 = System.nanoTime();
         try {
-            while (!w.tryLock(ForeignGuard.WATCH_MS, TimeUnit.MILLISECONDS)) longWait(1, null, t0);
+            while (!w.tryLock(ForeignGuard.WATCH_MS, TimeUnit.MILLISECONDS)) longWaitWrite(t0);
         } catch (InterruptedException ie) {
             w.lock();
             Thread.currentThread().interrupt();

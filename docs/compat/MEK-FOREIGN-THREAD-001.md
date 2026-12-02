@@ -430,3 +430,57 @@ owner's "так" needed); (2) then re-run one soak + 3 pairs. If (1) is not want
   guards them); multiblock formation in non-master part ticks; global managers (radiation, frequencies, recipe-cache
   init); AE2 model A not analysed with `fine`; lock holders inherit the stalls of any blocking I/O called from Mekanism
   code (logging) — §10.5.
+
+## 11. Gate re-run on Core 47.4.598 (CORE-LOG-HOTPATH-001) — 2026-12-02
+
+Core installed from `/root/perf1b-rig/keyed/installers/forge-1.20.1-47.4.598-core-log-hotpath-001-installer.jar`
+(sha256 `04e1c74f…`) into the rig's own `libraries`; `net/nestworld/region/DiagReporter.class` present in the universal
+jar; `run.sh` → `1.20.1-47.4.598-core-log-hotpath-001`. Same owner addon set and flags; evidence
+`/root/perf1b-rig/mek-unpin/foreign-004/`. In 598, `RegionChunkView` no longer contains the cross-region diagnostic
+message at all (javap: no `cross-region getBlockEntity()` string, 4.1 kB class); periodic lines are written by the
+`NestWorld-DiagReporter` thread.
+
+Jar: 0.3.2 for the soak / pairs / negative control (as instructed), then **0.3.3** (= 0.3.2 + two diagnostics-only
+changes, see 11.2) for a confirming 60-min soak and one pair.
+
+### 11.1 Results on Core 598 (jar 0.3.2 unless stated)
+
+**(2) 60-min soak, `fine` + detector + ledgers (`runs/SOAK2-FINE`):** overlaps 0 at all six snapshots and at stop;
+ledgers energy / fluid / chemical exact every time (629 / 353 / 2 609 containers; 11.5 M / 1.38 M / 9.36 M ops);
+`upgradeAttempts` 0, `l1NestedBlocking` 0, frequencyTickFast mismatches 0; stop 19.0 s with the pre-stop save; host
+`memory.events max` 217 throughout. MAIN lock waits over the hour: L1 13 ms (max 1.4 ms), S.read 0, L2 2 ms.
+**Waits > 100 ms: one** (06:38:51, MAIN for S.write; 0.3.2 cannot name S.read holders). The ChunkViewDiag/log4j holders
+are gone (0 of them; 15 of 18 in the 595 soak). The single remaining S.write wait shows as 3.28 s in the S.write max
+counter, but only one 100 ms log entry exists: the second iteration of the waiting loop spanned the waiter's OWN
+synchronous write of that entry to `logs/mek-foreign-waits.log` and the server log (0.3.2 did that I/O on the waiting
+thread, here MAIN) — no GC pause or safepoint > 50 ms in that window (gc/safepoint log). Classification: a ~100 ms wait
+for an unidentified reader, inflated to 3.3 s by the 0.3.2 diagnostics themselves. Fixed in 0.3.3 (below).
+
+**(3) Negative control `-Dnestworld.diagLogAsync=false`, 20 min (`runs/NC-DIAGSYNC`):** 0 waits > 100 ms, overlaps 0.
+The control cannot bring the old holder back: in 598 the high-rate cross-region read report no longer exists in
+`RegionChunkView` (only the low-rate periodic lines move between the reporter thread and the region threads; in this run
+the region threads wrote ~120 `RegionThread` lines each). The valid control for the cause is therefore Core 595 vs 598
+with the same jar and rig: 595 soak 18 waits > 100 ms (15 with holder stacks inside
+`RegionChunkView.reportIfDue` → console write), 598 soak 1 (no log holder). Labelled STRONGLY INDICATED (cause removed,
+effect gone); the 20-min control on 598 is not evidence either way.
+
+**(1) Cost: noise pair + 3 pairs off/fine (`cost-598.txt`)**
+
+| run | MSPT avg | p50 | p95 | MAIN lock waits (fine) | region lock waits (fine) |
+|---|---|---|---|---|---|
+| N1 off / off | 45.2 / 46.7 | 32.0 / 35.6 | 146.7 / 143.7 | — | — |
+| Q1 off → fine | 43.7 → 46.0 | 32.7 → 34.8 | 131.4 → 129.1 | 3 ms | 0.11 s |
+| Q2 fine ← off | 43.5 → 44.3 | 34.6 → 33.7 | 118.2 → 115.4 | 2 ms | 0.06 s |
+| Q3 off → fine | 46.3 → 42.3 | 34.8 → 31.0 | 144.5 → 123.7 | 1 ms | 0.08 s |
+| median off → fine | 43.7 → 44.3 (+0.6) | 34.6 → 33.7 (−0.9) | 131.4 → 123.7 (−7.7) | | |
+
+Noise (off/off): 1.5 / 3.6 / 3.0 ms. Per pair: Q1 avg +2.3 (p50 +2.1 within noise, p95 better); Q2 and Q3 better or equal.
+Median within noise, no clearly worse pair; no wait > 100 ms in any pair. **Acceptance met on 598.**
+
+### 11.2 0.3.3 (diagnostics only) and its confirming soak on 598
+
+0.3.3 = 0.3.2 + (a) long-wait reports are queued and written by a daemon thread (`NestWorld-MekForeign-WaitReporter`);
+the waiting thread does no I/O; (b) an S.write wait names the current S.read holders with their stacks (per-thread read
+depth, plain field). No change to any lock decision. 60-min soak on 598 (`runs/SOAK3-FINE-033`): overlaps 0, ledgers
+exact at all snapshots and at stop (630 / 356 / 2 486 containers; 12.7 M / 1.33 M / 7.89 M ops), counters 0,
+**no wait > 100 ms**, MAIN waits: L1 93 ms total (max 62 ms), S.write 25 ms (max 9.6 ms); stop 17.2 s.

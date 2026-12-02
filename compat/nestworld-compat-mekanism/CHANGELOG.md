@@ -1,5 +1,10 @@
 # nestworld-compat-mekanism changelog
 
+## 0.3.3 — 2026-12-02 (diagnostics only)
+- Long-wait reports (> 100 ms) are written by a daemon reporter thread; the waiting thread no longer does file/log I/O
+  (in 0.3.2 that I/O stretched one 100 ms MAIN wait to 3.3 s).
+- An S.write long wait lists the threads currently inside S.read with their stacks.
+
 ## 0.3.2 — 2026-12-02 (MEK-FOREIGN-THREAD-001 release candidate)
 - `fine`: registry tick takes S.write only when there is housekeeping work (`writeSkipped`); all guard thread state in
   one thread-local; ledger snapshots exact under the container leaves; long waits (> 100 ms) with 64-frame holder
