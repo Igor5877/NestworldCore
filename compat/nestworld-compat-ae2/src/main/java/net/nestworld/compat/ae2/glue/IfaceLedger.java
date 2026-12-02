@@ -25,8 +25,8 @@ import java.util.concurrent.atomic.LongAdder;
 public final class IfaceLedger {
     private IfaceLedger() {}
 
-    public static final boolean ON = Boolean.getBoolean("nestworld.compatAe2.ifaceLedger");
-    public static final boolean TEST_LOSE_ONE = Boolean.getBoolean("nestworld.compatAe2.testIfaceLoseOne");
+    public static final boolean ON = net.nestworld.compat.ae2.glue.RigTools.flag("ifaceLedger");
+    public static final boolean TEST_LOSE_ONE = net.nestworld.compat.ae2.glue.RigTools.flag("testIfaceLoseOne");
     public static final java.util.concurrent.atomic.AtomicBoolean TEST_DONE = new java.util.concurrent.atomic.AtomicBoolean();
 
     public interface Acc {

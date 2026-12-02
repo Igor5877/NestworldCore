@@ -54,7 +54,7 @@ public final class Ae2CompatMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (FIXTURE_ONLY.contains(mixinClassName)) return active && Boolean.getBoolean("nestworld.compatAe2.fixtures");
+        if (FIXTURE_ONLY.contains(mixinClassName)) return active && net.nestworld.compat.ae2.glue.RigTools.flag("fixtures");
         return active;
     }
 

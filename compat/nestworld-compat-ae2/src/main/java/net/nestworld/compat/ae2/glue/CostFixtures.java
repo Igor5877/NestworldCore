@@ -37,7 +37,7 @@ import net.minecraftforge.items.IItemHandlerModifiable;
  * are checked against the conservation ledger (before + inserted = after + extracted).
  */
 public final class CostFixtures {
-    public static final boolean ENABLED = Boolean.getBoolean("nestworld.compatAe2.costFixtures");
+    public static final boolean ENABLED = net.nestworld.compat.ae2.glue.RigTools.flag("costFixtures");
 
     private CostFixtures() { }
 

@@ -25,7 +25,7 @@ import net.nestworld.compat.ae2.mixin.TickManagerServiceAccessor;
 public final class T2Fixtures {
     public enum Kind { STALE, WAKE, ALERT, SELF }
 
-    public static final boolean ENABLED = Boolean.getBoolean("nestworld.compatAe2.fixtures");
+    public static final boolean ENABLED = net.nestworld.compat.ae2.glue.RigTools.flag("fixtures");
     private static final int SETTLE_CALLBACKS = 2, OBSERVE_TICKS = 60;
 
     private static volatile Run current;

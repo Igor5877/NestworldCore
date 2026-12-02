@@ -17,8 +17,8 @@ import java.util.concurrent.atomic.LongAdder;
  */
 public final class SophLedger {
     private SophLedger() {}
-    public static final boolean ON = Boolean.getBoolean("nestworld.compatAe2.sophLedger");
-    public static final boolean TEST_LOSE_ONE = Boolean.getBoolean("nestworld.compatAe2.testSophLoseOne");
+    public static final boolean ON = net.nestworld.compat.ae2.glue.RigTools.flag("sophLedger");
+    public static final boolean TEST_LOSE_ONE = net.nestworld.compat.ae2.glue.RigTools.flag("testSophLoseOne");
     public static final AtomicBoolean TEST_DONE = new AtomicBoolean();
 
     public static final class Rec {

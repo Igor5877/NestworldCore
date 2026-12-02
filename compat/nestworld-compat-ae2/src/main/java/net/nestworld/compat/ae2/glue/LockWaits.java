@@ -21,8 +21,8 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public final class LockWaits {
     private LockWaits() {}
-    public static final boolean ON = Boolean.getBoolean("nestworld.compatAe2.ae2LockWaitLog");
-    public static final boolean STALL = Boolean.getBoolean("nestworld.compatAe2.stallDump");
+    public static final boolean ON = net.nestworld.compat.ae2.glue.RigTools.flag("ae2LockWaitLog");
+    public static final boolean STALL = net.nestworld.compat.ae2.glue.RigTools.flag("stallDump");
     static final long LONG_NS = TimeUnit.MILLISECONDS.toNanos(100);
     static final LongAdder contended = new LongAdder(), contendedInMekTx = new LongAdder(), longWaits = new LongAdder(), stalls = new LongAdder();
     static volatile long maxWaitNs;

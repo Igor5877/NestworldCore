@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.LongAdder;
 /** MEK-GUARD interplay census (flag {@code mekInterplayCensus}, rig only): see MekInterplayCensusMixin. */
 public final class MekInterplay {
     private MekInterplay() {}
-    public static final boolean ON = Boolean.getBoolean("nestworld.compatAe2.mekInterplayCensus");
+    public static final boolean ON = net.nestworld.compat.ae2.glue.RigTools.flag("mekInterplayCensus");
     static final LongAdder entries = new LongAdder(), underAe2Lock = new LongAdder();
     static final Map<String, LongAdder> BY = new ConcurrentHashMap<>();
     static final List<String> SAMPLES = new ArrayList<>();

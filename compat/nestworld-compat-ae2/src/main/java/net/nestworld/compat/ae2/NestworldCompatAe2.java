@@ -26,6 +26,8 @@ public final class NestworldCompatAe2 {
 
     public NestworldCompatAe2() {
         MinecraftForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> register(e.getDispatcher()));
+        String rig = net.nestworld.compat.ae2.glue.RigTools.startupLine();
+        if (rig != null) net.nestworld.compat.ae2.glue.Ae2Compat.LOG.warn("[nestworld-compat-ae2] {}", rig);
         net.nestworld.compat.ae2.glue.CraftLoad.init();   // TEST-ONLY (flag testCraftLoad), no-op otherwise
         if (net.nestworld.compat.ae2.glue.LockWaits.STALL) MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStartedEvent e) ->
                 net.nestworld.compat.ae2.glue.LockWaits.startStallWatch(e.getServer()));   // rig only (flag stallDump)

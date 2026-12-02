@@ -1925,7 +1925,7 @@ public final class BusTransit {
 
     /** TEST-ONLY negative control (-Dnestworld.compatAe2.testTransitLoseOne=true): ONE export push silently loses one unit
      *  (neither pushed, held nor counted) — the ledger must show invariant 1. Never on live. */
-    static final boolean TEST_LOSE_ONE = Boolean.getBoolean("nestworld.compatAe2.testTransitLoseOne");
+    static final boolean TEST_LOSE_ONE = net.nestworld.compat.ae2.glue.RigTools.flag("testTransitLoseOne");
     static final java.util.concurrent.atomic.AtomicBoolean TEST_LOST_DONE = new java.util.concurrent.atomic.AtomicBoolean();
     static final LongAdder TEST_LOST = new LongAdder();
 

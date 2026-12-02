@@ -31,7 +31,7 @@ public final class ClusterTeardownPorts {
      * (negative control only).
      */
     public static final boolean HONOR_OVERRIDES =
-            !"false".equalsIgnoreCase(System.getProperty("nestworld.compatAe2.teardownHonorOverrides", "true"));
+            !"false".equalsIgnoreCase(net.nestworld.compat.ae2.glue.RigTools.property("teardownHonorOverrides", "true"));
 
     private static final ClassValue<Boolean> OVERRIDES_BREAK_CLUSTER = new ClassValue<>() {
         @Override

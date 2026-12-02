@@ -31,7 +31,7 @@ import net.minecraftforge.items.ItemStackHandler;
  * and the final slot contents; then restores the inventory. {@code bench}: a per-tick extract/insert loop for spark.
  */
 public final class AppliedEnhFixtures {
-    public static final boolean ENABLED = Boolean.getBoolean("nestworld.compatAe2.appliedEnhFixtures");
+    public static final boolean ENABLED = net.nestworld.compat.ae2.glue.RigTools.flag("appliedEnhFixtures");
 
     private AppliedEnhFixtures() { }
 

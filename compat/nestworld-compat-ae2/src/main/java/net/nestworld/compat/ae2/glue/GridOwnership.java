@@ -73,11 +73,11 @@ final class GridOwnership {
             // ref only); AE2 energy acceptor (no neighbour access; its FE ingress is the audited energy domain)
             "ResearchUnitFrameBE", "EnergyAcceptorBlockEntity");
     /** TEST-ONLY negative control (rig): disable IFACE-PART-GUARD (the pre-0.10.0k registration hole). Never on live. */
-    static final boolean TEST_NO_IFACE_PART_GUARD = Boolean.getBoolean("nestworld.compatAe2.testNoIfacePartGuard");
+    static final boolean TEST_NO_IFACE_PART_GUARD = net.nestworld.compat.ae2.glue.RigTools.flag("testNoIfacePartGuard");
     static final boolean SOUL_ADAPTER = Boolean.getBoolean("nestworld.compatAe2.soulAdapter");
     static final LongAdder soulAdapter = new LongAdder();
     static volatile String lastRefusal = "-";
-    static final Set<String> TEST_ONLY_COVERED = Set.of(System.getProperty("nestworld.compatAe2.unpinTestCoveredTypes", "")
+    static final Set<String> TEST_ONLY_COVERED = Set.of(net.nestworld.compat.ae2.glue.RigTools.property("unpinTestCoveredTypes", "")
             .split(",")).stream().filter(x -> !x.isBlank()).collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private GridOwnership() {}

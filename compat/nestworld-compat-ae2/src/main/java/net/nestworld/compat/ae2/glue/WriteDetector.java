@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.LongAdder;
 public final class WriteDetector {
     private WriteDetector() {}
 
-    public static final boolean ON = Boolean.getBoolean("nestworld.compatAe2.writeDetector");
+    public static final boolean ON = net.nestworld.compat.ae2.glue.RigTools.flag("writeDetector");
 
     static final class Rec {
         final String cls;

@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.LongAdder;
  */
 public final class PinnedEntryCensus {
     private PinnedEntryCensus() {}
-    public static final boolean ON = Boolean.getBoolean("nestworld.compatAe2.pinnedEntryCensus");
+    public static final boolean ON = net.nestworld.compat.ae2.glue.RigTools.flag("pinnedEntryCensus");
 
     static volatile int mainPhaseDepth;            // MAIN only writes
     public static void mainPhase(boolean enter) { if (ON && Ae2Compat.onMainThread()) mainPhaseDepth += enter ? 1 : -1; }

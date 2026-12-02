@@ -38,7 +38,7 @@ import net.minecraft.world.phys.AABB;
  * Windows count scheduled operations and network delta at exact server ticks (reference vs transit).
  */
 public final class BusTransitFixtures {
-    public static final boolean ENABLED = Boolean.getBoolean("nestworld.compatAe2.fixtures");
+    public static final boolean ENABLED = net.nestworld.compat.ae2.glue.RigTools.flag("fixtures");
 
     static final class Station {
         final int id;

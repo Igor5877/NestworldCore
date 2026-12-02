@@ -34,9 +34,9 @@ import java.util.concurrent.atomic.LongAdder;
  * amount; the requester accepts nothing, so AE2 stores the output in the network exactly as for a requester-less job.
  */
 public final class CraftLoad implements ICraftingRequester, ICraftingSimulationRequester {
-    static final String SPEC = System.getProperty("nestworld.compatAe2.testCraftLoad", "");
+    static final String SPEC = net.nestworld.compat.ae2.glue.RigTools.property("testCraftLoad", "");
     public static final boolean ON = !SPEC.isBlank();
-    static final int START_TICK = Integer.getInteger("nestworld.compatAe2.testCraftLoadStartTick", 400);
+    static final int START_TICK = net.nestworld.compat.ae2.glue.RigTools.integer("testCraftLoadStartTick", 400);
 
     private static CraftLoad INSTANCE;
     final int jobs; final long amount;
@@ -50,7 +50,7 @@ public final class CraftLoad implements ICraftingRequester, ICraftingSimulationR
             expectedUnits = new LongAdder(), shortDelivery = new LongAdder();
     String selection = "-", phase = "waiting", gridInfo = "-", placedInfo = "-";
     boolean placed;
-    static final int CPUS_TO_PLACE = Integer.getInteger("nestworld.compatAe2.testCraftLoadCpus", 8);
+    static final int CPUS_TO_PLACE = net.nestworld.compat.ae2.glue.RigTools.integer("testCraftLoadCpus", 8);
     List<Object[]> probing;                                              // {key, future}
     final List<String> mismatchSamples = new ArrayList<>();
 

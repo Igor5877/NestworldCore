@@ -25,8 +25,8 @@ final class RecipeReplayFinalGuard implements IExtension {
         if(node.name.equals("com/atir/molecularmanipulator/blockentity/MolecularAutoCrafter")){
             MolecularTokenContract.replayIdentity=MolecularReplayShape.validate(node);
             MolecularTokenContract.replayReason=MolecularReplayShape.detail;
-            String dump=System.getProperty("nestworld.compatAe2.molecularRecipeReplayShapeDump");
-            if(dump!=null&&Boolean.getBoolean("nestworld.compatAe2.molecularRecipeTokenFixtures"))try {
+            String dump=net.nestworld.compat.ae2.glue.RigTools.property("molecularRecipeReplayShapeDump", null);
+            if(dump!=null&&net.nestworld.compat.ae2.glue.RigTools.flag("molecularRecipeTokenFixtures"))try {
                 var text=new StringBuilder(MolecularReplayShape.detail).append('\n');
                 for(var method:node.methods)if(method.name.equals("decode")||method.name.contains("freshIdentity")||method.name.contains("bridge")||method.name.contains("lambda$decode"))text.append(method.name).append(method.desc).append('\n').append(MolecularReplayShape.render(method)).append('\n');
                 java.nio.file.Files.writeString(java.nio.file.Path.of(dump),text);
