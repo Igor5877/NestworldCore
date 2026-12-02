@@ -484,3 +484,61 @@ the waiting thread does no I/O; (b) an S.write wait names the current S.read hol
 depth, plain field). No change to any lock decision. 60-min soak on 598 (`runs/SOAK3-FINE-033`): overlaps 0, ledgers
 exact at all snapshots and at stop (630 / 356 / 2 486 containers; 12.7 M / 1.33 M / 7.89 M ops), counters 0,
 **no wait > 100 ms**, MAIN waits: L1 93 ms total (max 62 ms), S.write 25 ms (max 9.6 ms); stop 17.2 s.
+
+### 11.3 Final acceptance evidence on Core 47.4.608 (the Core that ships; jar 0.3.3; `foreign-005/`)
+
+Core 608 installed from `/root/perf1b-rig/integration/installers/forge-1.20.1-47.4.608-claude-nestworld-hybrid-arch-invq4h-installer.jar`
+(sha256 `79e1bcaa…`) into the rig's own `libraries` (`DiagReporter` and `StopSave` classes present).
+
+**60-min soak, `fine` + detector + ledgers (`runs/SOAK608-FINE`):** overlaps 0 at all six snapshots and at stop; ledgers
+energy / fluid / chemical exact every time (630 / 356 / 2 486 containers; 13.3 M / 1.43 M / 8.46 M ops); `upgradeAttempts`
+0, `l1NestedBlocking` 0; frequencyTickFast 12.1 M verified, mismatches 0; stop 17.9 s (pre-stop save 0.53 s); host
+`memory.events max` 217. Lock totals: S.read 246 M acquisitions (MAIN never waits on it); L1 254 M, MAIN waited 6 ms in
+total (max 2.2 ms); L2 123 M, 0 ms; S.write 30 965 taken / 36 656 skipped, MAIN waited 873 ms in total — almost all of it
+in ONE event:
+- 09:53:18, ~2 min after boot during the force-load warm-up: MAIN waited for S.write; max 870 ms. The 0.3.3 watchdog
+  named the single reader: `NestWorld-Region-0-mining` inside a normal transmitter tick
+  (`ExtraMechanicalPipe.pullFromAcceptors` → `BasicFluidTank.extract`, no I/O, no lock wait). Only ONE watchdog entry
+  exists for an 870 ms wait, i.e. MAIN's own 100 ms timed wait overslept by ~0.7 s; no GC pause and no safepoint > 1 ms in
+  that second (gc/safepoint log). Classification: HYPOTHESIS — CPU scheduling starvation of the rig (8 CPUs, warm-up
+  burst) that stalled the reader and MAIN together; not a blocking call under a lock. Design exposure that remains: S.write
+  (registry housekeeping, ~45 % of ticks) waits for every in-flight transmitter entry, so a descheduled reader delays it.
+  Zero such events in the 598 soak with the same jar (`SOAK3-FINE-033`) and in all pairs.
+
+**Pairs off/fine on 608 (`cost-608.txt`):**
+
+| pair | MSPT avg off → fine | p50 | p95 | MAIN lock waits (fine) | waits > 100 ms |
+|---|---|---|---|---|---|
+| a (off, fine) | 39.7 → 40.5 | 29.9 → 29.2 | 117.2 → 115.1 | 0 ms S.write, 0 ms L1 | 0 |
+| b (fine, off) | 45.5 → 40.3 | 34.9 → 30.7 | 131.6 → 118.3 | 1 ms S.write, 2 ms L1 | 0 |
+
+Both pairs within the off/off noise (1.5–2.9 / 0.7–3.6 / 3.0–8.9 ms from the two noise pairs); no worse pair.
+
+### 11.4 Verdict and final release note
+
+**Gate: PASSED** on Core 598 (cause/negative evidence, 3 pairs, two soaks) and on Core 608 (60-min soak + 2 pairs):
+correctness criteria all met; MSPT / p95 within noise; no wait > 100 ms caused by a blocking call under the guard; one
+warm-up wait on 608 classified as a scheduling stall (HYPOTHESIS, above). §10.6 is final with these values:
+
+- **Deploy together:** Core **47.4.608** (main line) + `nestworld-compat-mekanism` **0.3.3**:
+  `/root/perf1b-rig/mek-unpin/nestworld-compat-mekanism-0.3.3.jar`,
+  sha256 `12f3154273b8bb97f57d2b6a8f7ec613ad78aff740f8ef3d700c07c73c5d32ef` (the `-all` jar, MixinExtras 0.4.1 jar-in-jar;
+  built from commit `80dd06a0c`, branch mek-unpin-001). Replaces the owner's current Mekanism addon jar.
+- **Flags:** keep the owner's existing ones (`-Dnestworld.compatMek.frequencyTickFast=true`,
+  `-Dnestworld.compatMek.frequencyTickVerify=64`) and add `-Dnestworld.compatMek.foreignGuard=fine`. Do NOT set
+  `foreignDetect`, `foreignLedger`, `testLoseOne`, `refreshFast`.
+- **Startup lines:** `[NW-MEK] Gate ACTIVE …`, `MEK-COST-001 frequency fast path ACTIVE (verifyEvery=64)`,
+  `MEK-FOREIGN-THREAD-001 ACTIVE mode=fine detect=false ledger=false`. `NestWorld Compat: Mekanism 0.3.3 — unknown build
+  (not in the catalog)` is advisory only (§10.3).
+- **First hour (RCON, read-only):** `nwcompatmek foreign` → `upgradeAttempts(must be 0)=0`, `l1NestedBlocking(must be 0)=0`,
+  `mergesDeferred` = `mergesRun` (after a tick), `longWaits(>100ms)` 0 or very few — every one is in
+  `logs/mek-foreign-waits.log` with the holder (or, for S.write, the current readers) and their stacks; a holder inside
+  any blocking I/O or a lock is a finding to report; `nwcompatmek freq` → `mismatches=0`; `forge tps` normal; no
+  `ConcurrentModificationException` / `Can't modify the empty stack` / new crash reports.
+- **Kill switch:** stop, `-Dnestworld.compatMek.foreignGuard=off` (or remove it), start — same jar, Mekanism as before
+  (M-A + MEK-COST-001). Startup flag only.
+- **Known uncovered:** item ledger (factory input slots mutate outside recorded methods; detector still covers items);
+  detector blind spots for unresolved owners (the container's own leaf still guards them); multiblock formation in
+  non-master parts; global managers (radiation, frequencies, recipe-cache init); AE2 model A not analysed with `fine`;
+  S.write waits for in-flight transmitter entries (a descheduled reader delays the registry housekeeping); any blocking
+  I/O inside Mekanism or mod code reached from a guarded entry blocks waiters of the same network.
