@@ -255,9 +255,11 @@ public final class ClientInspector {
         }
         int y = 4;
         for (Component c : lines) {
-            g.fill(2, y - 1, 6 + font.width(c), y + 9, 0x90000000);
-            g.drawString(font, c, 4, y, 0xFFFFFFFF, false);
-            y += 10;
+            for (var seq : font.split(c, Math.max(80, width - 12))) {   // wrap long lines (legend) at narrow GUI scales
+                g.fill(2, y - 1, 6 + font.width(seq), y + 9, 0x90000000);
+                g.drawString(font, seq, 4, y, 0xFFFFFFFF, false);
+                y += 10;
+            }
         }
     }
 

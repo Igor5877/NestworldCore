@@ -54,6 +54,8 @@ class ViewsAndLayoutTest {
         assertEquals(7, l.get(0).at(0, 0).id());
         assertNull(l.get(0).at(10, 0));
         assertEquals(400, l.get(0).regions().get(0).chunks());
+        Views.Region world = new Views.Region(0, -1875000, -1875000, 1875000, 1875000, 1f, false, 0);
+        assertEquals(3750001L * 3750001L, world.chunks(), "a world-sized region must not overflow");
 
         CompoundTag n = new CompoundTag();
         n.putInt("cx", 5);

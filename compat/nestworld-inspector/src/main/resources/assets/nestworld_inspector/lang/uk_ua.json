@@ -122,5 +122,7 @@
   "nestworld_inspector.pins.col.why": "Причина",
   "nestworld_inspector.pins.kind.mod": "мод",
   "nestworld_inspector.pins.kind.be": "блок-сут.",
-  "nestworld_inspector.pins.kind.entity": "сутність"
+  "nestworld_inspector.pins.kind.entity": "сутність",
+  "nestworld_inspector.mods.none": "на MAIN за це вікно нічого не виміряно",
+  "nestworld_inspector.goto_short": "тп"
 }

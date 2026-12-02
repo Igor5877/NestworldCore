@@ -493,9 +493,12 @@ public final class InspectorService {
             c.putLong("gcMs", gc.durationMs());
         }
         // the Core spike-log record(s) of this second: dimension, dominant phase
+        // pick the record whose dimension tick is closest to this server tick and not longer than it (+10 %): a
+        // dimension's tick is part of the server tick, so a longer record belongs to another tick of that second
         InspectorSpikes.Spike best = null;
         for (InspectorSpikes.Spike s : InspectorSpikes.recent(nowMs - 1500)) {
-            if (best == null || s.tickMs() > best.tickMs()) best = s;
+            if (s.tickMs() > ms * 1.1) continue;
+            if (best == null || Math.abs(ms - s.tickMs()) < Math.abs(ms - best.tickMs())) best = s;
         }
         if (best != null) {
             c.putString("dim", best.dim());

@@ -39,6 +39,11 @@ int    schema         schema version of this message kind (currently 1)
 - Golden vector (asserted by `InspectorTests.wireGolden` and the client's `WireTest`): `frame("hello", 1, {protocol:1})`
   = `0100000568656c6c6f000000010a000003000870726f746f636f6c0000000100`.
 - Bodies above 8 KiB are gzip-compressed by the sender.
+- Bodies are read with a strict NBT reader (`InspectorNbt`, client `SafeNbt`): same format, depth ≤ 32, accounted size
+  ≤ limit, array/list lengths checked before allocation, malformed input = plain IOException. Vanilla `NbtIo.read`
+  is NOT used for untrusted bytes: its error path builds a `CrashReport` whose `SystemReport` runs `lshw` — found by
+  the in-server self-test, where 2000 fuzzed frames held the Server thread for minutes (thread dump
+  `/root/perf1b-rig/inspector/logs/hang1.txt`). A malicious client could otherwise freeze MAIN with garbage frames.
 - Readers skip unknown NBT keys and treat a missing number as "unknown" (NaN), never as 0. Unknown message types are
   ignored by the client and answered with `error unknown` by the server.
 

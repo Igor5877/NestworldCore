@@ -76,7 +76,7 @@ public final class Views {
     // ------------------------------------------------------------------ regions
 
     public record Region(int id, int minCX, int minCZ, int maxCX, int maxCZ, float ms, boolean freeRunning, int entities) {
-        public int chunks() { return (maxCX - minCX + 1) * (maxCZ - minCZ + 1); }
+        public long chunks() { return (long) (maxCX - minCX + 1) * (maxCZ - minCZ + 1); }
         public boolean contains(int cx, int cz) { return cx >= minCX && cx <= maxCX && cz >= minCZ && cz <= maxCZ; }
     }
     public record DimRegions(String id, int band, List<Region> regions) {

@@ -255,16 +255,17 @@ public final class InspectorScreen extends Screen {
             text(g, Component.translatable("nestworld_inspector.waiting_data"), x, y, GRAY);
             return;
         }
-        y = text(g, Component.translatable("nestworld_inspector.ov.tps", Fmt.f1(o.tps()), Fmt.f1(o.mspt()), Fmt.f1(o.msptMax())), x, y,
-                GraphMath.loadColor(o.mspt()));
+        int lw = l.w() - 6;
+        y = text(g, fit(Component.translatable("nestworld_inspector.ov.tps", Fmt.f1(o.tps()), Fmt.f1(o.mspt()), Fmt.f1(o.msptMax()))
+                .getString(), lw), x, y, GraphMath.loadColor(o.mspt()));
         if (o.kpi() != null) {
-            y = text(g, Component.translatable("nestworld_inspector.ov.kpi", Fmt.f2(o.kpi().serialMs()), Fmt.f2(o.kpi().parallelMs()),
-                    Fmt.pct(o.kpi().fraction())), x, y, WHITE);
+            y = text(g, fit(Component.translatable("nestworld_inspector.ov.kpi", Fmt.f2(o.kpi().serialMs()), Fmt.f2(o.kpi().parallelMs()),
+                    Fmt.pct(o.kpi().fraction())).getString(), lw), x, y, WHITE);
         }
-        y = text(g, Component.translatable("nestworld_inspector.ov.heap", Fmt.mb(o.heap().usedMb()), Fmt.mb(o.heap().maxMb()),
-                Fmt.mb(o.heap().afterGcMb())), x, y, WHITE);
-        y = text(g, Component.translatable("nestworld_inspector.ov.misc", Fmt.duration(o.uptimeS()), o.longTicks10m(), o.players().size()),
-                x, y, GRAY);
+        y = text(g, fit(Component.translatable("nestworld_inspector.ov.heap", Fmt.mb(o.heap().usedMb()), Fmt.mb(o.heap().maxMb()),
+                Fmt.mb(o.heap().afterGcMb())).getString(), lw), x, y, WHITE);
+        y = text(g, fit(Component.translatable("nestworld_inspector.ov.misc", Fmt.duration(o.uptimeS()), o.longTicks10m(),
+                o.players().size()).getString(), lw), x, y, GRAY);
         Views.History h = m.history(tier);
         int gh = Math.max(30, (l.bottom() - y - 3 * lineH) / 2);
         graph(g, h == null ? new float[0] : h.get("mspt"), h == null ? new float[0] : h.get("msptMax"), x, y + lineH, l.w() - 6, gh,
@@ -273,7 +274,7 @@ public final class InspectorScreen extends Screen {
                 Component.translatable("nestworld_inspector.graph.tps"), false);
         // right: alerts + players
         int ry = r.y() + 20;
-        ry = text(g, Component.translatable("nestworld_inspector.ov.alerts", o.alerts().size()), r.x(), ry, HEAD);
+        ry = text(g, fit(Component.translatable("nestworld_inspector.ov.alerts", o.alerts().size()).getString(), r.w() - 4), r.x(), ry, HEAD);
         if (o.alerts().isEmpty()) ry = text(g, Component.translatable("nestworld_inspector.ov.no_alerts"), r.x() + 4, ry, GOOD);
         for (Views.Alert a : o.alerts()) {
             for (var line : font.split(ClientInspector.alertText(a), r.w() - 8)) {
@@ -282,7 +283,7 @@ public final class InspectorScreen extends Screen {
             }
         }
         ry += 4;
-        ry = text(g, Component.translatable("nestworld_inspector.ov.players", o.players().size()), r.x(), ry, HEAD);
+        ry = text(g, fit(Component.translatable("nestworld_inspector.ov.players", o.players().size()).getString(), r.w() - 4), r.x(), ry, HEAD);
         int rows = Math.max(1, (r.bottom() - ry) / lineH);
         int first = Layout.clampScroll(scroll, o.players().size(), rows);
         for (int i = first; i < o.players().size() && ry < r.bottom() - lineH; i++) {
@@ -296,7 +297,7 @@ public final class InspectorScreen extends Screen {
     /** Bars of {@code v} (colour by load when {@code loadColors}), max per column as a thin mark, a dashed budget line. */
     private void graph(GuiGraphics g, float[] v, float[] maxV, int x, int y, int w, int h, float budget, Component title, boolean loadColors) {
         g.fill(x, y, x + w, y + h, 0x60000000);
-        float top = GraphMath.niceMax(Math.max(GraphMath.max(v), maxV == null ? 0 : GraphMath.max(maxV)), budget);
+        float top = GraphMath.niceMax(GraphMath.max(v), budget);   // scale to the means; maxima above the top are clipped
         if (!loadColors) top = budget;   // TPS axis fixed 0..20
         float[][] cols = GraphMath.columns(v, w);
         float[][] mcols = maxV == null ? null : GraphMath.columns(maxV, w);
@@ -312,7 +313,7 @@ public final class InspectorScreen extends Screen {
         }
         int by = y + GraphMath.y(budget, top, h);
         for (int i = 0; i < w; i += 4) g.fill(x + i, by, x + i + 2, by + 1, 0xC0FFFFFF);
-        g.drawString(font, title.copy().append(" (" + Fmt.f1(top) + ")"), x + 2, y + 2, WHITE, true);
+        g.drawString(font, fit(title.getString() + " (" + Fmt.f1(top) + ")", w - 4), x + 2, y + 2, WHITE, true);
         String span = Component.translatable("nestworld_inspector.tier." + new String[] {"10m", "2h", "24h"}[tier]).getString()
                 + "  n=" + v.length;
         g.drawString(font, span, x + w - font.width(span) - 2, y + h - lineH, GRAY, true);
@@ -418,13 +419,14 @@ public final class InspectorScreen extends Screen {
         rowsColumn(g, cols.get(0), Component.translatable("nestworld_inspector.mods.main_mod"), d.mainMods(), true);
         rowsColumn(g, cols.get(1), Component.translatable("nestworld_inspector.mods.main_type"), d.mainTypes(), true);
         Layout.Rect c = cols.get(2);
-        int cy = text(g, Component.translatable("nestworld_inspector.mods.hot"), c.x(), c.y(), HEAD);
+        int cy = text(g, fit(tr("mods.hot"), c.w() - 2), c.x(), c.y(), HEAD);
         for (Views.Hot h : d.hot()) {
             if (cy > c.y() + c.h() / 2) break;
             String s = Fmt.dim(h.dim()) + " " + h.cx() + "," + h.cz() + "  " + Fmt.f1(h.ms()) + " ms";
-            cy = text(g, s, c.x() + 2, cy, WHITE);
-            if (m.op() >= 2 && "minecraft:overworld".equals(h.dim())) {
-                String tp = Component.translatable("nestworld_inspector.goto").getString();
+            boolean canTp = m.op() >= 2 && "minecraft:overworld".equals(h.dim());
+            String tp = tr("goto_short");
+            cy = text(g, fit(s, c.w() - 4 - (canTp ? font.width(tp) + 8 : 0)), c.x() + 2, cy, WHITE);
+            if (canTp) {
                 Layout.Rect btn = new Layout.Rect(c.right() - font.width(tp) - 6, cy - lineH - 1, font.width(tp) + 6, lineH);
                 g.fill(btn.x(), btn.y(), btn.right(), btn.bottom(), 0x80406080);
                 g.drawString(font, tp, btn.x() + 3, btn.y() + 1, WHITE, false);
@@ -432,10 +434,10 @@ public final class InspectorScreen extends Screen {
             }
         }
         cy += 4;
-        cy = text(g, Component.translatable("nestworld_inspector.mods.all"), c.x(), cy, HEAD);
+        cy = text(g, fit(tr("mods.all"), c.w() - 2), c.x(), cy, HEAD);
         List<Views.Row> all = new ArrayList<>();
-        all.addAll(d.allBlockEntity());
-        all.addAll(d.allEntity());
+        for (Views.Row r : d.allBlockEntity()) all.add(new Views.Row(r.key() + " (" + tr("pins.kind.be") + ")", r.ms(), r.share(), r.count()));
+        for (Views.Row r : d.allEntity()) all.add(new Views.Row(r.key() + " (" + tr("pins.kind.entity") + ")", r.ms(), r.share(), r.count()));
         all.sort(Comparator.comparingDouble(r -> -r.ms()));
         for (Views.Row r : all) {
             if (cy > c.bottom() - lineH) break;
@@ -444,7 +446,8 @@ public final class InspectorScreen extends Screen {
     }
 
     private void rowsColumn(GuiGraphics g, Layout.Rect c, Component title, List<Views.Row> rows, boolean share) {
-        int y = text(g, title, c.x(), c.y(), HEAD);
+        int y = text(g, fit(title.getString(), c.w() - 2), c.x(), c.y(), HEAD);
+        if (rows.isEmpty()) y = text(g, fit(tr("mods.none"), c.w() - 4), c.x() + 2, y, GRAY);
         float maxMs = 0;
         for (Views.Row r : rows) maxMs = Math.max(maxMs, r.ms());
         int n = Math.max(1, (c.bottom() - y) / lineH);
@@ -485,8 +488,8 @@ public final class InspectorScreen extends Screen {
     private void pins(GuiGraphics g, InspectorModel m) {
         Views.Pins p = m.pins();
         int x = content.x() + 2, y = content.y() + 2;
-        y = text(g, Component.translatable(m.canWrite() ? "nestworld_inspector.pins.can_write" : "nestworld_inspector.pins.read_only",
-                m.needChange()), x, y, m.canWrite() ? GOOD : GRAY);
+        y = text(g, fit(Component.translatable(m.canWrite() ? "nestworld_inspector.pins.can_write" : "nestworld_inspector.pins.read_only",
+                m.needChange()).getString(), content.w() - 80), x, y, m.canWrite() ? GOOD : GRAY);
         if (p == null) {
             text(g, Component.translatable("nestworld_inspector.waiting_data"), x, y, GRAY);
             return;
@@ -496,8 +499,8 @@ public final class InspectorScreen extends Screen {
         for (Views.Pin pin : p.mods()) rows.add(new Object[] {"mod", pin});
         for (Views.Pin pin : p.blockEntities()) rows.add(new Object[] {"be", pin});
         for (Views.Pin pin : p.entities()) rows.add(new Object[] {"entity", pin});
-        y = text(g, Component.translatable("nestworld_inspector.pins.header", p.mods().size(), p.blockEntities().size(),
-                p.entities().size(), p.positionPins()), x, y, HEAD);
+        y = text(g, fit(Component.translatable("nestworld_inspector.pins.header", p.mods().size(), p.blockEntities().size(),
+                p.entities().size(), p.positionPins()).getString(), content.w() - 4), x, y, HEAD);
         int[] pw = cols(content.w() - 70, 0.12, 0.40, 0.18, 0.30);
         y = cells(g, x, y, pw, GRAY, tr("pins.col.kind"), tr("pins.col.id"), tr("pins.col.origin"), tr("pins.col.why"));
         int bottom = content.bottom() - (m.canWrite() ? 22 : 0);
