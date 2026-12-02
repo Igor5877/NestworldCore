@@ -2313,6 +2313,12 @@ project(':modapi') {
         }
     }
 
+    // MODAPI-AUTHOR-KIT-001 V2: the shared 'mavenJava' publication every subproject inherits would publish a stray
+    // net.nestworld:modapi artifact; the Mod API's only coordinates are the two publications above.
+    tasks.withType(AbstractPublishToMaven).configureEach { t ->
+        if (t.publication != null && t.publication.name == 'mavenJava') t.enabled = false
+    }
+
     // The runtime constant NestWorldApiVersion.API_VERSION must equal this project's version (one source of truth
     // for consumers: the Maven coordinate and the runtime query never disagree).
     tasks.named('compileJava') {

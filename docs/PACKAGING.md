@@ -283,7 +283,6 @@ coordinates:
 |---|---|
 | `net.nestworld:nestworld-mod-api-forge-1.20.1:1.1.0` (+ `-sources`) | compile-time API (official/MCP names): `compileOnly` |
 | `net.nestworld:nestworld-modapi-provider:1.1.0` | runtime FML mod `nestworld_modapi` (SRG names): jar-in-jar or install |
-| `net.nestworld:modapi:1.1.0` | side effect of the `java-library` default publication; ignore (open point V2) |
 
 **What a consumer's build needs** — see `examples/nestworld-example-mod/build.gradle` (consumes the published
 coordinates only, no `project(...)`): `compileOnly` the API, `jarJar` the provider pinned to the API version
@@ -301,4 +300,4 @@ Open points:
   Core's range rejects it: the server refuses to start with a clear FML message. Options: (a) keep exact ranges (safe,
   forces a Core update); (b) Core accepts `[1.1.0,2.0.0)` and relies on the ABI gate. Recommendation: (b) once the ABI
   gate has been exercised against a real newer minor.
-- **V2** the extra `net.nestworld:modapi` publication should be disabled or documented.
+- **V2 (closed)** the shared `mavenJava` publication that produced a stray `net.nestworld:modapi` artifact is disabled for `:modapi`.
