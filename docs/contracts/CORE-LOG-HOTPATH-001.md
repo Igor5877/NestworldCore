@@ -27,6 +27,7 @@ the count (~67 lines/min on the owner's server, all "same-region=100.0%").
 | `RegionChunkView.reportIfDue` (ChunkViewDiag) | region, under region lock | time-based 5 min, off-thread, DEBUG when all same-region |
 | `RegionThread` "avg ms over 200 ticks" | region, **inside the region chunk write lock** | off-thread; DEBUG when the region owns/ticks/defers nothing |
 | `NestworldDimensionRegion` "Tick phases avg ms over 200 ticks" (per dimension) | Server thread | off-thread |
+| `NestworldDimensionRegion` "BE phase [dim]: due= main= buckets:" (per dimension, every 200 BE phases) | Server thread | off-thread (found in the first after-run, fixed in a follow-up commit) |
 | `RegionThreadPool` "regionPool breakdown" | Server thread | off-thread |
 | `SaveRendezvousThrottle` "save-rendezvous last ~10s" (already time-based + quiet) | Server thread | off-thread |
 | `SerialKpi` "Serial KPI:" | Server thread | off-thread |
@@ -53,3 +54,15 @@ Volume measured on pi-smoke (348 mods, owner's addon set, 11 min after Done, run
 sum of windows == increments; levels — same-region DEBUG, cross INFO, 5 % STALE no WARN, 20 % STALE WARN;
 DiagReporter — 20,000 calls from 4 threads, written + dropped == calls, callers never block. Server run before/after:
 see the report (lines per minute by logger and thread, ERROR signatures, self-tests).
+
+## Results (pi-smoke, 348 mods, owner's addon set, tmpfs copy of the world, 9 min after Done each; evidence
+`/root/perf1b-rig/keyed/runs/{base595,loghot-597}`, analysis `/root/perf1b-rig/keyed/logvol.py`)
+
+| | base 595 | 597 (this fix) |
+|---|---|---|
+| lines/min written by region threads (Core diagnostics) | 85.2 (ChunkViewDiag 30.1, RegionThread avg 55.1) | **0** (2 mod lines at startup) |
+| ChunkViewDiag lines | 274 in 9 min | 1 (5-min window: 2,944,994 attempts, 325 deep-lock cross-region reads ⇒ INFO, correct) |
+| periodic lines written on the Server thread | Tick phases 47.8, save-rendezvous 22.0, regionPool 8.0, sub-phases 9.0, Serial KPI 4.6 /min | moved to NestWorld-DiagReporter; "BE phase" (22/min) found here and moved in the follow-up commit |
+| ERROR lines / exception lines / self-tests | 19 / 591 / 7 PASS | 19 / 591 / 7 PASS, identical ERROR signatures |
+| memory.events max | 217 → 217 | 217 → 217 |
+
