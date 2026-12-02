@@ -71,8 +71,17 @@ public final class ClientInspector {
         MinecraftForge.EVENT_BUS.addListener(ClientInspector::onRender);
         // singleplayer / LAN host: the integrated server shares this JVM's channel registry (it would look "present"
         // although no Core answers), so it is treated as a server without the inspector
-        MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingIn e) ->
-                MODEL.onJoin(!Minecraft.getInstance().isLocalServer() && ClientChannel.serverHasChannel(), System.currentTimeMillis()));
+        MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingIn e) -> {
+            if (Minecraft.getInstance().isLocalServer()) { MODEL.onLeave(); return; }
+            MODEL.onJoin(ClientChannel.serverHasChannel(), System.currentTimeMillis());
+        });
+        // A proxy backend switch that keeps client mod state (client-reset "warm switch") suppresses LoggingIn/LoggingOut,
+        // but it always creates a new LocalPlayer: treat a new local player object as a (re)join and ask the server again.
+        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.entity.EntityJoinLevelEvent e) -> {
+            if (!e.getLevel().isClientSide() || !(e.getEntity() instanceof net.minecraft.client.player.LocalPlayer)) return;
+            if (Minecraft.getInstance().isLocalServer()) return;
+            MODEL.onJoin(ClientChannel.serverHasChannel(), System.currentTimeMillis());
+        });
         MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> MODEL.onLeave());
         AutoTest.init();
     }
@@ -101,7 +110,7 @@ public final class ClientInspector {
         long now = System.currentTimeMillis();
         MODEL.tick(now);
         while (OPEN.consumeClick()) {
-            if (mc.screen == null) mc.setScreen(new InspectorScreen());
+            if (mc.screen == null) { MODEL.retryHello(System.currentTimeMillis()); mc.setScreen(new InspectorScreen()); }
         }
         while (OVERLAY.consumeClick()) {
             overlay = Overlay.values()[(overlay.ordinal() + 1) % Overlay.values().length];

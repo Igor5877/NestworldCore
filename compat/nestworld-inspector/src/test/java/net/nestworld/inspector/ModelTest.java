@@ -37,12 +37,66 @@ class ModelTest {
     }
 
     @Test
-    void serverWithoutChannelSendsNothing() {
+    void serverWithoutChannelGetsOnlyHelloAndEndsAsNoServerChannel() {
+        // the announced-channel flag is only a hint (a proxy backend switch keeps the first backend's list):
+        // the hello is still sent, nothing else is, and silence means "no inspector on this server"
         m.onJoin(false, 0);
-        assertEquals(State.NO_SERVER_CHANNEL, m.state());
+        assertEquals(State.WAITING, m.state());
+        assertEquals(1, sent.size());
+        assertEquals("hello", sent.get(0)[0]);
         m.ensureSubscribed(Set.of("overview"));
         assertFalse(m.request("mods", null));
-        assertTrue(sent.isEmpty(), "nothing may be sent to a server without the channel");
+        assertEquals(1, sent.size(), "only the hello may be sent before a welcome");
+        m.tick(InspectorModel.HELLO_TIMEOUT_MS + 1);
+        assertEquals(State.NO_SERVER_CHANNEL, m.state());
+    }
+
+    @Test
+    void twoJoinSignalsForOneConnectionSendOneHello() {
+        m.onJoin(true, 1000);
+        m.onJoin(true, 1100);                  // login event + local player entity
+        assertEquals(1, sent.size());
+        m.onFrame("welcome", 1, welcome(4, true, true), 1200);
+        assertEquals(State.READY, m.state());
+        m.onJoin(true, 60_000);                // new local player later (backend switch / respawn): ask again
+        assertEquals(State.WAITING, m.state());
+        assertEquals(2, sent.size());
+    }
+
+    @Test
+    void notAnnouncedButServerAnswersBecomesReady() {
+        // warm proxy switch: handshake list says "absent", the backend has the inspector and answers
+        m.onJoin(false, 0);
+        m.onFrame("welcome", 1, welcome(4, true, true), 10);
+        assertEquals(State.READY, m.state());
+    }
+
+    @Test
+    void silenceIsRetriedAFewTimesThenOnlyOnDemand() {
+        m.onJoin(true, 0);
+        long t = InspectorModel.HELLO_TIMEOUT_MS + 1;
+        m.tick(t);
+        assertEquals(State.NO_ANSWER, m.state());
+        for (int i = 1; i <= InspectorModel.AUTO_RETRIES; i++) {
+            t += InspectorModel.AUTO_RETRY_MS + 1;
+            m.tick(t);
+            assertEquals(State.WAITING, m.state());
+            assertEquals(1 + i, sent.size());
+            t += InspectorModel.HELLO_TIMEOUT_MS + 1;
+            m.tick(t);
+            assertEquals(State.NO_ANSWER, m.state());
+        }
+        t += 10 * InspectorModel.AUTO_RETRY_MS;
+        m.tick(t);
+        assertEquals(State.NO_ANSWER, m.state(), "no automatic retry after the limit");
+        int before = sent.size();
+        m.retryHello(t);                       // the player opens the screen
+        assertEquals(State.WAITING, m.state());
+        assertEquals(before + 1, sent.size());
+        m.onFrame("welcome", 1, welcome(2, true, false), t + 5);
+        assertEquals(State.READY, m.state());
+        m.retryHello(t + 10);                  // no second hello while a session exists
+        assertEquals(before + 1, sent.size());
     }
 
     @Test

@@ -31,12 +31,18 @@ public final class InspectorModel {
     /** Sends one C2S frame (type + NBT body); false when it could not be sent. */
     public interface Sender { boolean send(String type, CompoundTag body); }
 
-    public static final String CLIENT_VERSION = "0.2.0";
-    static final long HELLO_TIMEOUT_MS = 10_000;
+    public static final String CLIENT_VERSION = "0.2.1";
+    public static final long HELLO_TIMEOUT_MS = 10_000;
+    public static final long AUTO_RETRY_MS = 30_000;
+    public static final int AUTO_RETRIES = 3;
+    /** Two join signals for the same connection (login event + player entity) within this window send one hello. */
+    public static final long JOIN_DEDUPE_MS = 2_000;
 
     private final Sender sender;
     private State state = State.DISCONNECTED;
     private long helloSentMs;
+    private boolean announced;
+    private int autoRetries;
     private int op, protocol, serverMin, serverMax, needView = 2, needChange = 4;
     private boolean canWrite;
     private String core = "";
@@ -70,12 +76,21 @@ public final class InspectorModel {
 
     // ------------------------------------------------------------------ lifecycle
 
-    public void onJoin(boolean serverHasChannel, long nowMs) {
+    /**
+     * Join of a remote server. {@code serverAnnouncedChannel} is only a HINT (Forge handshake channel list): behind a
+     * proxy that switches backends without a full reconnect the client keeps the channel list of the FIRST backend, so
+     * the hello is always sent and the answer (welcome) decides. No answer within the timeout: NO_SERVER_CHANNEL when the
+     * channel was not announced (ordinary server without the inspector), NO_ANSWER when it was.
+     */
+    public void onJoin(boolean serverAnnouncedChannel, long nowMs) {
+        if (state == State.WAITING && helloSentMs != 0 && nowMs - helloSentMs < JOIN_DEDUPE_MS) return;
         reset();
-        if (!serverHasChannel) {
-            state = State.NO_SERVER_CHANNEL;
-            return;
-        }
+        announced = serverAnnouncedChannel;
+        autoRetries = 0;
+        sendHello(nowMs);
+    }
+
+    private void sendHello(long nowMs) {
         CompoundTag h = new CompoundTag();
         h.putInt("protocol", Wire.PROTOCOL);
         h.putInt("minProtocol", Wire.PROTOCOL_MIN);
@@ -83,6 +98,11 @@ public final class InspectorModel {
         h.putInt("rid", nextRid++);
         state = sender.send("hello", h) ? State.WAITING : State.NO_SERVER_CHANNEL;
         helloSentMs = nowMs;
+    }
+
+    /** Ask again (screen opened, or the periodic retry): only when no session is established and none is pending. */
+    public void retryHello(long nowMs) {
+        if (state == State.NO_ANSWER || state == State.NO_SERVER_CHANNEL) sendHello(nowMs);
     }
 
     public void onLeave() {
@@ -113,7 +133,14 @@ public final class InspectorModel {
 
     /** Call regularly (client tick) for timeouts. */
     public void tick(long nowMs) {
-        if (state == State.WAITING && nowMs - helloSentMs > HELLO_TIMEOUT_MS) state = State.NO_ANSWER;
+        if (state == State.WAITING && nowMs - helloSentMs > HELLO_TIMEOUT_MS) {
+            state = announced ? State.NO_ANSWER : State.NO_SERVER_CHANNEL;
+        } else if ((state == State.NO_ANSWER || state == State.NO_SERVER_CHANNEL) && autoRetries < AUTO_RETRIES
+                && nowMs - helloSentMs > AUTO_RETRY_MS) {
+            // a proxy may have moved the player to another backend without a new login: ask a few more times
+            autoRetries++;
+            sendHello(nowMs);
+        }
     }
 
     // ------------------------------------------------------------------ incoming
