@@ -106,6 +106,22 @@ public final class NestworldOwnershipAssertions {
         assertBlockOwner(level, blockEntity.getBlockPos(), "BlockEntity." + operation);
     }
 
+    /**
+     * CORE-KEYED-DOMAINS-001 I3: a keyed-domain job reached a live block entity outside its own group. Always enforced
+     * (the access is refused by the caller, {@code Level.getBlockEntity} returns no block entity) and always counted —
+     * independent of {@link NestworldTuning#OWNERSHIP_ASSERTIONS_ENABLED}; release gate: must stay 0. Reported under
+     * operation {@code BlockEntity.keyedForeignBeAccess}; the first 20 are logged.
+     */
+    public static void reportKeyedForeignBlockEntity(Level level, BlockPos pos, String key, String owner) {
+        violationCount.incrementAndGet();
+        long n = violationCountByOperation.computeIfAbsent("BlockEntity.keyedForeignBeAccess", k -> new AtomicLong())
+                .incrementAndGet();
+        if (n <= 20) {
+            LOGGER.error("---- NestWorld KEYED_FOREIGN_BE_ACCESS ---- key={} level={} pos={} owner={} thread={} (refused: no block entity returned)",
+                    key, level.dimension().location(), pos.toShortString(), owner, Thread.currentThread().getName());
+        }
+    }
+
     private static void check(String operation, String objectDescription, WorldRegion owner) {
         Thread current = Thread.currentThread();
         if (!(current instanceof RegionThread)) {

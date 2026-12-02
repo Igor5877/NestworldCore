@@ -14,4 +14,12 @@ public final class NestWorldDomains {
         DomainHandle h = b.open(name);
         return h == null ? InlineDomainHandle.INSTANCE : h;
     }
+
+    /** Opens (or returns the existing) KEYED domain named {@code name}; never null. Stock Forge / disabled ⇒ inline
+     *  handle ({@link KeyedDomainHandle}: submit always false). Call on MAIN after server start. */
+    public static KeyedDomainHandle openKeyed(String name) {
+        DomainBackend b = DomainBackendRegistry.current();
+        KeyedDomainHandle h = b == null ? null : b.openKeyed(name);
+        return h == null ? new InlineKeyedDomainHandle(name) : h;
+    }
 }

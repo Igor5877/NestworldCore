@@ -16,6 +16,8 @@ import net.minecraft.world.level.chunk.EmptyLevelChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.nestworld.modapi.domain.DomainBackend;
 import net.nestworld.modapi.domain.DomainHandle;
+import net.nestworld.modapi.domain.DomainKey;
+import net.nestworld.modapi.domain.KeyedDomainHandle;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -41,6 +43,7 @@ public final class ExecutionDomains implements DomainBackend {
     static final long WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(Long.getLong("nestworld.domains.awaitWarnMs", 200));
 
     private static volatile ExecutionDomains INSTANCE;
+    private static final java.util.concurrent.atomic.AtomicBoolean SELFTEST_REGISTERED = new java.util.concurrent.atomic.AtomicBoolean();
     private final MinecraftServer server;
     private final Map<String, Domain> domains = new ConcurrentHashMap<>();
     /** level → jobs (all domains) queued or running that touch it. */
@@ -63,9 +66,17 @@ public final class ExecutionDomains implements DomainBackend {
     public static void install(MinecraftServer server) {
         ExecutionDomains d = new ExecutionDomains(server);
         INSTANCE = d;
+        // CORE-KEYED-DOMAINS-001: the engine exists when enabled; its pool threads start only on the first keyed submit
+        KEYED = KEYED_ENABLED ? new KeyedDomainEngine(d.keyedHost(), keyedPoolSize(), "NestWorld-Keyed-") : null;
         DomainTickMetrics.install(server);
         net.nestworld.modapi.domain.DomainBackendRegistry.install(server, d);
-        LOGGER.info("ExecutionDomain backend installed (enabled={})", ENABLED);
+        LOGGER.info("ExecutionDomain backend installed (enabled={}, keyed={})", ENABLED, KEYED != null);
+        // test only: after the server started (backend installed, levels loaded). NOT server.execute: called on the
+        // server thread, execute() would run the test immediately, before DomainBackendRegistry.install above.
+        if (KeyedDomainSelfTest.ENABLED && SELFTEST_REGISTERED.compareAndSet(false, true)) {
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST, false,
+                    net.minecraftforge.event.server.ServerStartedEvent.class, e -> KeyedDomainSelfTest.run(e.getServer()));
+        }
     }
 
     public static void uninstall(MinecraftServer server) {
@@ -74,6 +85,9 @@ public final class ExecutionDomains implements DomainBackend {
         ExecutionDomains d = INSTANCE;
         INSTANCE = null;
         if (d != null) for (Domain dom : d.domains.values()) dom.stop();
+        KeyedDomainEngine ke = KEYED;
+        KEYED = null;
+        if (ke != null) ke.shutdown();
     }
 
     @Override
@@ -82,24 +96,35 @@ public final class ExecutionDomains implements DomainBackend {
         return domains.computeIfAbsent(name, n -> new Domain(n, server));
     }
 
+    @Override
+    public KeyedDomainHandle openKeyed(String name) {
+        KeyedDomainEngine ke = KEYED;
+        if (ke == null) return null;                          // disabled ⇒ facade hands out the inline handle
+        return keyedHandles.computeIfAbsent(name, n -> new KeyedHandle(n, ke, server));
+    }
+
     // ---------------------------------------------------------------- hooks (called from patched vanilla code)
 
     /** MAIN, at the start of {@code Level.tickBlockEntities}. */
     public static void beforeBlockEntities(Level level) {
         serviceMainCalls();
         if (level instanceof ServerLevel) awaitLevel(level.dimension());
+        if (level instanceof ServerLevel) keyedAwaitLevel(level.dimension());    // keyed G1
         if (!WORLD_OPS.isEmpty() && LEASE.get() == null) drainWorldOps();
     }
 
     /** MAIN, at the start of {@code ServerChunkCache.pollTask}. */
     public static void beforeChunkTasks(Level level) {
         if (level != null) awaitLevel(level.dimension());
+        if (level != null) keyedAwaitLevel(level.dimension());            // keyed G1
     }
 
     /** MAIN, before save / stop. */
     public static void awaitAllDomains() {
         serviceMainCalls();
         if (PENDING_TOTAL.get() != 0) await(() -> PENDING_TOTAL.get() == 0);
+        KeyedDomainEngine ke = KEYED_ENABLED && keyedStarted ? KEYED : null;
+        if (ke != null && !ke.idle()) keyedAwait(ke::idle);                // keyed G1 (save / stop)
         if (!WORLD_OPS.isEmpty() && LEASE.get() == null) drainWorldOps();
     }
 
@@ -116,6 +141,8 @@ public final class ExecutionDomains implements DomainBackend {
     private static final class MainCall {
         final String key; final Object delegation; final java.util.function.Supplier<?> body; final Thread waiter;
         final long enqueued = System.nanoTime();
+        /** CORE-KEYED-DOMAINS-001: the keyed requester (its DomainKey) when called from a keyed job, else null. */
+        final Object requester = keyedCurrentKeyOrNull();
         volatile boolean done; Object result; Throwable failure;
         MainCall(String key, Object delegation, java.util.function.Supplier<?> body) {
             this.key = key; this.delegation = delegation; this.body = body; this.waiter = Thread.currentThread();
@@ -164,6 +191,7 @@ public final class ExecutionDomains implements DomainBackend {
         try {
             for (MainCall c; (c = MAIN_CALLS.poll()) != null; ) {
                 DELEGATION = c.delegation;
+                REQUESTER = c.requester;
                 try {
                     c.result = c.body.get();
                 } catch (Throwable t) {
@@ -171,6 +199,7 @@ public final class ExecutionDomains implements DomainBackend {
                     c.failure = t;
                 } finally {
                     DELEGATION = null;
+                    REQUESTER = null;
                     c.done = true;
                     java.util.concurrent.locks.LockSupport.unpark(c.waiter);
                 }
@@ -193,6 +222,14 @@ public final class ExecutionDomains implements DomainBackend {
             if (latch.await(Math.min(left, 100_000L), java.util.concurrent.TimeUnit.NANOSECONDS)) return true;
             serviceMainCalls();
         }
+    }
+
+    private static Object REQUESTER;                              // MAIN only, while a call runs
+
+    /** MAIN: the keyed requester (DomainKey) of the serviced call currently running, null for serial/no call. Several
+     *  keyed jobs may be parked on MAIN at once; each serviced call is identified by its requester. */
+    public static Object currentRequester() {
+        return IN_MAIN_SERVICE ? REQUESTER : null;
     }
 
     /** MAIN: the delegation token of the serviced call currently running (null otherwise). */
@@ -288,6 +325,7 @@ public final class ExecutionDomains implements DomainBackend {
         if (d != null) for (Domain dom : d.domains.values()) sb.append("\n  ").append(dom.stats());
         sb.append("\n").append(DomainTickMetrics.status());
         sb.append("\n").append(mainCallStatus());
+        sb.append("\n").append(keyedStatus());
         return sb.toString();
     }
 
@@ -374,6 +412,7 @@ public final class ExecutionDomains implements DomainBackend {
     public static boolean domainNeighbor(Level level, int kind, net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.Block block,
             net.minecraft.core.BlockPos from) {
         if (LEASE.get() == null || level.isClientSide) return false;
+        if (keyedNeighborInline(level, kind, pos)) return false;     // CORE-WORLDOPS-SAME-DOMAIN: run here, now
         WORLD_OPS.add(new NeighborNotifyOp(level, kind, pos.immutable(), block, from == null ? null : from.immutable(), JOB_OWNED.get()));
         neighborNotifyOps.increment();
         noteBlock(kind == 2 ? "comparator" : "neighbor", block);
@@ -474,11 +513,11 @@ public final class ExecutionDomains implements DomainBackend {
     public static boolean keepOnMain(boolean shouldTick, Level level, net.minecraft.world.level.block.entity.TickingBlockEntity t) {
         if (!shouldTick) return false;
         Snapshot snap = SNAP;
-        if (snap.byLevel.isEmpty()) return true;
+        if (snap.byLevel.isEmpty()) return keyedKeepOnMain(level, t);
         var m = snap.byLevel.get(level.dimension());
-        if (m == null) return true;
+        if (m == null) return keyedKeepOnMain(level, t);
         Claim c = m.get(t.getPos().asLong());
-        if (c == null) return true;
+        if (c == null) return keyedKeepOnMain(level, t);
         if (!c.typeId.equals(t.getType())) { typeMismatch.increment(); return true; }      // replaced block: MAIN ticks it
         DIVERTED.computeIfAbsent(level, k -> new java.util.IdentityHashMap<>())
                 .computeIfAbsent(c.domain, k -> new java.util.ArrayList<>()).add(t);
@@ -488,6 +527,7 @@ public final class ExecutionDomains implements DomainBackend {
 
     /** MAIN, at the end of the BE phase of {@code level}: hand the diverted owned tickers to their domains. */
     public static void flushDiverted(Level level) {
+        keyedFlushDiverted(level);
         var byDomain = DIVERTED.remove(level);
         if (byDomain == null) return;
         for (var e : byDomain.entrySet()) {
@@ -517,6 +557,7 @@ public final class ExecutionDomains implements DomainBackend {
 
     /** MAIN: a chunk is about to unload — no claimed host may outlive its chunk in a domain. */
     public static void beforeChunkUnload(Level level, net.minecraft.world.level.ChunkPos pos) {
+        keyedBeforeChunkUnload(level, pos);
         Snapshot snap = SNAP;
         var m = snap.byLevel.get(level.dimension());
         if (m == null || m.isEmpty()) return;
@@ -538,6 +579,7 @@ public final class ExecutionDomains implements DomainBackend {
 
     /** Any non-domain thread: a block change at an owned position waits (bounded) until the owner is idle. */
     public static void beforeBlockChange(Level level, net.minecraft.core.BlockPos pos) {
+        keyedBeforeBlockChange(level, pos);
         Snapshot snap = SNAP;
         if (snap.byLevel.isEmpty()) return;
         var m = snap.byLevel.get(level.dimension());
@@ -640,6 +682,361 @@ public final class ExecutionDomains implements DomainBackend {
                 + " fallbackInline=" + divertFallbackInline.sum() + " inFlight=" + inFlight.sum()
                 + " tickFailures=" + tickFailures.sum() + " conservation(diverted-domainTicked-removedSkipped-tickFailures-inFlight)="
                 + (diverted.sum() - domainTicked.sum() - removedSkipped.sum() - tickFailures.sum() - inFlight.sum());
+    }
+
+    // ---------------------------------------------------------------- keyed domains (CORE-KEYED-DOMAINS-001 K1)
+
+    /** Kill switch: {@code -Dnestworld.domains.keyed=false} (also off when {@code nestworld.domains=false}). */
+    public static final boolean KEYED_ENABLED = ENABLED
+            && !"false".equals(System.getProperty("nestworld.domains.keyed", "true"));
+    private static volatile KeyedDomainEngine KEYED;
+    /**
+     * K1-HOTPATH-COST: the unused keyed path is ONE predictable branch in every vanilla hook. {@link #KEYED_ENABLED} is
+     * static final (the kill switch folds the hooks to a constant for the JIT); these two volatile booleans are false on
+     * every server that never submitted a keyed job / never published a keyed claim — no ThreadLocal, map lookup or
+     * allocation on that path. Both only ever turn true->false (claims) or stay true (started) under the publish rules
+     * of {@link KeyedDomainEngine.Host#claimsPresent} / {@link KeyedDomainEngine.Host#started}.
+     */
+    static volatile boolean keyedStarted, keyedClaims;
+    private final Map<String, KeyedHandle> keyedHandles = new ConcurrentHashMap<>();
+    /** MAIN only: per level, per key, the keyed-owned tickers diverted in the current BE phase. */
+    private static final Map<Level, Map<KeyedDomainEngine.Key, java.util.List<net.minecraft.world.level.block.entity.TickingBlockEntity>>> KEYED_DIVERTED =
+            new java.util.IdentityHashMap<>();
+    static final LongAdder keyedDiverted = new LongAdder(), keyedTicked = new LongAdder(), keyedRemovedSkipped = new LongAdder(),
+            keyedTickFailures = new LongAdder(), keyedInFlight = new LongAdder(), keyedTypeMismatch = new LongAdder(),
+            keyedDivertFallbackInline = new LongAdder(), keyedForeignBeAccess = new LongAdder(), keyedNeighborInline = new LongAdder(),
+            keyedNeighborQueued = new LongAdder(), keyedNestedServiceAwaits = new LongAdder(), keyedUnloadReleases = new LongAdder(),
+            keyedLifecycleWaits = new LongAdder(), keyedLifecycleTimeouts = new LongAdder(), keyedLifecycleSkippedInService = new LongAdder();
+
+    /**
+     * Pool size: {@code -Dnestworld.domains.keyedPoolSize=N}; default = the CPU planner's spare budget,
+     * {@code clamp(floor(logicalCpus × (1 − reserve)) − regionTargetParallelism − 1 (MAIN), 1, 4)} with
+     * regionTargetParallelism = {@code nestworld.splitTargetParallelism} (default logicalCpus − 1) — i.e. 1 on a
+     * default-configured host, more only when the region budget leaves cores free.
+     */
+    static int keyedPoolSize() {
+        Integer forced = Integer.getInteger("nestworld.domains.keyedPoolSize");
+        if (forced != null) return Math.max(1, forced);
+        int logical = Runtime.getRuntime().availableProcessors();
+        int region = Math.max(1, Integer.getInteger("nestworld.splitTargetParallelism", Math.max(1, logical - 1)));
+        int capacity = (int) Math.floor(logical * (1.0 - CpuCapacityPlanner.RESERVE_FRACTION));
+        return Math.max(1, Math.min(4, capacity - region - 1));
+    }
+
+    static KeyedDomainEngine keyedEngine() { return KEYED; }
+
+    private KeyedDomainEngine.Host keyedHost() {
+        return new KeyedDomainEngine.Host() {
+            @Override public boolean isMain() { return server.isSameThread(); }
+            @Override public void await(java.util.function.BooleanSupplier done) { keyedAwait(done); }
+            @Override public void signal() { synchronized (MONITOR) { MONITOR.notifyAll(); } }
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            @Override public void enter(KeyedDomainEngine.Key key, Set<Object> levels) {
+                LEASE.set((Set) levels);                      // acting-main lease for the touched levels (chunk snapshot, callMain)
+                JOB_OWNED.set(Boolean.TRUE);                  // keyed jobs are always owned jobs (design decision 2)
+            }
+            @Override public void exit(KeyedDomainEngine.Key key) {
+                LEASE.remove();
+                JOB_OWNED.set(Boolean.FALSE);
+            }
+            @Override public boolean externallyOwned(Object level, long pos) {
+                var m = SNAP.byLevel.get(level);
+                return m != null && m.get(pos) != null;
+            }
+            @Override public void log(String message, Throwable failure) { LOGGER.error(message, failure); }
+            @Override public void claimsPresent(boolean any) { keyedClaims = any; }
+            @Override public void started() { keyedStarted = true; }
+        };
+    }
+
+    /** MAIN keyed wait; never inside a serviced MAIN call (its requester may be the job we would wait for). */
+    private static void keyedAwait(java.util.function.BooleanSupplier done) {
+        if (done.getAsBoolean()) return;
+        if (IN_MAIN_SERVICE) {
+            keyedNestedServiceAwaits.increment();         // open point K1-OP4 (contract v2): skipped and counted
+            return;
+        }
+        await(done);
+    }
+
+    private static void keyedAwaitLevel(ResourceKey<Level> level) {
+        if (!KEYED_ENABLED || !keyedStarted) return;
+        KeyedDomainEngine ke = KEYED;
+        if (ke == null || ke.levelIdle(level)) return;
+        keyedAwait(() -> ke.levelIdle(level));
+    }
+
+    private static Object keyedCurrentKeyOrNull() {
+        if (!KEYED_ENABLED || !keyedStarted) return null;
+        KeyedDomainEngine ke = KEYED;
+        KeyedDomainEngine.Key k = ke == null ? null : ke.currentKey();
+        return k == null ? null : k.adapter();
+    }
+
+    /** I3 (Level.getBlockEntity): a keyed job reaching a live block entity outside its own group is refused (null). */
+    public static boolean keyedForeignBlockEntity(Level level, net.minecraft.core.BlockPos pos) {
+        if (!KEYED_ENABLED || !keyedStarted) return false;               // unused: one branch, nothing else
+        KeyedDomainEngine ke = KEYED;
+        if (ke == null) return false;
+        KeyedDomainEngine.Group g = ke.currentGroup();
+        if (g == null) return false;
+        KeyedDomainEngine.Key owner = ke.ownerOf(level.dimension(), pos.asLong());
+        if (owner != null && owner.group() == g) return false;
+        keyedForeignBeAccess.increment();
+        NestworldOwnershipAssertions.reportKeyedForeignBlockEntity(level, pos, String.valueOf(ke.currentKey()),
+                owner == null ? "unowned" : owner.toString());
+        return true;
+    }
+
+    /** CORE-WORLDOPS-SAME-DOMAIN: may this neighbour notification run inline on the keyed thread? Only kinds 1
+     *  (neighborChanged) and 2 (comparator output) — kind 0 fires Forge's NeighborNotifyEvent to arbitrary listeners and
+     *  is always queued — and only when every reached position is air or a block entity of the current group. */
+    private static boolean keyedNeighborInline(Level level, int kind, net.minecraft.core.BlockPos pos) {
+        if (!KEYED_ENABLED || !keyedStarted) return false;
+        KeyedDomainEngine ke = KEYED;
+        if (ke == null) return false;
+        KeyedDomainEngine.Group g = ke.currentGroup();
+        if (g == null) return false;                       // serial domain thread: unchanged (queued)
+        boolean ok = kind == 1 ? sameGroupOrAir(ke, g, level, pos)
+                : kind == 2 && comparatorTargetsSameGroup(ke, g, level, pos);
+        (ok ? keyedNeighborInline : keyedNeighborQueued).increment();
+        return ok;
+    }
+
+    private static boolean comparatorTargetsSameGroup(KeyedDomainEngine ke, KeyedDomainEngine.Group g, Level level,
+            net.minecraft.core.BlockPos pos) {
+        for (net.minecraft.core.Direction d : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            net.minecraft.core.BlockPos p1 = pos.relative(d);
+            if (!sameGroupOrAir(ke, g, level, p1)) return false;
+            if (!sameGroupOrAir(ke, g, level, p1.relative(d))) return false;
+        }
+        return true;
+    }
+
+    private static boolean sameGroupOrAir(KeyedDomainEngine ke, KeyedDomainEngine.Group g, Level level, net.minecraft.core.BlockPos p) {
+        KeyedDomainEngine.Key o = ke.ownerOf(level.dimension(), p.asLong());
+        if (o != null) return o.group() == g;
+        return level.getBlockState(p).isAir();
+    }
+
+    private static boolean keyedKeepOnMain(Level level, net.minecraft.world.level.block.entity.TickingBlockEntity t) {
+        if (!KEYED_ENABLED || !keyedClaims) return true;
+        KeyedDomainEngine ke = KEYED;
+        if (ke == null || !ke.anyClaims()) return true;
+        KeyedDomainEngine.Claim c = ke.snapshot().get(level.dimension(), t.getPos().asLong());
+        if (c == null) return true;
+        if (!c.typeId().equals(t.getType())) { keyedTypeMismatch.increment(); return true; }
+        KEYED_DIVERTED.computeIfAbsent(level, k -> new java.util.IdentityHashMap<>())
+                .computeIfAbsent(c.key(), k -> new java.util.ArrayList<>()).add(t);
+        keyedDiverted.increment();
+        return false;
+    }
+
+    /** MAIN, end of the BE phase: per KEY one job with that key's diverted tickers (demoted / refused ⇒ MAIN, now). */
+    private static void keyedFlushDiverted(Level level) {
+        if (!KEYED_ENABLED || KEYED_DIVERTED.isEmpty()) return;
+        var byKey = KEYED_DIVERTED.remove(level);
+        if (byKey == null) return;
+        KeyedDomainEngine ke = KEYED;
+        for (var e : byKey.entrySet()) {
+            java.util.List<net.minecraft.world.level.block.entity.TickingBlockEntity> list = e.getValue();
+            keyedInFlight.add(list.size());
+            Runnable job = () -> {
+                for (var t : list) {
+                    try {
+                        if (t.isRemoved()) { keyedRemovedSkipped.increment(); continue; }
+                        t.tick();
+                        keyedTicked.increment();
+                    } catch (Throwable failure) {
+                        keyedTickFailures.increment();       // per BE, like the serial owned path (not a job failure)
+                        if (keyedTickFailures.sum() <= 20) LOGGER.error("Keyed owned BE tick failed at {} ({})", t.getPos(), t.getType(), failure);
+                    } finally {
+                        keyedInFlight.decrement();
+                    }
+                }
+            };
+            if (ke == null || !ke.submit(e.getKey(), Set.of(level.dimension()), job)) {
+                keyedDivertFallbackInline.increment();
+                job.run();                                 // exactly once, on MAIN, same tick
+            }
+        }
+    }
+
+    private static void keyedBeforeChunkUnload(Level level, net.minecraft.world.level.ChunkPos pos) {
+        if (!KEYED_ENABLED || !keyedClaims) return;
+        KeyedDomainEngine ke = KEYED;
+        if (ke == null || !ke.anyClaims()) return;
+        java.util.function.LongPredicate in = k -> (net.minecraft.core.BlockPos.getX(k) >> 4) == pos.x
+                && (net.minecraft.core.BlockPos.getZ(k) >> 4) == pos.z;
+        if (!ke.hasClaimIn(level.dimension(), in)) return;
+        keyedAwait(ke::idle);                               // nothing keyed executes while its hosts unload
+        if (!ke.idle()) return;                             // (inside a serviced call: keep claims, next unload retries)
+        keyedUnloadReleases.add(ke.dropClaims(level.dimension(), in));
+    }
+
+    /** Any non-owner thread: a block change at a keyed-owned position waits (bounded) until the owner GROUP is idle. */
+    private static void keyedBeforeBlockChange(Level level, net.minecraft.core.BlockPos pos) {
+        if (!KEYED_ENABLED || !keyedClaims) return;
+        KeyedDomainEngine ke = KEYED;
+        if (ke == null || !ke.anyClaims()) return;
+        KeyedDomainEngine.Key owner = ke.ownerOf(level.dimension(), pos.asLong());
+        if (owner == null) return;
+        KeyedDomainEngine.Group g = owner.group();
+        if (ke.currentGroup() == g || ke.groupIdle(g)) return;
+        if (IN_MAIN_SERVICE) { keyedLifecycleSkippedInService.increment(); return; }
+        keyedLifecycleWaits.increment();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LIFECYCLE_WAIT_MS);
+        synchronized (MONITOR) {
+            while (!ke.groupIdle(g)) {
+                if (System.nanoTime() > deadline) {
+                    keyedLifecycleTimeouts.increment();
+                    break;
+                }
+                serviceMainCalls();
+                if (ke.groupIdle(g)) break;
+                try { MONITOR.wait(1); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+            }
+        }
+    }
+
+    static String keyedStatus() {
+        KeyedDomainEngine ke = KEYED;
+        if (ke == null) return "keyed: disabled (" + (KEYED_ENABLED ? "not installed" : "-Dnestworld.domains.keyed=false") + ")";
+        StringBuilder sb = new StringBuilder(ke.stats(null));
+        sb.append("\n  keyed I3 keyedForeignBeAccess(must be 0)=").append(keyedForeignBeAccess.sum())
+                .append(" worldOps neighbour inline=").append(keyedNeighborInline.sum()).append(" queued=").append(keyedNeighborQueued.sum())
+                .append(" nestedServiceAwaits(skipped)=").append(keyedNestedServiceAwaits.sum())
+                .append(" lifecycleWait{attempts=").append(keyedLifecycleWaits.sum()).append(" timeouts=").append(keyedLifecycleTimeouts.sum())
+                .append(" skippedInService=").append(keyedLifecycleSkippedInService.sum()).append("}")
+                .append(" unloadReleases=").append(keyedUnloadReleases.sum());
+        sb.append("\n  keyed BE ticks diverted=").append(keyedDiverted.sum()).append(" ticked=").append(keyedTicked.sum())
+                .append(" removedSkipped=").append(keyedRemovedSkipped.sum()).append(" tickFailures=").append(keyedTickFailures.sum())
+                .append(" typeMismatch=").append(keyedTypeMismatch.sum()).append(" fallbackInline=").append(keyedDivertFallbackInline.sum())
+                .append(" inFlight=").append(keyedInFlight.sum()).append(" conservation(diverted-ticked-removedSkipped-tickFailures-inFlight)=")
+                .append(keyedDiverted.sum() - keyedTicked.sum() - keyedRemovedSkipped.sum() - keyedTickFailures.sum() - keyedInFlight.sum());
+        for (String l : ke.keyLines(10)) sb.append("\n    ").append(l);
+        return sb.toString();
+    }
+
+    /** {@link DomainKey} handed to callers: a thin view of the engine's per-key state. */
+    private record CoreKey(KeyedDomainEngine.Key k) implements DomainKey {
+        @Override public String handleName() { return k.handle(); }
+        @Override public Object identity() { return k.identity(); }
+        @Override public boolean demoted() { return k.demoted(); }
+        @Override public String toString() { return "DomainKey[" + k + "]"; }
+    }
+
+    /** One keyed handle (one mod); all handles share the engine (one pool, one ownership epoch, one coupling graph). */
+    private static final class KeyedHandle implements KeyedDomainHandle {
+        private final String name;
+        private final KeyedDomainEngine engine;
+        private final MinecraftServer server;
+
+        KeyedHandle(String name, KeyedDomainEngine engine, MinecraftServer server) {
+            this.name = name;
+            this.engine = engine;
+            this.server = server;
+            LOGGER.info("Keyed ExecutionDomain '{}' opened (pool size {})", name, engine.poolSize());
+        }
+
+        private KeyedDomainEngine.Key unwrap(DomainKey key) {
+            if (key instanceof CoreKey ck && ck.k.handle().equals(name)) return ck.k;
+            return null;
+        }
+
+        @Override
+        public DomainKey key(Object identity) {
+            KeyedDomainEngine.Key k = engine.key(name, identity);
+            synchronized (k) {
+                if (k.adapter() == null) k.adapter(new CoreKey(k));
+                return (DomainKey) k.adapter();
+            }
+        }
+
+        @Override
+        public boolean submit(DomainKey key, Set<ResourceKey<Level>> touchedLevels, Runnable job) {
+            KeyedDomainEngine.Key k = unwrap(key);
+            if (k == null) { engine.refusedSubmits.increment(); return false; }
+            return engine.submit(k, touchedLevels, job);
+        }
+
+        private boolean onMain() { return server.isSameThread(); }
+
+        @Override
+        public void claim(DomainKey key, ResourceKey<Level> level, long[] positions, String[] beTypeIds) {
+            KeyedDomainEngine.Key k = unwrap(key);
+            if (k == null || !onMain()) throw new IllegalStateException("claim: foreign key or not on MAIN");
+            engine.claim(k, level, positions, beTypeIds);
+        }
+
+        @Override
+        public void release(DomainKey key, ResourceKey<Level> level, long[] positions) {
+            KeyedDomainEngine.Key k = unwrap(key);
+            if (k == null || !onMain()) throw new IllegalStateException("release: foreign key or not on MAIN");
+            engine.release(k, level, positions);
+        }
+
+        @Override
+        public boolean owns(DomainKey key, ResourceKey<Level> level, long pos) {
+            KeyedDomainEngine.Key k = unwrap(key);
+            return k != null && engine.ownerOf(level, pos) == k;
+        }
+
+        @Override
+        public void couple(DomainKey key, ResourceKey<Level> level, long pos) {
+            KeyedDomainEngine.Key k = unwrap(key);
+            if (k == null || !onMain()) throw new IllegalStateException("couple: foreign key or not on MAIN");
+            engine.couple(k, level, pos, true);
+        }
+
+        @Override
+        public void uncouple(DomainKey key, ResourceKey<Level> level, long pos) {
+            KeyedDomainEngine.Key k = unwrap(key);
+            if (k == null || !onMain()) throw new IllegalStateException("uncouple: foreign key or not on MAIN");
+            engine.couple(k, level, pos, false);
+        }
+
+        @Override
+        public DomainKey currentKey() {
+            KeyedDomainEngine.Key k = engine.currentKey();
+            return k == null ? null : (DomainKey) k.adapter();
+        }
+
+        @Override
+        public boolean isDomainThread() {
+            KeyedDomainEngine.Key k = engine.currentKey();
+            return k != null && k.handle().equals(name);
+        }
+
+        @Override
+        public void awaitAll() {
+            if (!onMain()) return;
+            engine.awaitAll();
+        }
+
+        @Override
+        public void awaitLevel(ResourceKey<Level> level) {
+            if (!onMain()) return;
+            engine.awaitLevel(level);
+        }
+
+        @Override
+        public void awaitKey(DomainKey key) {
+            KeyedDomainEngine.Key k = unwrap(key);
+            if (k == null || !onMain()) return;
+            engine.awaitKey(k);
+        }
+
+        @Override
+        public void onJobStart(DomainKey key, Runnable hook) {
+            KeyedDomainEngine.Key k = unwrap(key);
+            if (k != null) engine.onJobStart(k, hook);
+        }
+
+        @Override
+        public String stats() {
+            return engine.stats(name);
+        }
     }
 
     // ---------------------------------------------------------------- one domain

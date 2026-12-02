@@ -800,6 +800,7 @@ public final class NestworldCommand {
                         .then(Commands.argument("n", IntegerArgumentType.integer(1))
                                 .executes(ctx -> connectionAdmissionBudget(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "n")))))
                 .then(Commands.literal("serialkpi").executes(ctx -> serialKpiReport(ctx.getSource())))
+                .then(Commands.literal("domains").executes(ctx -> domainsReport(ctx.getSource())))
                 .then(Commands.literal("cpuplanner").executes(ctx -> cpuPlannerReport(ctx.getSource()))
                         .then(Commands.literal("recommend").executes(ctx -> cpuPlannerRecommend(ctx.getSource())))
                         .then(Commands.literal("apply").executes(ctx -> cpuPlannerApply(ctx.getSource()))))
@@ -3143,6 +3144,14 @@ public final class NestworldCommand {
         }
         // SERIAL-KPI-001: appended section only; the lines above are unchanged (tools grep them).
         for (String line : net.nestworld.region.SerialKpi.workloadSection()) {
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return 1;
+    }
+
+    /** ExecutionDomains telemetry: serial domains, keyed domains (CORE-KEYED-DOMAINS-001), MAIN calls, world ops. */
+    private static int domainsReport(CommandSourceStack src) {
+        for (String line : net.nestworld.region.ExecutionDomains.status().split("\n")) {
             src.sendSuccess(() -> Component.literal(line), false);
         }
         return 1;
