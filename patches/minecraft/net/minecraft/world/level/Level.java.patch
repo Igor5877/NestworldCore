@@ -321,7 +321,7 @@
        explosion.m_46061_();
        explosion.m_46075_(p_256377_);
        return explosion;
-@@ -498,8 +_,33 @@
+@@ -498,8 +_,35 @@
        if (this.m_151570_(p_46716_)) {
           return null;
        } else {
@@ -338,6 +338,8 @@
 +            return net.nestworld.region.NestworldRegionSystem.get().getDimensionRegion(this).getChunkView()
 +                    .getBlockEntity((net.minecraft.server.level.ServerLevel) this, p_46716_);
 +         }
++         // NestWorld CORE-KEYED-DOMAINS-001 I3: a keyed-domain job sees live block entities of its own group only.
++         if (net.nestworld.region.ExecutionDomains.keyedForeignBlockEntity(this, p_46716_)) return null;
 +         return this.nestworldGetBlockEntityRaw(p_46716_);
        }
 +   }
