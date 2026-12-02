@@ -184,3 +184,44 @@ path under real neighbour traffic (counters exist, no consumer yet), coupling wi
 Telemetry: K1 has no periodic log line; `/nestworld domains` is on demand and job failures / I3 reports are fault
 reports (synchronous, bounded: one demotion per key, first 20 I3 reports logged). Any future periodic keyed line must
 use `DiagReporter` (CORE-LOG-HOTPATH-001).
+
+## K1-HOTPATH-COST (2026-12-02)
+
+What every vanilla hook executes while keyed domains are unused (no keyed submit ever / no keyed claim), after commit
+"K1-HOTPATH-COST": one static-final read (`KEYED_ENABLED`, folded to a constant by the JIT) and one plain static volatile
+boolean read (`keyedStarted` or `keyedClaims`; on x86 a volatile load is an ordinary load) — no ThreadLocal, no map
+lookup, no allocation. With `-Dnestworld.domains.keyed=false` the first test is a constant and the hook body is dead code.
+
+| hook (call site) | unused path | before the fix |
+|---|---|---|
+| `keyedForeignBlockEntity` (Level.getBlockEntity, every non-region call) | `!KEYED_ENABLED \|\| !keyedStarted` | KEYED + engine.started (2 volatiles) |
+| `keyedAwaitLevel` (beforeBlockEntities per level per tick; beforeChunkTasks per pollTask) | same | KEYED + ConcurrentHashMap.get(pendingByLevel) |
+| keyed part of `awaitAllDomains` (save / stop) | same | KEYED + AtomicInteger read |
+| `keyedKeepOnMain` (keepOnMain, per BE ticker per tick, only when no serial claim matched) | `!KEYED_ENABLED \|\| !keyedClaims` | KEYED + snapshot volatile + isEmpty |
+| `keyedBeforeBlockChange` (Level.setBlock, any thread) / `keyedBeforeChunkUnload` | same | KEYED + snapshot volatile + isEmpty |
+| `keyedFlushDiverted` (end of BE phase per level) | `!KEYED_ENABLED \|\| map.isEmpty()` (MAIN-only IdentityHashMap) | map.isEmpty() |
+| `keyedNeighborInline` (only on a domain thread, after the existing LEASE check) / `keyedCurrentKeyOrNull` (callMain) | `!KEYED_ENABLED \|\| !keyedStarted` | KEYED + engine.started |
+
+Publication rules: `keyedClaims` is set to true BEFORE a non-empty keyed snapshot is published and to false only AFTER an
+empty one is (engine `Host.claimsPresent`), so a hook that reads false cannot miss a published claim; `keyedStarted` is
+set before the pool starts (`Host.started`), i.e. before any keyed job can run, and never reset.
+
+A/B on pi-smoke (348 mods, owner's current addon set: AE2 0.9.14, MM 0.2.0, DimPockets 0.1.0, Mekanism 0.2.0 with
+frequencyTickFast + verify 64; same tmpfs world copy for every run; 8 min measured, JFR profile 300 s per run;
+alternating 598 = log-hotpath base / 605 = K1 with this fix; evidence `/root/perf1b-rig/keyed/ab/`, `summary.txt`):
+
+| run | serialMs avg (10 min) | serial p95 | MSPT p50 / p95 (median of 1-min windows) | JFR Server-thread samples with a K1 hook frame in the top 3 |
+|---|---|---|---|---|
+| 598a / 605a | 44.10 / 40.98 | 64.9 / 62.6 | 49.9 / 82.4 — 44.9 / 78.2 | 0 of 27,985 / 15 of 31,829 (0.047 %) |
+| 598b / 605b | 42.59 / 44.47 | 65.0 / 68.7 | 48.0 / 78.8 — 50.3 / 82.8 | 0 of 31,368 / 11 of 32,615 (0.034 %) |
+| 598c / 605c | 43.97 / 45.09 | 67.8 / 70.2 | 49.1 / 84.7 — 50.9 / 87.9 | 0 of 31,469 / 11 of 30,987 (0.035 %) |
+| 598d (noise pair with 598c) | 41.99 | 61.7 | 46.7 / 80.0 | 0 of 32,160 |
+| 605 + `-Dnestworld.domains.keyed=false` | 44.40 | 71.3 | 49.2 / 88.4 | **0** of 31,800 |
+
+- Pair differences in serialMs: −3.12, +1.88, +1.12 ms (mean −0.04 ms); 598/598 noise: 598c−598d = 1.98 ms, the four
+  598 runs span 41.99–44.10 ms. **No measurable difference** (CONFIRMED within this noise).
+- Region threads: 0 K1 hook samples in every run (2 and 1 samples of the pre-existing ExecutionDomains hooks).
+- The K1 samples on the Server thread are `keyedForeignBlockEntity` (12 of 15 in 605a), `keyedKeepOnMain` (2),
+  `keyedFlushDiverted` (1): the call into the guard itself, ≈ 0.04 % of Server-thread samples ≈ 0.02 ms per 44 ms tick.
+  With the kill switch they disappear (0 samples: the JIT folds the static-final test). Optional further step, not
+  needed for acceptance: inline the guard at the `Level.getBlockEntity` call site (vanilla patch).
