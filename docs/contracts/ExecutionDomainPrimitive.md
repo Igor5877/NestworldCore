@@ -163,3 +163,24 @@ As in `ExecutionDomainKeyed.md` §3 (I1–I4, G1, G3, G4, Barrier, Failure, Temp
   sections, neighbours are shared structures).
 - **K1-OP9 couple to an unowned position.** Implemented: dropped at the barrier and counted (`coupleUnresolved`); the
   addon re-requests. Alternative: keep it pending until someone claims the position.
+
+## K1 results (2026-12-02; evidence `/root/perf1b-rig/keyed/`)
+
+Build `1.20.1-47.4.603-core-keyed-domains` (branch `core/keyed-domains` on top of `core/log-hotpath-001`).
+
+| check | result | label |
+|---|---|---|
+| Engine suite standalone (`java net.nestworld.region.KeyedDomainTests`, no backend) | all PASS incl. stock-Forge inline handle; negative controls: fault 1 → I1 violations 120–253, fault 2 → order differs at index 2 | CONFIRMED |
+| Engine suite at server start (`-Dnestworld.keyedDomainTest=true`) | all PASS (stock-Forge test SKIPPED: backend installed) | CONFIRMED |
+| Server self-test, pool 2: two keys, one level | ran on `NestWorld-Keyed-0` and `-1` concurrently; I3: foreign BE → null, `keyedForeignBeAccess` +1 exactly, own BE visible → PASS | CONFIRMED |
+| Diverted ticks (2 furnaces, 40 ticks) | diverted 80 = ticked by keys 80, conservation 0, claims released → PASS | CONFIRMED |
+| Zero behaviour change, owner's addon set (AE2 0.9.7, MM 0.2.0, DimPockets 0.1.0, Mekanism 0.1.1), tmpfs world copy, 9 min | 595 vs 599 and 598 vs 603: identical ERROR signatures, 19 ERROR / 591 exception lines each, 7/7 self-tests PASS; keyed workers=0 (no pool thread started), every keyed counter 0 | CONFIRMED |
+| Kill switch `-Dnestworld.domains.keyed=false` | `/nestworld domains`: "keyed: disabled"; engine suite still runs (pure) | CONFIRMED |
+| modapi: zero Core dependencies | jdeps: java.*, net.minecraft.*, org.slf4j only | CONFIRMED |
+| AE2 addon compatibility | DomainHandle / NestWorldDomains / DomainBackend javap: only the two additive `openKeyed` methods; GridWorker's 10 MethodHandle lookups resolve against the new modapi; addon unit tests (23) PASS | CONFIRMED (the addon resolves modapi reflectively; its unit tests do not load modapi) |
+
+Not covered in K1: a real addon using keys (K2), pool > 1 under a real workload (K3), CORE-WORLDOPS-SAME-DOMAIN inline
+path under real neighbour traffic (counters exist, no consumer yet), coupling with a second mod (K4).
+Telemetry: K1 has no periodic log line; `/nestworld domains` is on demand and job failures / I3 reports are fault
+reports (synchronous, bounded: one demotion per key, first 20 I3 reports logged). Any future periodic keyed line must
+use `DiagReporter` (CORE-LOG-HOTPATH-001).
