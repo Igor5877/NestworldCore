@@ -90,6 +90,15 @@ public final class ModApiFacadeStandaloneTests {
         check(throwsIae(() -> NestWorldReports.registerSection("Bad-Mod", "x", (s, a) -> null)), "section mod id validated");
         check(throwsIae(() -> NestWorldReports.registerSection("mymod", "x".repeat(40), (s, a) -> null)), "section name length validated");
 
+        check(net.nestworld.modapi.NestWorldApiVersion.platform() == net.nestworld.modapi.NestWorldApiVersion.Platform.STOCK_FORGE
+                && net.nestworld.modapi.NestWorldApiVersion.coreVersion().isEmpty()
+                && !net.nestworld.modapi.NestWorldApiVersion.nestworldBacked(net.nestworld.modapi.NestWorldApiVersion.Feature.PINS)
+                && "1.1.0".equals(net.nestworld.modapi.NestWorldApiVersion.API_VERSION), "stock: platform STOCK_FORGE, no feature backed, API 1.1.0");
+        net.nestworld.modapi.PlatformRegistry.install("test-core", java.util.EnumSet.of(net.nestworld.modapi.NestWorldApiVersion.Feature.PINS));
+        check(net.nestworld.modapi.NestWorldApiVersion.platform() == net.nestworld.modapi.NestWorldApiVersion.Platform.NESTWORLD
+                && net.nestworld.modapi.NestWorldApiVersion.nestworldBacked(net.nestworld.modapi.NestWorldApiVersion.Feature.PINS)
+                && !net.nestworld.modapi.NestWorldApiVersion.nestworldBacked(net.nestworld.modapi.NestWorldApiVersion.Feature.KEYED_DOMAINS)
+                && "test-core".equals(net.nestworld.modapi.NestWorldApiVersion.coreVersion()), "platform registry: NESTWORLD, per-feature availability");
         // install fakes: queued work is replayed
         Object token = new Object();
         FakePins pins = new FakePins();

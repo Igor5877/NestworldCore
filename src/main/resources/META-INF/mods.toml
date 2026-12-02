@@ -44,6 +44,6 @@ license="LGPL v2.1"
 [[dependencies.nestworld]]
     modId="nestworld_modapi"
     mandatory=true
-    versionRange="[1.0.0-SNAPSHOT]"
+    versionRange="[1.1.0]"
     ordering="NONE"
     side="BOTH"

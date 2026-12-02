@@ -2231,7 +2231,7 @@ project(':modapi') {
     apply plugin: 'maven-publish'
 
     group = 'net.nestworld'
-    version = '1.0.0-SNAPSHOT'
+    version = '1.1.0'   // MODAPI-AUTHOR-KIT-001: Mod API semantic version, independent of the Core build number (see docs/PACKAGING.md "Versioning"); must equal NestWorldApiVersion.API_VERSION
 
     java {
         withSourcesJar()
@@ -2285,7 +2285,7 @@ project(':modapi') {
                 from components.java
                 groupId = 'net.nestworld'
                 artifactId = 'nestworld-mod-api-forge-1.20.1'
-                version = '1.0.0-SNAPSHOT'
+                version = project.version.toString()
             }
             // RUNTIME PROVIDER (SRG names, the FML mod nestworld_modapi): install on stock Forge, or
             // carry it as jar-in-jar (PKG-002 decision D2, form B). NestWorld ships the same artifact
@@ -2304,6 +2304,24 @@ project(':modapi') {
         }
         repositories {
             mavenLocal()
+            // MODAPI-AUTHOR-KIT-001: a plain Maven file repository (same layout as any remote Maven repo, e.g. GitHub
+            // Packages later); nothing is pushed anywhere. ./gradlew :modapi:publishAllPublicationsToNestworldFileRepoRepository
+            maven {
+                name = 'nestworldFileRepo'
+                url = rootProject.layout.buildDirectory.dir('nestworld-maven')
+            }
+        }
+    }
+
+    // The runtime constant NestWorldApiVersion.API_VERSION must equal this project's version (one source of truth
+    // for consumers: the Maven coordinate and the runtime query never disagree).
+    tasks.named('compileJava') {
+        doFirst {
+            def src = file('src/main/java/net/nestworld/modapi/NestWorldApiVersion.java').text
+            def m = (src =~ /API_VERSION\s*=\s*"([^"]+)"/)
+            if (!m.find() || m.group(1) != project.version.toString()) {
+                throw new GradleException("NestWorldApiVersion.API_VERSION (${m.find() ? m.group(1) : '?'}) != modapi version ${project.version}")
+            }
         }
     }
 }

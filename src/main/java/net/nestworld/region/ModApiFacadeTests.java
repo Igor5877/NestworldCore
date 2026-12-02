@@ -44,6 +44,9 @@ public final class ModApiFacadeTests {
         out.clear();
         ok = true;
         check(PinBackendRegistry.current() instanceof ModApiFacadeBackends.Pins, "real pin backend installed");
+        check(net.nestworld.modapi.NestWorldApiVersion.platform() == net.nestworld.modapi.NestWorldApiVersion.Platform.NESTWORLD
+                && net.nestworld.modapi.NestWorldApiVersion.nestworldBacked(net.nestworld.modapi.NestWorldApiVersion.Feature.REPORT_SECTIONS),
+                "platform NESTWORLD, core " + net.nestworld.modapi.NestWorldApiVersion.coreVersion() + ", API " + net.nestworld.modapi.NestWorldApiVersion.API_VERSION);
         check(DiagnosticsBackendRegistry.reports() instanceof ModApiFacadeBackends.Reports
                 && DiagnosticsBackendRegistry.journal() instanceof ModApiFacadeBackends.Journal, "real diagnostics backends installed");
         check(NestWorldPins.requestSessionPin("nwselftest", "nwselftest_facade", "MODAPI-FACADES-001 self-test"), "session pin accepted");

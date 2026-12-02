@@ -26,6 +26,18 @@ final class ModApiFacadeBackends {
     private static final Object TOKEN = new Object();
 
     static void install() {
+        java.util.EnumSet<net.nestworld.modapi.NestWorldApiVersion.Feature> f = java.util.EnumSet.allOf(net.nestworld.modapi.NestWorldApiVersion.Feature.class);
+        if (!ExecutionDomains.ENABLED) {
+            f.remove(net.nestworld.modapi.NestWorldApiVersion.Feature.EXECUTION_DOMAINS);
+        }
+        if (!ExecutionDomains.KEYED_ENABLED) f.remove(net.nestworld.modapi.NestWorldApiVersion.Feature.KEYED_DOMAINS);
+        String core;
+        try {
+            core = net.minecraftforge.versions.forge.ForgeVersion.getVersion();
+        } catch (Throwable t) {
+            core = "unknown";
+        }
+        net.nestworld.modapi.PlatformRegistry.install(core, f);   // NestWorldApiVersion.platform() = NESTWORLD from here on
         PinBackendRegistry.install(TOKEN, new Pins());
         DiagnosticsBackendRegistry.install(TOKEN, new Reports(), new Journal());
         if (System.getenv("NESTWORLD_AUTOPIN_TEST") != null || Boolean.getBoolean("nestworld.autoPinTest")
