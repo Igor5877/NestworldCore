@@ -1679,6 +1679,19 @@ public final class BusTransit {
      * sees an in-flight reservation (dup 0: no in-flight amount is ever written). Timeout (counted) → in-flight amounts
      * are NOT written (no dup) and are logged as at-risk.
      */
+
+    /** Stop-time diagnostic line: at most 4 000 chars on the console (no multi-megabyte single lines); the full text goes to
+     *  logs/nestworld-compat-ae2-stop.txt. */
+    static void stopLine(String what, String text) {
+        String t = text == null ? "null" : text;
+        Ae2Compat.LOG.info("[nestworld-compat-ae2] {}: {}", what, t.length() > 4000 ? t.substring(0, 4000) + " …(" + t.length() + " chars, full text in logs/nestworld-compat-ae2-stop.txt)" : t);
+        if (t.length() > 4000) {
+            try { java.nio.file.Files.writeString(java.nio.file.Path.of("logs/nestworld-compat-ae2-stop.txt"), what + ": " + t + "\n",
+                    java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND); }
+            catch (Exception ignored) {}
+        }
+    }
+
     public static void onServerStopping() {
         stopping = true;
         MAIN_PUMP.set(null);
@@ -1686,12 +1699,12 @@ public final class BusTransit {
         while (REGION_STEPS.get() > 0 && System.nanoTime() < deadline) Thread.onSpinWait();
         C.stopWaitNanos.add(System.nanoTime() - t0);
         Ae2Compat.LOG.info("[nestworld-compat-ae2] CONSERVATION at stop (no region step running={}): {}", REGION_STEPS.get() == 0, ledger());
-        if (GridWorker.ENABLED) Ae2Compat.LOG.info("[nestworld-compat-ae2] LEAF-LOCKS at stop: {}", LeafLocks.status());
-        if (IfaceLedger.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] IFACE-CONSERVATION at stop: {}", IfaceLedger.status());
-        if (WriteDetector.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] WRITE-DETECTOR at stop: {}", WriteDetector.status());
-        if (MekInterplay.ON || LockWaits.ON || LockWaits.STALL) Ae2Compat.LOG.info("[nestworld-compat-ae2] MEK-INTERPLAY at stop: {}", MekInterplay.status());
-        if (PinnedEntryCensus.ON || SophLedger.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] PINNED-REGION-WRITE at stop: {} {}", PinnedEntryCensus.status(), SophLedger.status());
-        if (IfaceLedger.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] CRAFT-CONSERVATION at stop: {} {}", CraftLedger.status(), CraftLoad.status());
+        if (GridWorker.ENABLED) stopLine("LEAF-LOCKS at stop", LeafLocks.status());
+        if (IfaceLedger.ON) stopLine("IFACE-CONSERVATION at stop", IfaceLedger.status());
+        if (WriteDetector.ON) stopLine("WRITE-DETECTOR at stop", WriteDetector.status());
+        if (MekInterplay.ON || LockWaits.ON || LockWaits.STALL) stopLine("MEK-INTERPLAY at stop", MekInterplay.status());
+        if (PinnedEntryCensus.ON || SophLedger.ON) stopLine("PINNED-REGION-WRITE at stop", PinnedEntryCensus.status() + " " + SophLedger.status());
+        if (IfaceLedger.ON) stopLine("CRAFT-CONSERVATION at stop", CraftLedger.status() + " " + CraftLoad.status());
         if (REGION_STEPS.get() > 0) {
             C.stopWaitTimeout.increment();
             Ae2Compat.LOG.error("[nestworld-compat-ae2] bus transit: {} region step(s) still running at the final save; their "

@@ -249,7 +249,7 @@ public final class WriteDetector {
         StringBuilder sb = new StringBuilder("writeDetector{on=").append(ON).append(" writes=").append(writes.sum())
                 .append(" workerWrites=").append(workerWrites.sum()).append(" objects=").append(objs).append(" workerWrittenObjects=")
                 .append(workerObjs).append(" CONFLICTS(must be 0)=").append(conflictsWorker.sum()).append(" conflictsWithRegionThreads(pinned-equivalent, compare B)=").append(conflictsMainPhase.sum()).append(" conflictByClass=").append(CONFLICT_BY_CLASS)
-                .append(" conflictSamples=").append(conflictSamplesCopy()).append(" mixedWritersAcrossTime(info)=").append(flagged).append(" OVERLAPS(must be 0)=").append(workerOverlaps)
+                .append(" mixedWritersAcrossTime(info)=").append(flagged).append(" OVERLAPS(must be 0)=").append(workerOverlaps)
                 .append(" overlapsOnNonWorkerObjects(info, not AE2)=").append(overlapsTotal.sum() - workerOverlaps)
                 .append(" overlapObjects=").append(overlapObjs).append(" byClass[workerObjs/bothObjs/flagged/overlapObjs/registered]={");
         for (var e : byCls.entrySet()) {
@@ -257,7 +257,8 @@ public final class WriteDetector {
             sb.append(e.getKey().substring(e.getKey().lastIndexOf('.') + 1)).append('=').append(c[0]).append('/').append(c[1]).append('/')
                     .append(c[2]).append('/').append(c[3]).append('/').append(c[4]).append(' ');
         }
-        sb.append("} overlapByClass=");
+        sb.append("} conflictSamples=").append(conflictSamplesCopy());
+        sb.append(" overlapByClass=");
         OVERLAP_BY_CLASS.forEach((k, v) -> sb.append(k.substring(k.lastIndexOf('.') + 1)).append('=').append(v.sum()).append(' '));
         sb.append(" overlapSamples=");
         synchronized (OVERLAP_SAMPLES) { sb.append(OVERLAP_SAMPLES); }

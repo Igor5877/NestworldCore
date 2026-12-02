@@ -636,11 +636,17 @@ checked read-only): the same 5 namespaces are unpinned on the owner's server.
 - Ledgers in the 30-min pinned soak: Sophisticated ledger exact on all 28 touched handlers (6 written by both MAIN and a
   region thread; 1.35 M ops), interface ledger exact (977 inv.), CPU ledger exact, no CME/exception attributable.
   **No loss measured** in what is ledgered; AE2's cell storage / KeyCounter internals are not ledgered (UNKNOWN).
-  Lose-one control of the Sophisticated ledger: first attempt ran with a dead mixin (inherited @Shadow) — rerun pending.
+  Lose-one control of the Sophisticated ledger: first attempt ran with a dead mixin (inherited @Shadow); second (P5-BL,
+  comparison-20261202-122432) never triggered (region inserts carry single items; the trigger required ≥ 2 on a region
+  thread) — third with an any-thread trigger: see the P7-BL line below.
 - Negative control / fix candidate P3-BP (packaged* pinned at start via `/nestworld pinmod`): region entries 0, overlaps
-  0, during-phase 0 (comparison-20261202-074405). Side effect to clear before recommending it: the detector saw 900
-  overlaps on MasterfulMachinery `ItemPortHandler` in that run (writers not yet attributed — sample cap; P6 rerun
-  pending).
+  0, during-phase 0 (comparison-20261202-074405). The detector also saw 900 overlaps on MasterfulMachinery
+  `ItemPortHandler` in that one run (writers not captured: sample cap). Repeat P6-BP (same config, per-class samples,
+  comparison-20261202-123254): region entries 0, overlaps 0, **0 on ItemPortHandler** (only 7 on a Mekanism gas tank,
+  Mekanism-internal). Without the extra pins (the owner's current setup: P1-B 30 min, P2-BL, P5-BL) ItemPortHandler
+  overlaps = 0. Label: the 900 are NOT REPRODUCED (one run of two with the pins; none without) — UNKNOWN cause, no
+  evidence that they exist on the owner's current setup. `ItemPortHandler` is instrumented in model A runs too
+  (Forge ItemStackHandler mixin; it appears in the A byClass census with worker writes) and shows 0 there.
 
 **Is it a general Core hole?** Yes, two forms: (1) a non-pinned BE that is part of a MAIN-pinned subsystem (an AE2
 grid node host from an add-on namespace) ticks on a region thread and calls into that subsystem; (2) a MAIN-pinned
@@ -901,3 +907,28 @@ Mekanism guard for container callbacks.
 `buffered`, `delivered`, `pending(b-d)` (0 at quiescence), `flushes`, `flushExceptions`, `flushSkipped(must be 0)`,
 `inlineUnderLock` (must be 0 with leafLocks on; with `-Dnestworld.compatAe2.leafLocks=false` = negative control it counts
 the foreign callbacks that ran under an AE2 lock).
+
+### 13a. After LEAF-LOCKS (0.10.2) — remaining edges (2026-12-02)
+
+Census with Mekanism 0.3.3 `fine`, Core 608, model A (10 min each):
+| run | leafLocks | ENTRIES_UNDER_AE2_LOCK | inlineUnderLock | buffered / delivered | evidence |
+|---|---|---|---|---|---|
+| I1-A (0.10.1) | — | 29 196 | — | — | comparison-20261202-114538 |
+| L1-ON (pre-build, serviced calls not yet buffered) | on | 162 (all from MAIN serviced calls) | 0 | 603 747 / 603 747 | (chain-L) |
+| L2-OFF | off (negative control) | 26 200 | 425 754 | 0 | (chain-L) |
+| Z1-ON (0.10.2 release jar) | on | **0** | 0 | 458 935 / 458 935, flushSkipped 0, flushExceptions 0 | comparison-20261202-170603 |
+| Z1-OFF | off (negative control) | 28 322 | 555 070 | 0 | (chain-Z) |
+
+Other half after the fix: AE2-lock contentions whose waiter is inside Mekanism transmitter code: all on MAIN
+(`contendedInMekNonMain` = 0 in every run). MAIN's AE2 lock waits service parked worker calls (lockOnMain, local-lock MAIN
+loop), and a serviced call that reaches a transmitter while MAIN holds another network's L1 takes the second L1 by
+tryLock/deferral (Mekanism §9.1) — `l1NestedBlocking` stayed 0. Example (Z1-ON, one wait > 100 ms): MAIN in
+`BoxedChemicalNetwork.tickEmit` (Mekanism network tick) → chemical P2P input (`ChemicalP2PInputGuardMixin`) → P(G) held by
+the worker scanning a Sophisticated chest — MAIN waited one worker job (bounded, serviced), no cycle.
+
+**Residual class (not observed, analysed):** a NON-MAIN thread that holds a Mekanism lock and blocks on an AE2 lock held
+by a worker that is parked on a MAIN call, while MAIN is blocked on a Mekanism lock held by that thread. Counter
+`foreignWaitWhileWorkerParked` (always on): 0 in every run; `contendedInMekNonMain` 0. A region-ticked `mekanism_extras`
+transmitter pushing into an AE2 interface of a model-A grid would be the first such waiter; none on this world. Should
+it appear, the fix belongs to the Mekanism side through Core: MAIN's waits for S.write / L1 should service Core domain
+calls (`ExecutionDomains.serviceMainCalls`) the way AE2's MAIN lock waits do.
