@@ -81,6 +81,13 @@ public final class KeyedDomainEngine {
         boolean externallyOwned(Object level, long pos);
 
         void log(String message, Throwable failure);
+
+        /** Claims present after the next publish? Called with true BEFORE a non-empty snapshot is published and with false
+         *  AFTER an empty one is, so a reader that sees "false" can never miss a published claim. */
+        default void claimsPresent(boolean any) {}
+
+        /** First submit, before the pool starts and before any job can run. */
+        default void started() {}
     }
 
     // ------------------------------------------------------------------ public state types
@@ -250,6 +257,7 @@ public final class KeyedDomainEngine {
     }
 
     private void ensureWorkers() {   // lock held
+        if (!started) host.started();
         started = true;
         workers.removeIf(t -> !t.isAlive());
         while (workers.size() < poolSize) {
@@ -515,7 +523,7 @@ public final class KeyedDomainEngine {
             copy.values().removeIf(Map::isEmpty);
             Map<Object, Map<Long, Claim>> frozen = new HashMap<>();
             for (var e : copy.entrySet()) frozen.put(e.getKey(), Map.copyOf(e.getValue()));
-            snap = new Snapshot(s.epoch + 1, Map.copyOf(frozen));
+            publish(new Snapshot(s.epoch + 1, Map.copyOf(frozen)));
         } else if (edgesChanged) {
             snap = new Snapshot(s.epoch + 1, s.byLevel);
         }
@@ -586,6 +594,13 @@ public final class KeyedDomainEngine {
 
     public void onJobStart(Key k, Runnable hook) { k.onStart = hook; }
 
+    private void publish(Snapshot next) {
+        boolean any = !next.byLevel.isEmpty();
+        if (any) host.claimsPresent(true);
+        snap = next;
+        if (!any) host.claimsPresent(false);
+    }
+
     /** MAIN, every keyed job idle: a chunk unloads — drop every keyed claim inside it (one new epoch). */
     public int dropClaims(Object level, java.util.function.LongPredicate inChunk) {
         Snapshot s = snap;
@@ -598,7 +613,7 @@ public final class KeyedDomainEngine {
         if (dropped == 0) return 0;
         Map<Object, Map<Long, Claim>> copy = new HashMap<>(s.byLevel);
         if (nm.isEmpty()) copy.remove(level); else copy.put(level, Map.copyOf(nm));
-        snap = new Snapshot(s.epoch + 1, Map.copyOf(copy));
+        publish(new Snapshot(s.epoch + 1, Map.copyOf(copy)));
         return dropped;
     }
 

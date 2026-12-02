@@ -123,7 +123,7 @@ public final class ExecutionDomains implements DomainBackend {
     public static void awaitAllDomains() {
         serviceMainCalls();
         if (PENDING_TOTAL.get() != 0) await(() -> PENDING_TOTAL.get() == 0);
-        KeyedDomainEngine ke = KEYED;
+        KeyedDomainEngine ke = KEYED_ENABLED && keyedStarted ? KEYED : null;
         if (ke != null && !ke.idle()) keyedAwait(ke::idle);                // keyed G1 (save / stop)
         if (!WORLD_OPS.isEmpty() && LEASE.get() == null) drainWorldOps();
     }
@@ -690,6 +690,14 @@ public final class ExecutionDomains implements DomainBackend {
     public static final boolean KEYED_ENABLED = ENABLED
             && !"false".equals(System.getProperty("nestworld.domains.keyed", "true"));
     private static volatile KeyedDomainEngine KEYED;
+    /**
+     * K1-HOTPATH-COST: the unused keyed path is ONE predictable branch in every vanilla hook. {@link #KEYED_ENABLED} is
+     * static final (the kill switch folds the hooks to a constant for the JIT); these two volatile booleans are false on
+     * every server that never submitted a keyed job / never published a keyed claim — no ThreadLocal, map lookup or
+     * allocation on that path. Both only ever turn true->false (claims) or stay true (started) under the publish rules
+     * of {@link KeyedDomainEngine.Host#claimsPresent} / {@link KeyedDomainEngine.Host#started}.
+     */
+    static volatile boolean keyedStarted, keyedClaims;
     private final Map<String, KeyedHandle> keyedHandles = new ConcurrentHashMap<>();
     /** MAIN only: per level, per key, the keyed-owned tickers diverted in the current BE phase. */
     private static final Map<Level, Map<KeyedDomainEngine.Key, java.util.List<net.minecraft.world.level.block.entity.TickingBlockEntity>>> KEYED_DIVERTED =
@@ -736,6 +744,8 @@ public final class ExecutionDomains implements DomainBackend {
                 return m != null && m.get(pos) != null;
             }
             @Override public void log(String message, Throwable failure) { LOGGER.error(message, failure); }
+            @Override public void claimsPresent(boolean any) { keyedClaims = any; }
+            @Override public void started() { keyedStarted = true; }
         };
     }
 
@@ -750,12 +760,14 @@ public final class ExecutionDomains implements DomainBackend {
     }
 
     private static void keyedAwaitLevel(ResourceKey<Level> level) {
+        if (!KEYED_ENABLED || !keyedStarted) return;
         KeyedDomainEngine ke = KEYED;
         if (ke == null || ke.levelIdle(level)) return;
         keyedAwait(() -> ke.levelIdle(level));
     }
 
     private static Object keyedCurrentKeyOrNull() {
+        if (!KEYED_ENABLED || !keyedStarted) return null;
         KeyedDomainEngine ke = KEYED;
         KeyedDomainEngine.Key k = ke == null ? null : ke.currentKey();
         return k == null ? null : k.adapter();
@@ -763,6 +775,7 @@ public final class ExecutionDomains implements DomainBackend {
 
     /** I3 (Level.getBlockEntity): a keyed job reaching a live block entity outside its own group is refused (null). */
     public static boolean keyedForeignBlockEntity(Level level, net.minecraft.core.BlockPos pos) {
+        if (!KEYED_ENABLED || !keyedStarted) return false;               // unused: one branch, nothing else
         KeyedDomainEngine ke = KEYED;
         if (ke == null) return false;
         KeyedDomainEngine.Group g = ke.currentGroup();
@@ -779,6 +792,7 @@ public final class ExecutionDomains implements DomainBackend {
      *  (neighborChanged) and 2 (comparator output) — kind 0 fires Forge's NeighborNotifyEvent to arbitrary listeners and
      *  is always queued — and only when every reached position is air or a block entity of the current group. */
     private static boolean keyedNeighborInline(Level level, int kind, net.minecraft.core.BlockPos pos) {
+        if (!KEYED_ENABLED || !keyedStarted) return false;
         KeyedDomainEngine ke = KEYED;
         if (ke == null) return false;
         KeyedDomainEngine.Group g = ke.currentGroup();
@@ -806,6 +820,7 @@ public final class ExecutionDomains implements DomainBackend {
     }
 
     private static boolean keyedKeepOnMain(Level level, net.minecraft.world.level.block.entity.TickingBlockEntity t) {
+        if (!KEYED_ENABLED || !keyedClaims) return true;
         KeyedDomainEngine ke = KEYED;
         if (ke == null || !ke.anyClaims()) return true;
         KeyedDomainEngine.Claim c = ke.snapshot().get(level.dimension(), t.getPos().asLong());
@@ -819,7 +834,7 @@ public final class ExecutionDomains implements DomainBackend {
 
     /** MAIN, end of the BE phase: per KEY one job with that key's diverted tickers (demoted / refused ⇒ MAIN, now). */
     private static void keyedFlushDiverted(Level level) {
-        if (KEYED_DIVERTED.isEmpty()) return;
+        if (!KEYED_ENABLED || KEYED_DIVERTED.isEmpty()) return;
         var byKey = KEYED_DIVERTED.remove(level);
         if (byKey == null) return;
         KeyedDomainEngine ke = KEYED;
@@ -848,6 +863,7 @@ public final class ExecutionDomains implements DomainBackend {
     }
 
     private static void keyedBeforeChunkUnload(Level level, net.minecraft.world.level.ChunkPos pos) {
+        if (!KEYED_ENABLED || !keyedClaims) return;
         KeyedDomainEngine ke = KEYED;
         if (ke == null || !ke.anyClaims()) return;
         java.util.function.LongPredicate in = k -> (net.minecraft.core.BlockPos.getX(k) >> 4) == pos.x
@@ -860,6 +876,7 @@ public final class ExecutionDomains implements DomainBackend {
 
     /** Any non-owner thread: a block change at a keyed-owned position waits (bounded) until the owner GROUP is idle. */
     private static void keyedBeforeBlockChange(Level level, net.minecraft.core.BlockPos pos) {
+        if (!KEYED_ENABLED || !keyedClaims) return;
         KeyedDomainEngine ke = KEYED;
         if (ke == null || !ke.anyClaims()) return;
         KeyedDomainEngine.Key owner = ke.ownerOf(level.dimension(), pos.asLong());
