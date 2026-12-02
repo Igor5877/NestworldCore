@@ -3,9 +3,9 @@ loaderVersion="[47,)"
 license="All rights reserved"
 [[mods]]
 modId="nestworld_inspector"
-version="0.1.0"
+version="0.2.0"
 displayName="NestWorld Inspector"
-description="Admin visualisation for NestWorld Core: shows which region/thread each chunk and block entity executes on, and why. Read-only; optional on both sides; data is sent only to operators who enable it with /nwinspect on."
+description="Client-only admin screen for NestWorld Core servers: TPS/MSPT and serial KPI with history, dimensions and regions, MAIN share by mod and block-entity type, memory, pins, addon reports, why a tick dropped, and a world overlay. Data comes from the Core (op level 2 to view, 4 to change). Optional: joins any server; players without it are not affected."
 displayTest="IGNORE_ALL_VERSION"
 [[dependencies.nestworld_inspector]]
     modId="forge"

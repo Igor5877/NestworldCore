@@ -143,6 +143,19 @@ public final class SerialKpi {
             if (size < ring.length) size++;
         }
 
+        /** Same as {@link #compute} but walks back from the newest sample only as far as the window reaches (the
+         *  inspector's once-per-second read holds the lock for ~20 samples, not 12 000). */
+        synchronized Window computeRecent(long nowMs, long windowMs) {
+            long cutoff = nowMs - windowMs;
+            List<Sample> in = new ArrayList<>();
+            for (int k = 1; k <= size; k++) {
+                Sample s = ring[(write - k + ring.length) % ring.length];
+                if (s == null || s.tsMs < cutoff) break;
+                in.add(s);
+            }
+            return summarize(in);
+        }
+
         synchronized Window compute(long nowMs, long windowMs) {
             long cutoff = nowMs - windowMs;
             List<Sample> in = new ArrayList<>();
@@ -218,6 +231,17 @@ public final class SerialKpi {
             LOGGER.warn("[SERIAL-KPI] thread CPU time unavailable, KPI disabled: {}", t.toString());
             return usable = false;
         }
+    }
+
+    /**
+     * INSPECTOR-001: {tickMs, serialMs, waitMs, parallelMs, serialFraction, n} averaged over the samples of the last
+     * {@code windowMs}, or null when the KPI is off or has no sample in that window. Any thread.
+     */
+    public static double[] recentWindow(long windowMs) {
+        if (!ENABLED || !usable) return null;
+        Window w = HISTORY.computeRecent(System.currentTimeMillis(), windowMs);
+        if (w == null) return null;
+        return new double[] {w.tickAvg, w.serialAvg, w.waitAvg, w.parallelAvg, w.serialFraction, w.n};
     }
 
     public static String status() {

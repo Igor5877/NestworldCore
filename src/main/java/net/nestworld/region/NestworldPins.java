@@ -162,6 +162,31 @@ public final class NestworldPins {
             return true;
         }
 
+        SessionReleaseResult release(String namespace, String reasonPrefix) {
+            if (namespace == null) return SessionReleaseResult.NOT_SESSION;
+            String ns = namespace.trim();
+            String reason = requested.get(ns);
+            if (reason == null) return SessionReleaseResult.NOT_SESSION;
+            if (reasonPrefix != null && !reason.startsWith(reasonPrefix)) return SessionReleaseResult.NOT_OWNER;
+            NestworldPins p = live;
+            if (p == null) {
+                return requested.remove(ns, reason) ? SessionReleaseResult.RELEASED : SessionReleaseResult.NOT_SESSION;
+            }
+            boolean still;
+            synchronized (p) {   // same lock applySessionPin / pinMod / unpinMod / saveMods take
+                if (!requested.remove(ns, reason)) return SessionReleaseResult.NOT_SESSION;
+                boolean world = p.pinnedMods.contains(ns) && !p.notPersistedMods.contains(ns);
+                boolean config = p.baseMods.contains(ns);
+                still = world || config;
+                if (!still) {
+                    p.pinnedMods.remove(ns);   // effective set: bumps the policy version like a runtime unpin
+                    p.notPersistedMods.remove(ns);
+                }
+            }
+            LOGGER.info("Session pin released: mod '{}' ({}){}", ns, reason, still ? ", still pinned by world/config" : "");
+            return still ? SessionReleaseResult.RELEASED_STILL_PINNED : SessionReleaseResult.RELEASED;
+        }
+
         boolean isPinned(String namespace) {
             if (namespace == null) return false;
             String ns = namespace.trim();
@@ -189,6 +214,33 @@ public final class NestworldPins {
             return SESSION_PINS.isPinned(namespace);
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /** Result of {@link #releaseSessionModPin}. */
+    public enum SessionReleaseResult {
+        /** No session pin for this namespace. */
+        NOT_SESSION,
+        /** A session pin exists but its reason does not start with the caller's prefix (another owner, e.g. an addon). */
+        NOT_OWNER,
+        /** Session pin removed; the namespace no longer ticks on main from the next tick. */
+        RELEASED,
+        /** Session pin removed; the namespace stays pinned by its world and/or config origin. */
+        RELEASED_STILL_PINNED
+    }
+
+    /**
+     * INSPECTOR-001: removes a session pin whose reason starts with {@code reasonPrefix} (the inspector only removes
+     * the session pins it created itself; a session pin requested by an addon is never removed here). Same effect on
+     * scheduling as a runtime unpin of a world pin: the effective set changes, the policy version bumps, the next
+     * tick uses it. World and config origins are untouched. Never throws for a valid namespace.
+     */
+    public static SessionReleaseResult releaseSessionModPin(String namespace, String reasonPrefix) {
+        try {
+            return SESSION_PINS.release(namespace, reasonPrefix);
+        } catch (Throwable t) {
+            LOGGER.warn("Session pin release for '{}' failed: {}", namespace, t.toString());
+            return SessionReleaseResult.NOT_SESSION;
         }
     }
 
@@ -990,12 +1042,25 @@ public final class NestworldPins {
                     "nwselftest_live", "nwselftest_sess", "nwselftest_world"))
                     && p2.modPinOrigins("nwselftest_world").equals("session") && reg.live == p2;
 
+            // INSPECTOR-001 release: only the owner's own session pins; world/config origins survive
+            long v2 = p2.bePolicyVersion();
+            boolean release = reg.request("nwselftest_insp", "inspector: tester") && p2.modPinOrigins("nwselftest_insp").equals("session")
+                    && reg.release("nwselftest_sess", "inspector:") == SessionReleaseResult.NOT_OWNER
+                    && p2.modPinOrigins("nwselftest_sess").equals("session")
+                    && reg.release("nwselftest_insp", "inspector:") == SessionReleaseResult.RELEASED
+                    && p2.modPinOrigins("nwselftest_insp").isEmpty() && !reg.isPinned("nwselftest_insp")
+                    && p2.bePolicyVersion() > v2
+                    && reg.release("nwselftest_insp", "inspector:") == SessionReleaseResult.NOT_SESSION
+                    && reg.release("nwselftest_cfg", "selftest-addon") == SessionReleaseResult.RELEASED_STILL_PINNED
+                    && p2.modPinOrigins("nwselftest_cfg").equals("config")
+                    && !pinFileEntries(wMods).contains("nwselftest_insp");
+
             boolean ok = queued && invalidRejected && union && origins && notWritten && idem && live && sessionNotSaved
-                    && unpin && reload;
+                    && unpin && reload && release;
             LOGGER.info("[BASE/SESSION PINS SELF-TEST] {} (queuedBeforeLoad={} invalidRejected={} union={} origins={} "
-                    + "configNotWritten={} sessionIdempotent={} sessionLive={} sessionNotSaved={} unpinRefusal={} reload={})",
+                    + "configNotWritten={} sessionIdempotent={} sessionLive={} sessionNotSaved={} unpinRefusal={} reload={} sessionRelease={})",
                     ok ? "PASS" : "FAIL", queued, invalidRejected, union, origins, notWritten, idem, live, sessionNotSaved,
-                    unpin, reload);
+                    unpin, reload, release);
         } catch (Exception e) {
             LOGGER.warn("[BASE/SESSION PINS SELF-TEST] FAIL with exception", e);
         } finally {

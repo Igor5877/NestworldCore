@@ -141,6 +141,9 @@ public final class NearestPlayerIndex {
     private static final boolean VERIFY = Boolean.getBoolean("nestworld.naturalSpawnerPlayerIndexVerify");
     private static final LongAdder verifyChecks = new LongAdder();
     private static final LongAdder verifyMismatches = new LongAdder();
+
+    /** INSPECTOR-001: verify-mode mismatches so far (watched by the inspector alerts). */
+    public static long verifyMismatchCount() { return verifyMismatches.sum(); }
     private static final int MAX_MISMATCH_LOG = 200;
     private static final java.util.List<String> mismatchLog = new java.util.concurrent.CopyOnWriteArrayList<>();
 

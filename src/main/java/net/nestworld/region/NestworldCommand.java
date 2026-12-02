@@ -800,6 +800,13 @@ public final class NestworldCommand {
                         .then(Commands.argument("n", IntegerArgumentType.integer(1))
                                 .executes(ctx -> connectionAdmissionBudget(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "n")))))
                 .then(Commands.literal("serialkpi").executes(ctx -> serialKpiReport(ctx.getSource())))
+                .then(Commands.literal("inspector")   // INSPECTOR-001: server side of the admin client mod (docs/contracts/InspectorProtocol.md)
+                        .executes(ctx -> net.nestworld.inspect.InspectorCommand.status(ctx.getSource()))
+                        .then(Commands.literal("selftest").executes(ctx -> net.nestworld.inspect.InspectorCommand.selfTest(ctx.getSource())))
+                        .then(Commands.literal("get")
+                                .then(Commands.argument("what", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .executes(ctx -> net.nestworld.inspect.InspectorCommand.get(ctx.getSource(),
+                                                com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "what"))))))
                 .then(Commands.literal("domains").executes(ctx -> domainsReport(ctx.getSource())))
                 .then(Commands.literal("cpuplanner").executes(ctx -> cpuPlannerReport(ctx.getSource()))
                         .then(Commands.literal("recommend").executes(ctx -> cpuPlannerRecommend(ctx.getSource())))

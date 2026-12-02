@@ -1103,6 +1103,7 @@ public final class NestworldDimensionRegion {
                         + " predictiveGen=%.1f regionPool=%.1f ghostZones=%.1f splitMerge=%.1f]",
                 phaseNs[0] / 1e6, phaseNs[1] / 1e6, phaseNs[2] / 1e6, phaseNs[6] / 1e6, phaseNs[7] / 1e6,
                 phaseNs[8] / 1e6, phaseNs[3] / 1e6, phaseNs[4] / 1e6, phaseNs[5] / 1e6);
+        net.nestworld.inspect.InspectorSpikes.record(key.location().toString(), tickWallMs, NESTWORLD_PHASE_NAMES, phaseNanos, dominant);   // INSPECTOR-001
         LOGGER.warn("NestWorld tick spike: {}", line);
         try {
             java.nio.file.Files.writeString(java.nio.file.Path.of("spark-spikes.txt"),
@@ -1136,6 +1137,18 @@ public final class NestworldDimensionRegion {
      *  averaged over since boot -- 0 before the first tick is recorded. */
     public long getTimedTicksCumulative() {
         return timedTicksCumulative;
+    }
+
+    /** INSPECTOR-001: copy of the cumulative per-phase nanoseconds (racy read of MAIN-written longs: the inspector
+     *  collector diffs two copies one second apart; a torn pair only skews one second of one phase). Names:
+     *  {@link #phaseNames()}. */
+    public long[] inspectorPhaseNanosCumulative() {
+        return phaseNanosCumulative.clone();
+    }
+
+    /** INSPECTOR-001: tick phase names, index-aligned with {@link #inspectorPhaseNanosCumulative()}. */
+    public static String[] phaseNames() {
+        return NESTWORLD_PHASE_NAMES.clone();
     }
 
     /** Structured equivalent of {@link #tickPhaseReport()} for /nestworld tickphases --

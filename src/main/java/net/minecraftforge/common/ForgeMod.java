@@ -479,6 +479,7 @@ public class ForgeMod
     {
         VersionChecker.startVersionCheck();
         VanillaPacketSplitter.register();
+        net.nestworld.inspect.InspectorChannel.init();   // NestWorld INSPECTOR-001: optional channel (absent / any version accepted on both sides)
     }
 
     public void loadComplete(FMLLoadCompleteEvent event)

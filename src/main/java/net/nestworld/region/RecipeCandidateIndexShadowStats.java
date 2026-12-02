@@ -32,6 +32,9 @@ public final class RecipeCandidateIndexShadowStats {
     private static final LongAdder falseNegatives = new LongAdder();
     private static final LongAdder comparatorMismatches = new LongAdder();
 
+    /** INSPECTOR-001: shadow comparator mismatches so far (watched by the inspector alerts). */
+    public static long comparatorMismatchCount() { return comparatorMismatches.sum(); }
+
     private static final int CAP = 200_000;
     private static final AtomicIntegerArray indexedCountSamples = new AtomicIntegerArray(CAP);
     private static final AtomicLong writeIndex = new AtomicLong(0);

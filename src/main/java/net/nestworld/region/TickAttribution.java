@@ -65,6 +65,8 @@ public final class TickAttribution {
     public static void recordEntityTick(String modId, long elapsedNanos) {
         nanosMap("entity").computeIfAbsent(modId, k -> new LongAdder()).add(elapsedNanos);
         countsMap("entity").computeIfAbsent(modId, k -> new LongAdder()).increment();
+        // INSPECTOR-001: MAIN-thread bucket, only while an inspector client views Mods (one volatile read otherwise)
+        if (net.nestworld.inspect.InspectorMainCost.counting()) net.nestworld.inspect.InspectorMainCost.entity(modId, elapsedNanos);
     }
 
     /** Записати один тік block-entity. modId -- namespace з {@code BlockEntityType.getKey(...)}. */
@@ -118,6 +120,8 @@ public final class TickAttribution {
         /** Publishes the collected values to the shared maps (same keys/values as the per-BE calls). */
         public void flush() {
             if (!typeNanos.isEmpty()) {
+                // INSPECTOR-001: MAIN-thread bucket per BE type, only while an inspector client views Mods
+                boolean inspectorMain = net.nestworld.inspect.InspectorMainCost.counting();
                 ConcurrentHashMap<String, LongAdder> nanos = nanosMap("blockentity");
                 ConcurrentHashMap<String, LongAdder> counts = countsMap("blockentity");
                 for (var e : typeNanos.object2LongEntrySet()) {
@@ -126,6 +130,7 @@ public final class TickAttribution {
                     String modId = cut < 0 ? typeId : typeId.substring(0, cut);
                     nanos.computeIfAbsent(modId, k -> new LongAdder()).add(e.getLongValue());
                     counts.computeIfAbsent(modId, k -> new LongAdder()).add(typeCounts.getLong(typeId));
+                    if (inspectorMain) net.nestworld.inspect.InspectorMainCost.blockEntity(typeId, e.getLongValue());
                 }
                 typeNanos.clear();
                 typeCounts.clear();
