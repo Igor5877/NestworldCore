@@ -43,6 +43,7 @@ public final class ExecutionDomains implements DomainBackend {
     static final long WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(Long.getLong("nestworld.domains.awaitWarnMs", 200));
 
     private static volatile ExecutionDomains INSTANCE;
+    private static final java.util.concurrent.atomic.AtomicBoolean SELFTEST_REGISTERED = new java.util.concurrent.atomic.AtomicBoolean();
     private final MinecraftServer server;
     private final Map<String, Domain> domains = new ConcurrentHashMap<>();
     /** level → jobs (all domains) queued or running that touch it. */
@@ -67,10 +68,15 @@ public final class ExecutionDomains implements DomainBackend {
         INSTANCE = d;
         // CORE-KEYED-DOMAINS-001: the engine exists when enabled; its pool threads start only on the first keyed submit
         KEYED = KEYED_ENABLED ? new KeyedDomainEngine(d.keyedHost(), keyedPoolSize(), "NestWorld-Keyed-") : null;
-        if (KeyedDomainSelfTest.ENABLED) server.execute(() -> KeyedDomainSelfTest.run(server));
         DomainTickMetrics.install(server);
         net.nestworld.modapi.domain.DomainBackendRegistry.install(server, d);
-        LOGGER.info("ExecutionDomain backend installed (enabled={})", ENABLED);
+        LOGGER.info("ExecutionDomain backend installed (enabled={}, keyed={})", ENABLED, KEYED != null);
+        // test only: after the server started (backend installed, levels loaded). NOT server.execute: called on the
+        // server thread, execute() would run the test immediately, before DomainBackendRegistry.install above.
+        if (KeyedDomainSelfTest.ENABLED && SELFTEST_REGISTERED.compareAndSet(false, true)) {
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST, false,
+                    net.minecraftforge.event.server.ServerStartedEvent.class, e -> KeyedDomainSelfTest.run(e.getServer()));
+        }
     }
 
     public static void uninstall(MinecraftServer server) {
