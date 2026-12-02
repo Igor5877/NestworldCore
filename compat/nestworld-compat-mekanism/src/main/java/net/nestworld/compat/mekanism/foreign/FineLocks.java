@@ -52,6 +52,7 @@ public final class FineLocks {
     static final AtomicLong[] MAXWAIT = {new AtomicLong(), new AtomicLong(), new AtomicLong(), new AtomicLong(), new AtomicLong()};
     static final LongAdder l1TryNested = new LongAdder(), l1Deferred = new LongAdder(), mergesDeferred = new LongAdder(),
             notifDeferred = new LongAdder(), upgradeAttempts = new LongAdder(), longWaits = new LongAdder();
+    public static final LongAdder writeSkipped = new LongAdder(), mergesRun = new LongAdder();
     static final ConcurrentHashMap<String, String> LONG_WAIT_STACKS = new ConcurrentHashMap<>();
 
     private static LongAdder[] adders() {
@@ -75,6 +76,7 @@ public final class FineLocks {
                 + (holder == null ? "?" : holder.getName() + ForeignGuard.stack(holder.getStackTrace()));
         LONG_WAIT_STACKS.putIfAbsent(K[k] + "|" + cur.getName(), msg);
         MekCompat.LOG.warn("[NW-MEK] MEK-FOREIGN fine: {}", msg);
+        ForeignGuard.appendWaitFile(msg);
     }
 
     private static void lock(Leaf l, int k) {
@@ -131,10 +133,8 @@ public final class FineLocks {
     public static boolean writeHeld() { return S.isWriteLockedByCurrentThread(); }
 
     // ================================================================= L1 (per network)
-    private static final ThreadLocal<ArrayDeque<Leaf>> L1_HELD = ThreadLocal.withInitial(ArrayDeque::new);
-    private static final ThreadLocal<ArrayDeque<Runnable>> AFTER_L1 = ThreadLocal.withInitial(ArrayDeque::new);
 
-    public static boolean l1HeldAny() { return !L1_HELD.get().isEmpty() || writeHeld(); }
+    public static boolean l1HeldAny() { return !TState.get().l1Held.isEmpty() || writeHeld(); }
 
     public static boolean l1Held(Leaf l) { return l == null ? l1HeldAny() : l.isHeldByCurrentThread() || writeHeld(); }
 
@@ -145,7 +145,7 @@ public final class FineLocks {
      */
     public static int acquireL1(Leaf l) {
         if (l == null) return 0;
-        ArrayDeque<Leaf> held = L1_HELD.get();
+        ArrayDeque<Leaf> held = TState.get().l1Held;
         if (l.isHeldByCurrentThread() || held.isEmpty() || writeHeld()) {
             lock(l, 2);
             held.push(l);
@@ -160,17 +160,18 @@ public final class FineLocks {
     /** non-deferrable nested entry (counted as a violation of the "one blocking L1" rule; expected 0) */
     static void acquireL1Blocking(Leaf l) {
         lock(l, 2);
-        L1_HELD.get().push(l);
+        TState.get().l1Held.push(l);
     }
 
     public static void releaseL1(Leaf l) {
-        ArrayDeque<Leaf> held = L1_HELD.get();
+        TState ts = TState.get();
+        ArrayDeque<Leaf> held = ts.l1Held;
         held.remove(l);
         l.unlock();
         if (held.isEmpty()) {
-            ArrayDeque<Runnable> q = AFTER_L1.get();
+            ArrayDeque<Runnable> q = ts.afterL1;
             if (!q.isEmpty()) {
-                AFTER_L1.set(new ArrayDeque<>());
+                ts.afterL1 = new ArrayDeque<>();
                 for (Runnable r : q) r.run();
             }
         }
@@ -178,12 +179,10 @@ public final class FineLocks {
 
     public static void deferAfterL1(Runnable r) {
         l1Deferred.increment();
-        AFTER_L1.get().add(r);
+        TState.get().afterL1.add(r);
     }
 
     // ================================================================= L2 (leaf per container owner)
-    private static final ThreadLocal<int[]> LEAF_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
-    private static final ThreadLocal<ArrayList<Runnable>> AFTER_LEAF = ThreadLocal.withInitial(ArrayList::new);
 
     public static Leaf leafOf(ForeignContainer c, Object listener) {
         if (listener instanceof ForeignLeafHolder h) return h.nestworld$leaf();
@@ -196,19 +195,19 @@ public final class FineLocks {
 
     public static void lockLeaf(Leaf l) {
         lock(l, 3);
-        LEAF_DEPTH.get()[0]++;
+        TState.get().leafDepth++;
     }
 
     public static void unlockLeaf(Leaf l) {
-        int[] d = LEAF_DEPTH.get();
-        d[0]--;
+        TState ts = TState.get();
+        ts.leafDepth--;
         l.unlock();
-        if (d[0] == 0) {
-            ArrayList<Runnable> q = AFTER_LEAF.get();
+        if (ts.leafDepth == 0) {
+            ArrayList<Runnable> q = ts.afterLeaf;
             if (!q.isEmpty()) {
                 // run in original order; a notification that itself mutates a container opens a new leaf section whose own
                 // notifications are flushed at ITS release (fresh list), i.e. nested exactly where stock runs them
-                AFTER_LEAF.set(new ArrayList<>());
+                ts.afterLeaf = new ArrayList<>();
                 for (Runnable r : q) r.run();
             }
         }
@@ -216,9 +215,10 @@ public final class FineLocks {
 
     /** container onContentsChanged: true = deferred to the leaf release (caller must not run it now) */
     public static boolean deferNotification(Runnable r) {
-        if (LEAF_DEPTH.get()[0] == 0) return false;
+        TState ts = TState.get();
+        if (ts.leafDepth == 0) return false;
         notifDeferred.increment();
-        AFTER_LEAF.get().add(r);
+        ts.afterLeaf.add(r);
         return true;
     }
 
@@ -229,6 +229,9 @@ public final class FineLocks {
 
     // ================================================================= deferred incompatible-network merges
     private static final List<Runnable> MERGES = new ArrayList<>();
+
+    /** caller holds R */
+    public static boolean mergesPending() { return !MERGES.isEmpty(); }
 
     public static void deferMerge(Runnable r) {
         mergesDeferred.increment();
@@ -245,7 +248,7 @@ public final class FineLocks {
             todo = new ArrayList<>(MERGES);
             MERGES.clear();
         } finally { unlockR(); }
-        for (Runnable r : todo) r.run();
+        for (Runnable r : todo) { mergesRun.increment(); r.run(); }
     }
 
     public static String report() {
@@ -255,7 +258,8 @@ public final class FineLocks {
                     .append(WAITNS[i].sum() / 1_000_000).append(" (").append(WAITNS_MAIN[i].sum() / 1_000_000).append(") / ")
                     .append(MAXWAIT[i].get() / 1000);
         sb.append("\n  l1TryNested=").append(l1TryNested.sum()).append(" l1Deferred(same thread, same tick)=").append(l1Deferred.sum())
-                .append(" mergesDeferred(to registry write)=").append(mergesDeferred.sum()).append(" notificationsDeferred(leaf release)=")
+                .append(" mergesDeferred(to registry write)=").append(mergesDeferred.sum()).append(" mergesRun=").append(mergesRun.sum())
+                .append(" writeSkipped(no housekeeping)=").append(writeSkipped.sum()).append(" notificationsDeferred(leaf release)=")
                 .append(notifDeferred.sum()).append(" upgradeAttempts(must be 0)=").append(upgradeAttempts.sum())
                 .append(" longWaits(>").append(ForeignGuard.WATCH_MS).append("ms)=").append(longWaits.sum());
         return sb.toString();

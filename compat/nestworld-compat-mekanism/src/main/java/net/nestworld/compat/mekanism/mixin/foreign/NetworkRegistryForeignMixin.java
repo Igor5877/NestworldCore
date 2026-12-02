@@ -29,15 +29,31 @@ public abstract class NetworkRegistryForeignMixin {
             int tag = ForeignGuard.enter(ForeignGuard.P_NET, false);
             try {
                 RegistryInvoker self = (RegistryInvoker) this;
-                FineLocks.writeLock();
+                // 0.3.2: WRITE only when there is housekeeping work. The four steps are no-ops on empty inputs (stock code),
+                // so skipping them then is the same work; a set filled by another thread right after this check is
+                // handled next tick -- the same as an insertion right after the WRITE section in 0.3.1.
+                boolean work;
+                FineLocks.lockR();
                 try {
-                    FineLocks.runDeferredMerges();
-                    self.nestworld$handleChangedChunks();
-                    self.nestworld$removeInvalidTransmitters();
-                    self.nestworld$assignOrphans();
-                    self.nestworld$commitChanges();
+                    work = FineLocks.mergesPending() || !self.nestworld$invalid().isEmpty() || !self.nestworld$orphans().isEmpty()
+                            || !self.nestworld$changedTicketChunks().isEmpty();
                 } finally {
-                    FineLocks.writeUnlock();
+                    FineLocks.unlockR();
+                }
+                work = work || !self.nestworld$networksToChange().isEmpty();
+                if (work) {
+                    FineLocks.writeLock();
+                    try {
+                        FineLocks.runDeferredMerges();
+                        self.nestworld$handleChangedChunks();
+                        self.nestworld$removeInvalidTransmitters();
+                        self.nestworld$assignOrphans();
+                        self.nestworld$commitChanges();
+                    } finally {
+                        FineLocks.writeUnlock();
+                    }
+                } else {
+                    FineLocks.writeSkipped.increment();
                 }
                 FineLocks.readLock();
                 try {

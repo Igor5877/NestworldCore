@@ -15,4 +15,8 @@ public interface RegistryInvoker {
     @Invoker("assignOrphans") void nestworld$assignOrphans();
     @Invoker("commitChanges") void nestworld$commitChanges();
     @Accessor("networks") Set nestworld$networks();
+    @Accessor("invalidTransmitters") Set nestworld$invalid();
+    @Accessor("newOrphanTransmitters") java.util.Map nestworld$orphans();
+    @Accessor("changedTicketChunks") it.unimi.dsi.fastutil.objects.Object2BooleanMap nestworld$changedTicketChunks();
+    @Accessor("networksToChange") Set nestworld$networksToChange();
 }

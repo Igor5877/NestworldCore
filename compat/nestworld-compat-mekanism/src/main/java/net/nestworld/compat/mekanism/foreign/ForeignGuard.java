@@ -68,7 +68,6 @@ public final class ForeignGuard {
             P_TX_LIFECYCLE = 6, P_TRANSPORTER = 7, P_REFRESH = 8;
     static final String[] PATH = {"UNWRAPPED", "networkTick", "transmitterTick", "tileTick", "capabilityProxy",
             "neighborChange", "transmitterLifecycle", "transporterInsert", "refreshConnections"};
-    private static final ThreadLocal<int[]> OUTER = ThreadLocal.withInitial(() -> new int[2]); // [path, depth]
 
     // ---- counters
     static final LongAdder[] ENTRIES = newAdders(PATH.length), ENTRIES_OFFMAIN = newAdders(PATH.length);
@@ -103,7 +102,7 @@ public final class ForeignGuard {
 
     /** {@code lock=false}: path tagging / entry counting only (tile ticks of tiles that own no reachable container). */
     public static int enter(int path, boolean lock) {
-        int[] o = OUTER.get();
+        int[] o = TState.get().outer;
         if (o[1]++ == 0) o[0] = path;
         if (DETECT) {
             ENTRIES[path].increment();
@@ -117,12 +116,11 @@ public final class ForeignGuard {
 
     public static void exit(int token) {
         if ((token & LOCKED) != 0) unlock();
-        int[] o = OUTER.get();
+        int[] o = TState.get().outer;
         if (--o[1] == 0) o[0] = P_NONE;
     }
 
     /** hold-time accounting of the outermost acquisition per thread (MAIN / other), long holds logged with path */
-    private static final ThreadLocal<long[]> HOLD = ThreadLocal.withInitial(() -> new long[2]); // [acquiredNanos, path]
     static final LongAdder holdNanosMain = new LongAdder(), holdNanosOther = new LongAdder(), longHolds = new LongAdder();
     static final AtomicLong maxHoldNanosMain = new AtomicLong(), maxHoldNanosOther = new AtomicLong();
     static final long LONG_HOLD_NS = Long.getLong("nestworld.compatMek.foreignLongHoldMs", 50) * 1_000_000L;
@@ -130,12 +128,12 @@ public final class ForeignGuard {
 
     private static void lock() {
         lock0();
-        if (G.getHoldCount() == 1) { long[] h = HOLD.get(); h[0] = System.nanoTime(); h[1] = OUTER.get()[0]; }
+        if (G.getHoldCount() == 1) { long[] h = TState.get().hold; h[0] = System.nanoTime(); h[1] = TState.get().outer[0]; }
     }
 
     private static void unlock() {
         if (G.getHoldCount() == 1) {
-            long[] h = HOLD.get(); long d = System.nanoTime() - h[0];
+            long[] h = TState.get().hold; long d = System.nanoTime() - h[0];
             Thread cur = Thread.currentThread();
             if (isMain(cur)) { holdNanosMain.add(d); maxHoldNanosMain.accumulateAndGet(d, Math::max); }
             else { holdNanosOther.add(d); maxHoldNanosOther.accumulateAndGet(d, Math::max); }
@@ -155,8 +153,10 @@ public final class ForeignGuard {
         try {
             while (!G.tryLock(WATCH_MS, TimeUnit.MILLISECONDS)) {
                 Thread h = G.holder();
-                MekCompat.LOG.warn("[NW-MEK] MEK-FOREIGN-THREAD-001: {} waits {} ms for the Mekanism guard held by {}{}", cur.getName(),
-                        (System.nanoTime() - t0) / 1_000_000, h == null ? "?" : h.getName(), h == null ? "" : stack(h.getStackTrace()));
+                String m = cur.getName() + " waits " + (System.nanoTime() - t0) / 1_000_000 + " ms for the Mekanism guard (global) held by "
+                        + (h == null ? "?" : h.getName() + stack(h.getStackTrace()));
+                MekCompat.LOG.warn("[NW-MEK] MEK-FOREIGN-THREAD-001: {}", m);
+                appendWaitFile(m);
             }
         } catch (InterruptedException ie) {
             G.lock(); // never give up the operation: an interrupted waiter still performs it under the guard
@@ -167,9 +167,19 @@ public final class ForeignGuard {
         else { waitsOther.increment(); waitNanosOther.add(d); maxWaitNanosOther.accumulateAndGet(d, Math::max); }
     }
 
+    /** every long wait (> foreignWatchMs) with its holder stack, appended to logs/mek-foreign-waits.log (survives log rollover) */
+    static synchronized void appendWaitFile(String msg) {
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of("logs", "mek-foreign-waits.log");
+            java.nio.file.Files.writeString(p, java.time.LocalTime.now() + " " + msg + "\n", java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.APPEND);
+        } catch (Exception ignored) {
+        }
+    }
+
     static String stack(StackTraceElement[] st) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Math.min(st.length, 24); i++) sb.append("\n    at ").append(st[i]);
+        for (int i = 0; i < Math.min(st.length, 64); i++) sb.append("\n    at ").append(st[i]);
         return sb.toString();
     }
 
@@ -279,11 +289,10 @@ public final class ForeignGuard {
         if (!DETECT || !hasNetwork) return;
         Thread cur = Thread.currentThread();
         if (isMain(cur)) return;
-        String key = PATH[OUTER.get()[0]] + "|OFF_MAIN->MAIN(network)|connectionState|" + (guardedNow() ? "guarded" : "UNGUARDED");
+        String key = PATH[TState.get().outer[0]] + "|OFF_MAIN->MAIN(network)|connectionState|" + (guardedNow() ? "guarded" : "UNGUARDED");
         DETECT_COUNTS.computeIfAbsent(key, k -> new LongAdder()).increment();
     }
 
-    private static final ThreadLocal<Object> CUR_OP = new ThreadLocal<>();
 
     /**
      * One container mutation: detector + ledger around {@code op}. Nested mutations of the SAME container (e.g. insert
@@ -305,11 +314,12 @@ public final class ForeignGuard {
 
     private static <T> T mutate0(ForeignContainer c, String kind, Object listener, java.util.function.Supplier<T> op,
                                java.util.function.BiFunction<T, BigInteger, BigInteger> reported) {
-        Object prev = CUR_OP.get();
+        TState ts = TState.get();
+        Object prev = ts.curOp;
         if (prev == c) return op.get();
         boolean busy = beforeMutation(c, kind, listener);
         BigInteger before = LEDGER && !ledgerSuppressed() ? c.nestworld$amount() : null;
-        CUR_OP.set(c);
+        ts.curOp = c;
         try {
             T r = op.get();
             if (before != null && reported != null) {
@@ -318,7 +328,7 @@ public final class ForeignGuard {
             }
             return r;
         } finally {
-            CUR_OP.set(prev);
+            ts.curOp = prev;
             afterMutation(c, busy);
         }
     }
@@ -327,7 +337,7 @@ public final class ForeignGuard {
         if (!DETECT) return false;
         Thread cur = Thread.currentThread();
         Thread owner = ownerOf(listener, 0);
-        int path = OUTER.get()[0];
+        int path = TState.get().outer[0];
         if (owner == null) {
             unresolvedOwner.increment();
             UNRESOLVED_BY.computeIfAbsent(listener == null ? "null" : listener.getClass().getName(), k -> new LongAdder()).increment();
@@ -360,13 +370,13 @@ public final class ForeignGuard {
     static { for (int i = 0; i < STRIPES.length; i++) STRIPES[i] = new Object(); }
     static final ConcurrentHashMap<String, LongAdder> LEDGER_OPS = new ConcurrentHashMap<>();
     public static final Map<String, AtomicBoolean> LOSE_DONE = new ConcurrentHashMap<>();
-    private static final ThreadLocal<Integer> SUPPRESS = ThreadLocal.withInitial(() -> 0);
 
-    public static boolean ledgerSuppressed() { return SUPPRESS.get() > 0; }
+    public static boolean ledgerSuppressed() { return TState.get().suppress > 0; }
 
     public static void suppress(Runnable r) {
-        SUPPRESS.set(SUPPRESS.get() + 1);
-        try { r.run(); } finally { SUPPRESS.set(SUPPRESS.get() - 1); }
+        TState ts = TState.get();
+        ts.suppress++;
+        try { r.run(); } finally { ts.suppress--; }
     }
 
     /** record a reported delta for container c whose amount BEFORE the op was {@code before} (first sighting = baseline) */
@@ -395,12 +405,19 @@ public final class ForeignGuard {
         List<ForeignContainer> cs;
         synchronized (TRACKED) { cs = new ArrayList<>(TRACKED.keySet()); }
         for (ForeignContainer c : cs) {
-            BigInteger exp;
+            BigInteger exp, act;
             Object s = STRIPES[System.identityHashCode(c) & (STRIPES.length - 1)];
-            synchronized (s) { exp = c.nestworld$expected(); }
+            // fine mode: read expected and actual under the container's leaf -> an exact snapshot even while the server runs
+            FineLocks.Leaf leaf = FINE ? FineLocks.leafOf(c, c.nestworld$listener()) : null;
+            if (leaf != null) FineLocks.lockLeaf(leaf);
+            try {
+                synchronized (s) { exp = c.nestworld$expected(); }
+                act = c.nestworld$amount();
+            } finally {
+                if (leaf != null) FineLocks.unlockLeaf(leaf);
+            }
             if (exp == null) continue;
             String kind = c.nestworld$kind();
-            BigInteger act = c.nestworld$amount();
             BigInteger d = act.subtract(exp);
             long[] v = by.computeIfAbsent(kind, k -> new long[2]);
             v[0]++;
@@ -445,7 +462,7 @@ public final class ForeignGuard {
     }
 
     public static String firstStacks() {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder(FineLocks.longWaitStacks());
         new TreeMap<>(FIRST_STACK).forEach((k, v) -> sb.append("== ").append(k).append(": ").append(v).append('\n'));
         return sb.toString();
     }

@@ -32,6 +32,7 @@ public abstract class InventorySlotForeignMixin implements ForeignContainer {
         original.call();
     }
 
+    @Override public Object nestworld$listener() { return listener; }
     @Override public Thread nestworld$busy() { return nestworld$busy; }
     @Override public void nestworld$busy(Thread t) { nestworld$busy = t; }
     @Unique private BigInteger nestworld$expected;

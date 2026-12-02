@@ -30,7 +30,6 @@ public final class RefreshFast {
     static final int VERIFY = Integer.getInteger("nestworld.compatMek.refreshFastVerify", 64);
     static volatile boolean disabled;
     static final LongAdder calls = new LongAdder(), fastExits = new LongAdder(), verified = new LongAdder(), mismatches = new LongAdder();
-    private static final ThreadLocal<int[]> CTR = ThreadLocal.withInitial(() -> new int[1]);
 
     private RefreshFast() {
     }
@@ -42,7 +41,7 @@ public final class RefreshFast {
         Object info = state(t, side);
         if (info == null) return false;
         fastExits.increment();
-        if (VERIFY > 0 && ++CTR.get()[0] % VERIFY == 0) {
+        if (VERIFY > 0 && ++TState.get().refreshCtr % VERIFY == 0) {
             byte a0 = t.getAcceptorCache().currentAcceptorConnections, t0 = t.currentTransmitterConnections;
             LazyOptional<?> s0 = ((AcceptorInfoAccessor) info).nestworld$source();
             original.run();

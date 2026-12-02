@@ -314,3 +314,119 @@ on the owner's "так"): (1) 0.3.2 = 0.3.1 + S.write only when needed + one Thr
 triplet; (2) deploy with `-Dnestworld.compatMek.foreignGuard=fine` (detector/ledger off) after backup; kill switch =
 `off` (restart). `global` stays only as an A/B reference. The structural alternative (the solar farm's network ticking on
 its own region) is no longer needed for the race; it remains the way to remove the MAIN network tick for that farm.
+
+---------------------------------------------------------------------------------------------------------------------
+
+## 10. 0.3.2 and the release gate for the owner's server (2026-12-02)
+
+Changes 0.3.1 → 0.3.2 (`fine` only): (1) the registry tick takes S.WRITE only when there is housekeeping work (dirty
+sets of the registry, changed ticket chunks, changed networks, deferred merges; checked under R); otherwise it runs the
+network loop under S.READ directly (`writeSkipped`); the four housekeeping steps are stock no-ops on empty inputs, so
+skipping them is the same work; (2) all per-thread state of the guard in one thread-local object (`foreign/TState`);
+(3) the ledger snapshot is taken under each container's leaf (exact while the server runs, not only at stop);
+(4) every wait > 100 ms (any lock, any mode) is appended with the holder's 64-frame stack to `logs/mek-foreign-waits.log`
+(survives log rollover; also in `/nwcompatmek foreign stacks`).
+
+Gate rig: `/root/perf1b-rig/mek-rig/srv` on **Core 47.4.595** (installed from
+`/root/perf1b-rig/integration/installers/forge-1.20.1-47.4.595-…-installer.jar` into the rig's own `libraries`; marker
+class `net/nestworld/region/StopSave` present), the owner's addon set (ae2 0.9.14, dimpockets 0.1.0, mm 0.2.0,
+inspector 0.1.0, mekanism addon 0.3.2 instead of the owner's version), the owner's JVM flags plus
+`-Dnestworld.compatMek.frequencyTickFast=true -Dnestworld.compatMek.frequencyTickVerify=64`; pin files identical to the
+owner's; world = tmpfs copy of the snapshot; CPUs 16-23. Evidence: `/root/perf1b-rig/mek-unpin/foreign-003/`.
+
+### 10.1 (b) 60-minute soak, `fine` + detector + ledgers (`runs/SOAK-FINE`)
+
+| snapshot | overlaps | ledgers energy / fluid / chemical (live, exact under leaves) | upgradeAttempts | l1NestedBlocking | waits > 100 ms (cumulative) | frequencyTickFast mismatches |
+|---|---|---|---|---|---|---|
+| t+10 … t+60 min (6 snapshots) | 0 every time | 0 / 0 / 0 mismatched every time (630 / 346 / 2 586 containers) | 0 | 0 | 0, 4, 7, 13, 13, 18 | 0 every time |
+| at stop (17.6 s stop) | 0 | 0 / 0 / 0 (15.4 M / 1.27 M / 9.97 M ledger ops) | 0 | 0 | 18 | 0 |
+
+Lock totals over the hour: S.read 284.7 M acquisitions (10 795 contended, 0.23 s waited); S.write 29 676 taken,
+40 470 ticks skipped (no housekeeping), 1.75 s waited by MAIN (max 0.92 s); L1 293.4 M (28 271 contended, 9.46 s waited,
+of which MAIN 8.17 s, max 1.80 s); L2 133.9 M (1 666 contended, 5 ms). Host `memory.events max` 217 throughout.
+
+**Every wait > 100 ms, classified** (`runs/SOAK-FINE/mek-foreign-waits.log`, holder stacks 64 frames): 18 events in
+the hour. 15 are MAIN waiting for an L1 held by a region thread whose stack is inside
+`net.nestworld.region.RegionChunkView.reportIfDue(RegionChunkView.java:76)` → log4j → `TerminalConsoleAppender` →
+`FileOutputStream.write`: Core's `ChunkViewDiag` INFO line (one per 20 000 cross-region `getBlockEntity` calls, ~10 per
+second on this rig and on the owner's server: 15 333 lines in its current `latest.log`) is written synchronously to the
+console, and the console write blocks on the slow disk. The region thread reached that log line from inside
+`Transmitter.refreshConnections` (a world read under the transmitter's L1). The other 3 are MAIN waiting for S.write
+whose readers are not identifiable from the waiter (same time windows). Longest: 1.45 s (04:16:29), then 0.56 s, 0.30 s.
+Classification: **host I/O stall, amplified by the design** — without the guard the region thread would stall alone; with
+the guard MAIN stalls whenever its network tick needs that network's L1 (or S.write) at that moment.
+
+### 10.2 (c) Lifecycle under load (`runs/LC-FINE`, `LC-OFF`, `LC2-FINE`; scripts `bin/lifecycle.sh`, `bin/lifecycle2.sh`)
+
+| check | result |
+|---|---|
+| clean stop with networks running, Core 595 STOP-SAVE-001 (`pre-stop save done in … ms` logged before the stopping handlers) | LC-FINE: stop 14.8 s (pre-stop save 1.6 s); LC-OFF: 15.6 s (1.0 s); LC2-FINE: 12.8 s; SOAK-FINE: 17.6 s. Every stop completed; no guard wait during any stop (waits file); the stop-time report shows 0 overlaps and exact ledgers. The guard's locks are only held inside Mekanism entry points; the save rendezvous and the stop path run outside them (no wait recorded across them). |
+| chunk unload / reload of the main mining base + solar farm (`forceload remove -16 -48 79 47`, 30 s, `forceload add`, 30 s) while networks run | no error, overlaps 0, ledgers exact after reload and at stop (LC-FINE) |
+| merge / split with tube networks built by `setblock` (hydrogen / oxygen / empty, 2 000 mB per tube) | LC-FINE: orphan joins merge in the registry housekeeping (stock path, under S.WRITE); split by `setblock air`; re-join. Ledgers exact. |
+| the deferred incompatible-network merge path (`BufferedTransmitter.recheckConnectionPrechecked`) | LC2-FINE: a redstone-reactive hydrogen tube between two established networks released from its redstone block (once between hydrogen | hydrogen, once between hydrogen | oxygen): `mergesDeferred` 0 → 4 → 6, `mergesRun` 0 → 4 → 6 (all executed in the next registry WRITE section); `l1TryNested` 8 (second-network tryLock succeeded), `l1Deferred` 0; ledgers exact at stop (chemical 2 587 containers, 0 mismatched); overlaps 0. |
+
+### 10.3 (d) Owner's pack on Core 47.4.595, startup gate, catalog line
+
+- Startup: `[NW-MEK] Gate ACTIVE in 153 ms: M-A active for Mekanism 10.4.16`, `MEK-COST-001 frequency fast path ACTIVE
+  (verifyEvery=64)`, `MEK-FOREIGN-THREAD-001 ACTIVE mode=fine …` — the 0.3.2 jar passes its own gate on this pack.
+- `frequencyTickFast` with the guard on: 1.98 M verified calls in the first 10 minutes of the soak, mismatches 0 at every
+  snapshot and at stop.
+- `NestWorld Compat: Mekanism 0.3.2 — unknown build (not in the catalog)` (and the same for AE2 0.9.14) appears at
+  startup. Meaning (`net.nestworld.addons.AddonRecommendations`, state `UNKNOWN_BUILD`): the installed addon version is not
+  listed in Core's cached addon catalog (catalog source: online-catalog cache of 2026-11-17). It is advisory only (shown
+  by `/nestworld addons`); it does not gate, disable or change anything. It will appear on the owner's server for any
+  addon build newer than the catalog until the catalog is updated.
+
+### 10.4 (a) Cost 0.3.2 on Core 595 (3 alternating pairs off/fine, no detector; `cost-0.3.2.txt`)
+
+| pair | MSPT avg off → fine | p50 | p95 | MAIN L1 wait (fine) | MAIN S.write wait (fine) |
+|---|---|---|---|---|---|
+| P1 (off, fine) | 38.9 → 39.2 | 29.9 → 28.3 | 113.0 → 118.5 | 0.72 s (max 0.67 s) | 1 ms (writes taken 1 958) |
+| P2 (fine, off) | 41.3 → 42.0 | 31.1 → 31.5 | 117.0 → 121.9 | 0.51 s (max 0.33 s) | 0.41 s (max 0.41 s) |
+| P3 (off, fine) | 39.3 → 48.9 | 31.4 → 37.1 | 112.3 → 138.5 | 0.82 s (max 0.61 s) | 0 |
+| median | 39.3 → 42.0 (+2.7) | 31.1 → 31.5 (+0.3) | 113.0 → 121.9 (+8.9) | | |
+
+Noise reference (v2 off/off pair, reused): 2.9 / 0.7 / 8.9 ms. 0.3.2 `fine` is at the edge of the noise for avg and p95,
+with p95 higher in 3/3 pairs and one pair (P3) clearly worse; against 0.3.1 (Δ +0.4 / −3.3 / +3.3 on Core 569) it is
+**not better**. Every pair's `fine` run contains MAIN L1 waits of 0.3–0.7 s from the same `RegionChunkView` log stall
+(§10.1); `writeSkipped` removed most S.write waits as intended (writes 1 570–3 891 per run instead of every tick).
+
+### 10.5 Gate verdict (for the lead)
+
+| item | result |
+|---|---|
+| overlaps / ledgers (energy, fluid, chemical) / negative control | PASS (0 / exact everywhere, incl. 60-min soak snapshots and the deferred-merge path) |
+| upgradeAttempts / l1NestedBlocking | PASS (0 / 0) |
+| lifecycle: stop with STOP-SAVE, chunk unload/reload, merge/split, deferred merge exercised (6) | PASS |
+| owner's pack on Core 595, own gate, frequencyTickFast verify | PASS (gate ACTIVE, mismatches 0) |
+| MSPT / p95 within noise of `off` | **NOT MET**: p95 +5…+26 ms in 3/3 pairs, avg median +2.7 ms |
+| MAIN waits > 100 ms | **18 per hour in the soak, up to 1.45 s**; all with a region holder blocked in Core's synchronous `ChunkViewDiag` console logging inside a guarded world read (host I/O stall, amplified by the lock) |
+
+**Recommendation: do not deploy 0.3.2 `fine` to the owner's server yet.** The blocking condition is outside the lock
+order: a lock holder can call any world code, and Core's `RegionChunkView.reportIfDue` writes an INFO line synchronously
+to the console about ten times a second on the owner's server too. Cheapest fixes, in order: (1) owner/Core decision —
+stop `ChunkViewDiag` from logging at INFO on every 20 000 reads (debug level or a much longer period), or make the console
+appender asynchronous in `/root/infinity-monitor/log4j2-nestworld.xml` (shared by the owner's server and the rigs:
+owner's "так" needed); (2) then re-run one soak + 3 pairs. If (1) is not wanted, the structural alternative remains
+(solar-farm network ticked on its own region, so no MAIN↔region lock exists for it).
+
+### 10.6 Release note (to use once §10.5 is resolved; the lead deploys)
+
+- Jar: `nestworld-compat-mekanism-0.3.2.jar` (the `-all` jar with MixinExtras 0.4.1 jar-in-jar), replacing the owner's
+  current Mekanism addon. Backup first; 0 players or announced; restart via systemctl.
+- Flags (keep the owner's existing ones, e.g. `frequencyTickFast=true`, `frequencyTickVerify=64`):
+  `-Dnestworld.compatMek.foreignGuard=fine`. Do NOT set `foreignDetect`, `foreignLedger`, `testLoseOne`, `refreshFast`.
+- Startup lines to see: `[NW-MEK] Gate ACTIVE …`, `MEK-FOREIGN-THREAD-001 ACTIVE mode=fine detect=false ledger=false`.
+  `NestWorld Compat: Mekanism 0.3.2 — unknown build (not in the catalog)` is advisory only (§10.3).
+- First hour (RCON, read-only): `nwcompatmek foreign` → in the `fine locks` block: `upgradeAttempts(must be 0)=0`,
+  `l1NestedBlocking(must be 0)=0`, `longWaits(>100ms)` small (each one is in `logs/mek-foreign-waits.log` with the holder
+  stack — any holder that is not in logging / I/O is a finding), `mergesDeferred` = `mergesRun` after a tick; `S.write`
+  contended count small; `nwcompatmek freq` → `mismatches=0`; `forge tps`; no `ConcurrentModificationException` /
+  `Can't modify the empty stack` / new crash reports.
+- Kill switch: stop, set `-Dnestworld.compatMek.foreignGuard=off` (or remove the flag), start — same jar, stock Mekanism
+  behaviour plus M-A and MEK-COST-001 as before. No runtime switch (mixins are chosen at startup).
+- Known uncovered: item ledger (factory input slots of Mekanism and mekanism_extras mutate stacks outside recorded
+  methods — detector still covers items); detector blind spots (unresolved owners; the container's own leaf still
+  guards them); multiblock formation in non-master part ticks; global managers (radiation, frequencies, recipe-cache
+  init); AE2 model A not analysed with `fine`; lock holders inherit the stalls of any blocking I/O called from Mekanism
+  code (logging) — §10.5.

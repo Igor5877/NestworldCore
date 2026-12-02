@@ -1,5 +1,12 @@
 # nestworld-compat-mekanism changelog
 
+## 0.3.2 — 2026-12-02 (MEK-FOREIGN-THREAD-001 release candidate)
+- `fine`: registry tick takes S.write only when there is housekeeping work (`writeSkipped`); all guard thread state in
+  one thread-local; ledger snapshots exact under the container leaves; long waits (> 100 ms) with 64-frame holder
+  stacks appended to `logs/mek-foreign-waits.log` and included in `/nwcompatmek foreign stacks`.
+- Gate results and release note: docs/compat/MEK-FOREIGN-THREAD-001.md §10 (verdict: not yet for live -- MAIN stalls from
+  synchronous Core diagnostic logging under the lock).
+
 ## 0.3.1 — 2026-12-02 (MEK-FOREIGN-THREAD-001 v2)
 - `-Dnestworld.compatMek.foreignGuard=off|global|fine` (`true` = `global`, the 0.3.0 lock). `fine`: structure lock S
   (read for transmitter/network entries, write for the registry housekeeping), one lock per network (L1), one leaf per

@@ -39,6 +39,7 @@ public abstract class EnergyContainerForeignMixin implements ForeignContainer {
         return f == null ? BigInteger.ZERO : BigInteger.valueOf(f.getValue()).multiply(BigInteger.valueOf(10000)).add(BigInteger.valueOf(f.getDecimal()));
     }
 
+    @Override public Object nestworld$listener() { return listener; }
     @Override public Thread nestworld$busy() { return nestworld$busy; }
     @Override public void nestworld$busy(Thread t) { nestworld$busy = t; }
     @Override public BigInteger nestworld$expected() { return nestworld$expected; }

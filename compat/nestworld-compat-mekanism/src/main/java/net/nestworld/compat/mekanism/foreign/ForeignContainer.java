@@ -4,6 +4,9 @@ import java.math.BigInteger;
 
 /** Duck interface (mixed into Mekanism containers): detector in-flight marker and ledger state. */
 public interface ForeignContainer {
+    /** the container's contents listener (owner resolution, fine-mode leaf) */
+    Object nestworld$listener();
+
     Thread nestworld$busy();
 
     void nestworld$busy(Thread t);

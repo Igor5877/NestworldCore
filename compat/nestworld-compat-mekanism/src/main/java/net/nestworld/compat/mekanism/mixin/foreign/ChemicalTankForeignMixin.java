@@ -34,6 +34,7 @@ public abstract class ChemicalTankForeignMixin implements ForeignContainer {
     }
     @Unique private BigInteger nestworld$expected;
 
+    @Override public Object nestworld$listener() { return listener; }
     @Override public Thread nestworld$busy() { return nestworld$busy; }
     @Override public void nestworld$busy(Thread t) { nestworld$busy = t; }
     @Override public BigInteger nestworld$expected() { return nestworld$expected; }
