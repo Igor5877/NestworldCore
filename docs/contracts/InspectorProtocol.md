@@ -111,6 +111,11 @@ Queries (`get q=…`):
   logger `NestWorld/InspectorAudit`), written by the daemon thread `NestWorld-InspectorAudit`:
   `<ISO time> player=<name> uuid=<uuid> op=<level> action=pinSession.add target=<ns> old=<origins|none>
   new=<origins|none> result=<ok|refused:reason>`.
+- Viewing is audited too (same file, same off-thread writer): `action=view-open target=client:<mod version> result=ok`
+  when a session with view rights opens (hello accepted, or the level was raised while connected), `action=view-close`
+  with `result=logout | permission-lost | gone | server-stop` when it ends, and one `action=view-refused` line per
+  connection for a client that said hello without the view level. `/nestworld inspector` lists the active sessions
+  by name with `viewing=true|false`.
 
 ## Limits
 | what | limit |

@@ -94,6 +94,9 @@ public final class InspectorServer {
         final Map<String, Long> lastPushMs = new ConcurrentHashMap<>();   // collector thread
         final TokenBucket req, write;
         long lastLimitReplyMs, lastNearMs, lastAddonsMs;
+        /** A view session is open (welcome with canView sent) and its opening is in the audit log. */
+        volatile boolean viewing;
+        volatile boolean refusalAudited;
 
         Session(ServerPlayer p, long now) {
             this.id = p.getUUID();
@@ -108,13 +111,28 @@ public final class InspectorServer {
 
     static Collection<Session> sessions() { return SESSIONS.values(); }
 
+    /** Audit trail of WHO looked: one line when a viewer session opens, one when it ends (off-thread append). */
+    private static void auditViewOpen(Session s) {
+        if (s.viewing) return;
+        s.viewing = true;
+        InspectorAudit.record(s.name, s.id.toString(), s.op, "view-open", "client:" + s.clientVersion, "", "", "ok");
+    }
+
+    private static void auditViewClose(Session s, String reason) {
+        if (!s.viewing) return;
+        s.viewing = false;
+        InspectorAudit.record(s.name, s.id.toString(), s.op, "view-close", "client:" + s.clientVersion, "", "", reason);
+    }
+
     static void clear() {
+        for (Session s : SESSIONS.values()) auditViewClose(s, "server-stop");
         SESSIONS.clear();
         InspectorMainCost.ACTIVE = false;
     }
 
     static void onLogout(UUID id) {
-        SESSIONS.remove(id);
+        Session s = SESSIONS.remove(id);
+        if (s != null) auditViewClose(s, "logout");
     }
 
     // ------------------------------------------------------------------ MAIN: one C2S frame
@@ -234,6 +252,13 @@ public final class InspectorServer {
             return;
         }
         s.protocol = chosen;
+        if (s.op >= InspectorProtocol.OP_VIEW) {
+            auditViewOpen(s);
+        } else if (!s.refusalAudited) {
+            s.refusalAudited = true;
+            InspectorAudit.record(s.name, s.id.toString(), s.op, "view-refused", "client:" + s.clientVersion, "", "",
+                    "permission need=" + InspectorProtocol.OP_VIEW);
+        }
         w.putInt("protocol", chosen);
         w.putInt("op", s.op);
         w.putInt("needView", InspectorProtocol.OP_VIEW);
@@ -366,12 +391,15 @@ public final class InspectorServer {
             ServerPlayer p = server.getPlayerList().getPlayer(s.id);
             if (p == null || !InspectorChannel.present(p)) {
                 SESSIONS.remove(s.id);
+                auditViewClose(s, "gone");
                 continue;
             }
             s.player = p;
             int op = server.getProfilePermissions(p.getGameProfile());
             int was = s.op;
             s.op = op;
+            if (op < InspectorProtocol.OP_VIEW) auditViewClose(s, "permission-lost");
+            else if (s.protocol > 0) auditViewOpen(s);           // level raised while connected
             if (op < InspectorProtocol.OP_VIEW && !s.subs.isEmpty()) {
                 s.subs.clear();
                 CompoundTag e = error(-1, "permission");
@@ -452,7 +480,7 @@ public final class InspectorServer {
                 + refusedRate.get() + " ignoredNoChannel=" + ignoredNoChannel.get() + " malformed=" + malformed.get()
                 + " oversized=" + oversized.get() + " writes=" + writes.get());
         for (Session s : SESSIONS.values()) {
-            out.add("  " + s.name + " op=" + s.op + " protocol=" + s.protocol + " client=" + s.clientVersion + " subs=" + s.subs.keySet());
+            out.add("  " + s.name + " op=" + s.op + " protocol=" + s.protocol + " client=" + s.clientVersion + " viewing=" + s.viewing + " subs=" + s.subs.keySet());
         }
         return out;
     }
