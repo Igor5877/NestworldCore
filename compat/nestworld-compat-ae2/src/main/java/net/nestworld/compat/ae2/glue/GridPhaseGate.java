@@ -118,11 +118,13 @@ public final class GridPhaseGate {
                 P2PLane.drain(g);                       // CHEM-P2P-LANE deferred tunnel tax
             }
             WriteDetector.phaseStart(g);
+            PinnedEntryCensus.mainPhase(true);
             try {
                 if (drain) Staging.point("phase-active", g);
                 return body.get();
             } finally {
                 WriteDetector.phaseEnd();
+                PinnedEntryCensus.mainPhase(false);
                 n.nw$phaseDepth(n.nw$phaseDepth() - 1);
                 if (outer) PHASE_OWNER.remove(g);
             }

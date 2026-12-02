@@ -147,6 +147,8 @@ public final class WriteDetector {
         r.overlaps.increment(); overlapsTotal.increment();
         Thread other = r.inside.get();
         OVERLAP_BY_CLASS.computeIfAbsent(r.cls, k -> new LongAdder()).increment();
+        OVERLAP_SAMPLE_BY_CLASS.computeIfAbsent(r.cls, k -> stack("OVERLAP " + cur.getName() + " vs " + (other == null ? "-" : other.getName())
+                + (other != null ? " otherAt=" + top(other.getStackTrace()) : "")));
         synchronized (OVERLAP_SAMPLES) {
             if (OVERLAP_SAMPLES.size() < 6) OVERLAP_SAMPLES.add(stack("OVERLAP " + cur.getName() + " vs " + (other == null ? "-" : other.getName())
                     + " on " + r.cls + " registered=" + ChestGuard.registeredForDetector(key)
@@ -178,10 +180,11 @@ public final class WriteDetector {
     private static final Map<String, String> WORKER_STACK = new ConcurrentHashMap<>();
     private static final Map<String, LongAdder> OVERLAP_BY_CLASS = new ConcurrentHashMap<>();
     private static final List<String> OVERLAP_SAMPLES = new ArrayList<>();
+    private static final Map<String, String> OVERLAP_SAMPLE_BY_CLASS = new ConcurrentHashMap<>();
 
     private static String top(StackTraceElement[] st) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 0, n = 0; i < st.length && n < 10; i++, n++) {
+        for (int i = 0, n = 0; i < st.length && n < 24; i++, n++) {
             String c = st[i].getClassName();
             sb.append(c.substring(c.lastIndexOf('.') + 1)).append('.').append(st[i].getMethodName()).append(':').append(st[i].getLineNumber()).append(" < ");
         }
@@ -258,6 +261,7 @@ public final class WriteDetector {
         OVERLAP_BY_CLASS.forEach((k, v) -> sb.append(k.substring(k.lastIndexOf('.') + 1)).append('=').append(v.sum()).append(' '));
         sb.append(" overlapSamples=");
         synchronized (OVERLAP_SAMPLES) { sb.append(OVERLAP_SAMPLES); }
+        sb.append(" overlapSampleByClass=").append(OVERLAP_SAMPLE_BY_CLASS);
         sb.append(" workerStacksOfFlaggedClasses=[");
         for (var e : byCls.entrySet()) if (e.getValue()[2] > 0) {
             for (var w : WORKER_STACK.entrySet()) if (w.getKey().endsWith(e.getKey().substring(e.getKey().lastIndexOf('.') + 1)) && w.getKey().equals(e.getKey())) sb.append(e.getKey()).append(": ").append(w.getValue()).append(" | ");

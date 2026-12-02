@@ -31,6 +31,9 @@ public final class CostMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.contains(".WriteDetector")) return Boolean.getBoolean("nestworld.compatAe2.writeDetector");
         if (mixinClassName.endsWith(".CraftLedgerMixin")) return Boolean.getBoolean("nestworld.compatAe2.ifaceLedger");
         if (mixinClassName.endsWith(".IfaceLedgerReturnInvMixin")) return Boolean.getBoolean("nestworld.compatAe2.ifaceLedger");
+        if (mixinClassName.endsWith(".PinnedEntryCensusMixin")) return Boolean.getBoolean("nestworld.compatAe2.pinnedEntryCensus");
+        if (mixinClassName.endsWith(".SophLedgerMixin")) return Boolean.getBoolean("nestworld.compatAe2.sophLedger");
+        if (mixinClassName.contains(".MekInterplay")) return Boolean.getBoolean("nestworld.compatAe2.mekInterplayCensus");
         if (mixinClassName.endsWith(".IfaceLedgerMixin")) return Boolean.getBoolean("nestworld.compatAe2.ifaceLedger");
         if (mixinClassName.endsWith(".IfaceFlowCensusMixin")) return Boolean.getBoolean("nestworld.compatAe2.ifaceFlowCensus");
         if (mixinClassName.endsWith(".CraftCalcCensusMixin")) return Boolean.getBoolean("nestworld.compatAe2.craftCalcCensus");

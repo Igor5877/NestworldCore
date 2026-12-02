@@ -553,3 +553,62 @@ retries every tick) — A and B alike, 0 left at the soak's stop.
 "per tick" = finished / (TPS × 180 s). Soak caveat: the fixture's inputs ran out after ≈ 15 min (`missingItems=985`
 re-submit refusals; counters identical at the 10- and 20-min snapshots), so the second half of the soak had only the
 owner's automation crafting. MAIN and worker ms are from the same contended host (QUIET flag per row in the run lines).
+
+## 14. K2 — keyed-domain preconditions in the addon: DESIGN (2026-12-02; implementation not started)
+
+Against Core K1 (`core/keyed-domains` 86f039d0b, contract ExecutionDomainPrimitive.md v2). Goal of K2: the same model A
+on a keyed handle at pool size 1, results identical to 0.10.0u on the serial handle (all ledgers 0, detector 0, cost
+within noise). Flag `-Dnestworld.compatAe2.keyedDomains=true` (default off; off = today's serial `DomainHandle`).
+
+**Grid → DomainKey.** `handle.key(grid)` (identity = the `Grid` object, compared by `==`, weak). Created when a grid is
+first claimed (GridWorker.ownedNow → claim), cached in `BusTransit.GridState` / `GridWorker.Owned`. AE2 topology
+changes create new `Grid` objects (merge/split): the old key's claims are released by the addon at the grid's
+destruction (GridMixin topology hook; K1-OP2: claims keep a key alive and an orphan is only counted — release gate
+`orphanKeys` = 0). Hosts shared by two grids (one cable-bus host with nodes of two grids, P2P / quantum-bridge pairs,
+storage bus onto another grid's interface): `couple(keyA, pos)` and `couple(keyB, pos)` so both grids form one group
+(I1). Pool 1 needs no coupling for correctness; K2 adds it anyway so K3 changes only the pool size.
+
+**Thread identity.** Today `GridWorker.isWorkerThread(Thread)` compares the name `NestWorld-Domain-ae2` (22 call sites)
+and `isWorkerThread()` asks the serial handle. Keyed: (1) current thread → `keyedHandle.isDomainThread()`; (2) another
+thread (lock holders, detector, LockWaits) → a weak set of threads registered by `onJobStart` (no name coupling);
+(3) "which grid is this thread running" → `keyedHandle.currentKey().identity()` instead of `MainService.CURRENT`
+(kept as a cross-check under a rig flag).
+
+**MainService per requester.** `MainService.delegatedFor(g)` = `currentDelegation() == g` today. Keyed: MAIN serves
+calls of several parked keyed jobs FIFO (K1-OP7); `ExecutionDomains.currentRequester()` gives the requester key ⇒
+`delegatedFor(g)` = `requester != null && requester.identity() == g`. The parked-requester rules stay per grid: a
+serviced call for grid G may pass through G's local locks (its requester is parked), never another grid's.
+
+**Cross-grid policy.** Today: a thread holding P(A) that needs P(B) uses tryLock and on a miss returns a neutral
+answer (PLocks.miss, counted; rig gate 0) — a neutral answer is a gameplay difference, tolerated only because it
+measured 0. At pool 1 only MAIN and the one keyed thread hold P's, as today ⇒ unchanged. For K3 (pool > 1) the
+position: grids that can reach each other in a phase (P2P, quantum bridge, storage bus onto another grid, shared
+hosts) are coupled into one group ⇒ one thread ⇒ no cross-grid P waits between keyed workers; residual cross-grid
+accesses (from uncoupled paths) stay tryLock + counted, with a K3 gate on the miss counter. A global lock order by
+grid identity is not usable because the second grid is discovered in the middle of a phase (it would need releasing
+P(A), i.e. a yield point inside an AE2 operation).
+
+**Statics census (K3 precondition, not needed at pool 1).** Addon: CraftCalcDedupe `EPOCH` (IdentityHashMap — must
+become per-key or concurrent), BusTransit `READY` / commit pass flags, `Staging`, `DeferredTickOps`, `OwnedBlockCallbacks`,
+`IfaceFlowCensus`, `GridCensus` (single-writer assumptions), `GridPhaseGate.LAST_ACQUIRE` (ThreadLocal: fine), PLocks
+(ThreadLocal: fine). AE2: `TickHandler` grid list and current tick (read-only in phases), P2P frequency map (global,
+written by tunnel tune events = topology), `CraftingService.CRAFTING_POOL` (shared executor: fine), StorageHelper /
+power helpers (stateless). Mekanism / other mods reached through capabilities: covered by their own guards only.
+
+**Position on K1-OP4 (awaits inside a serviced MAIN call).** AE2's serviced calls are capability operations
+(pushPattern, crafted-item insert, chemical facade, soul ops) and never enter a level phase; the rig counter
+`nestedLockRefused(must be 0)` has been 0 in every model-A run (Core's `nestedServiceAwaits` was not recorded for AE2
+runs — to be read in K2). Recommend
+option (c) for AE2 requesters: a serviced call that would await keyed work fails closed (throws, counted) instead of
+silently weakening G1 — it would expose a design error, not a load condition.
+
+**Position on K1-OP5 (G1 for keyed owned jobs).** Model A today runs its grid jobs with `submitOwned`, which is exempt
+from level exclusion; model A's MAIN saving is exactly the overlap of the worker job with MAIN's level work (rig:
+MAIN 59.2 → 43.6 ms/tick B → A, worker 30–41 ms/tick, X2-B/X3-A). Applying G1 to keyed owned jobs makes MAIN wait at
+the next chunk-task poll for the AE2 job ⇒ most of that saving disappears (STRONGLY INDICATED by the numbers; to be
+measured in K2 on the keyed handle with both settings). Recommend (b): exempt keyed owned jobs from G1 like
+`submitOwned`, relying on I3 + typed world ops — the same guarantees model A relies on now.
+
+**K2 gate (when implemented):** pool 1; the X-series protocol (A/B pair, forced nether, 30-min soak, craft load) on
+the keyed handle: transit / iface / CPU ledgers 0, detector CONFLICTS/OVERLAPS 0, `orphanKeys` 0, `keyedForeignBeAccess`
+0, MAIN/worker ms within the noise of 0.10.0u.

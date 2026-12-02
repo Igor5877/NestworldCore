@@ -1688,6 +1688,8 @@ public final class BusTransit {
         Ae2Compat.LOG.info("[nestworld-compat-ae2] CONSERVATION at stop (no region step running={}): {}", REGION_STEPS.get() == 0, ledger());
         if (IfaceLedger.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] IFACE-CONSERVATION at stop: {}", IfaceLedger.status());
         if (WriteDetector.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] WRITE-DETECTOR at stop: {}", WriteDetector.status());
+        if (MekInterplay.ON || LockWaits.ON || LockWaits.STALL) Ae2Compat.LOG.info("[nestworld-compat-ae2] MEK-INTERPLAY at stop: {}", MekInterplay.status());
+        if (PinnedEntryCensus.ON || SophLedger.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] PINNED-REGION-WRITE at stop: {} {}", PinnedEntryCensus.status(), SophLedger.status());
         if (IfaceLedger.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] CRAFT-CONSERVATION at stop: {} {}", CraftLedger.status(), CraftLoad.status());
         if (REGION_STEPS.get() > 0) {
             C.stopWaitTimeout.increment();

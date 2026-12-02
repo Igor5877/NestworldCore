@@ -145,8 +145,11 @@ public final class ChestGuard {
             // chemical facade MAIN call while MAIN waited for the interface lock). A serviced call that needs the lock its
             // parked requester holds passes through (the requester is parked: no concurrent access).
             try {
+                boolean logged = false;
+                if (LockWaits.ON) LockWaits.contend();
                 while (!l.tryLock(100, java.util.concurrent.TimeUnit.MICROSECONDS)) {
                     Thread o = l.ownerThread();
+                    if (LockWaits.ON && !logged && System.nanoTime() - t0 > 100_000_000L) { logged = true; LockWaits.longWait("local MAIN", o); }
                     if (MainService.inService() && o != null && GridWorker.isWorkerThread(o)) { localDelegated.increment(); return null; }
                     localServiced.increment();
                     MainService.serviceOnMain();
@@ -156,7 +159,7 @@ public final class ChestGuard {
                 l.lock();
             }
         } else {
-            l.lock();
+            LockWaits.lock(l, l::ownerThread, "local " + Thread.currentThread().getName());
         }
         long dt = System.nanoTime() - t0;
         if (dt > 20_000) {
@@ -281,7 +284,8 @@ public final class ChestGuard {
             MainService.lockOnMain(g, p);
             kind = "MAIN";
         } else {
-            p.lock();
+            final Grid gg = g;
+            LockWaits.lock(p, () -> GridPhaseGate.phaseOwner(gg), "P(G) enterGrid " + Thread.currentThread().getName());
             kind = GridWorker.isWorkerThread() ? "AE2-worker(outside phase)" : Thread.currentThread().getName().contains("Region") ? "REGION" : "other";
         }
         locked.increment();

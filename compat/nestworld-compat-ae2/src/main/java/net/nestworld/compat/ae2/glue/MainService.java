@@ -94,13 +94,16 @@ public final class MainService {
 
     /** MAIN: take P(G), servicing synchronous calls while waiting (the holder may be parked on one). */
     public static void lockOnMain(Grid g, ReentrantLock p) {
-        if (SERVICE == null || !Ae2Compat.onMainThread()) { p.lock(); return; }
+        if (SERVICE == null || !Ae2Compat.onMainThread()) { LockWaits.lock(p, () -> GridPhaseGate.phaseOwner(g), "P(G) " + Thread.currentThread().getName()); return; }
         if (inService() && delegatedFor(g) && !p.isHeldByCurrentThread()) {
             nestedLockRefused.increment();
             throw new IllegalStateException("[nestworld-compat-ae2] P(G) wanted inside a serviced call for the same grid (nested barrier)");
         }
         try {
+            long t0 = System.nanoTime(); boolean logged = false;
+            if (LockWaits.ON && !p.isHeldByCurrentThread() && p.isLocked()) LockWaits.contend();
             while (!p.tryLock(100, TimeUnit.MICROSECONDS)) {
+                if (LockWaits.ON && !logged && System.nanoTime() - t0 > 100_000_000L) { logged = true; LockWaits.longWait("P(G) MAIN", GridPhaseGate.phaseOwner(g)); }
                 mainLockServiced.increment();
                 SERVICE.invokeExact();
             }
