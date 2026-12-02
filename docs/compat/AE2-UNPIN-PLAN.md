@@ -403,3 +403,43 @@ Cheapest extension for the largest (interfaces): an interface ledger in the exis
 count per interface inventory external insert / extract (by caller thread kind) and the interface's own network moves
 (InterfaceLogic push / pull), and compare with the stored-amount delta at stop: Δstored = in − out. Uses the wrappers that
 already exist (no new hot-path hook), exact at quiescence like the transit ledger. Size S–M.
+
+## 11a. Interface ledger (IFACE-LEDGER, flag `ifaceLedger`, rig only) and the second model-A finding (2026-12-02)
+
+**Finding (model A only, fixed in eec9e5521, cand-0.10.0k).** An ExtendedAE Oversize Interface *part* was written
+concurrently by the ae2 worker (interface tick, `InterfaceLogic.tryUsePlan:427` returning surplus: network insert 5, then
+`storage.extract(slot, 5)`) and MAIN (curvy_pipes `ItemInv$Cap.insert` from `CommonHandler.onTick`), with no lock held by
+either (IJ1-A writer ring: `ae2 d=-5 | MAIN d=+5 | ae2 d=-5 | MAIN d=+5`, `held=nolock`). Symptoms: AE2's own
+`GenericStackInv simulation/modulation extraction mismatch: canExtract=5, reallyExtracted=0` in 12 / 21 model A runs and
+0 / 19 pinned runs (rig history), and in 2 / 3 runs of IJ (cand-0.10.0j); the per-inventory invariant
+`claimed − stored` was +5 in IJ1-A and IJ2-A (5 units = one stack of kubejs:fake_philosophers_stone; the network had
+already received the 5 when the extract returned 0 → duplication of up to 5 per occurrence, CORRELATED). Cause:
+`GridOwnership` registered interface parts with ChestGuard only inside the neighbour scan, after the
+`typeOf(neighbour) == null → continue` filter; a part facing an untyped neighbour (a curvy pipe) or air stayed
+unguarded while its tick moved to the worker. Fix: every interface part of a claimed part host is registered before the
+neighbour scan. Pinned (B) is not affected (all writers on MAIN). Live 0.9.x is not affected (no worker promotion).
+
+**Ledger definition.** Per GenericStackInv: claimed = Σ results of outermost API writes (insert/extract MODULATE,
+setStack, clear, readFromTag); stored = array sum; observed = measured write deltas (instrument self-check). Invariant
+claimed − stored = 0 at stop; validity field `ifaceLedger=<claimed−stored>/<observed−stored>`, non-zero ⇒ INVALID.
+Listener re-entrance (onChange → updatePlan → network → same inventory) is its own logical operation (fresh context).
+Per-call census (`callMismatches`, stack + last 6 writers with thread/lock state) names any inventory changed by
+someone else during an outermost call.
+
+**Proof (cand-0.10.0k, tmpfs world, QUIET host).**
+| run | mode | transit ledger | ifaceLedger | callMismatches | AE2 mismatch warnings | evidence |
+|---|---|---|---|---|---|---|
+| IK1-B | pinned | 0 | 0/0 (977 inv.) | 0 | 0 | comparison-20261202-025427 |
+| IK2-A … IK2e-A | model A ×5 | 0 | 0/0 | 0 | 0 | -030255 -031120 -031936 -032801 -033628 |
+| IK3-AL | A + TEST lose-one | 0 | 1/1 (detected) | 0 | 0 | -034540 |
+| IK4-T | A, forced nether | 0 | 0/0 | 0 | 0 | -035359 |
+| IK5-A | A, 30 min soak | 0 at 0/10/20 min and at stop | 0/0 at 0/10/20 min and at stop (980 inv.) | 0 | 0 | -040235 (interface MAIN in 924 M, worker out 891 M) |
+Negative control (cand-0.10.0j, same flags, without the fix): IJ1-A 5/5, IJ2-A 5/10, IJ3-A 0/0; warnings 1 / 3 / 0.
+
+**Volume (units per run, counters from server start).** Interface inventories: MAIN in ≈ 197–251 M, worker out
+≈ 163–219 M (model A); transit ≈ 4–5 M / 180 s. Crafting CPU pushes: 0 on this world (craftPush census).
+**Not ledgered, argued:** MAIN-serviced device ticks (pattern providers, crafting-card interfaces, AsyncMainDevices) —
+the same stock code on the same thread kind (MAIN) as pinned; the worker cannot interleave with them because the grid
+phase holds P(G) and MAIN services take P(G) (TickManagerServiceMixin.java:196-205; CraftingCpuMainServiceMixin via
+MainService.call; AsyncMainDevices.drainOnMain tryLock P(G)). NetworkStorage insert/extract: serialised by
+GridWorker.ingress (NetworkStorageGridMixin.java:27-34, GridWorker.java:325).
