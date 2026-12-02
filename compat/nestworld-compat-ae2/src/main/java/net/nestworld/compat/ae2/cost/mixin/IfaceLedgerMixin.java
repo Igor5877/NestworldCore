@@ -23,6 +23,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class IfaceLedgerMixin implements IfaceLedger.Acc {
     @Shadow @Final protected GenericStack[] stacks;
     @Unique private final AtomicLong nw$claimed = new AtomicLong(), nw$observed = new AtomicLong();
+    /** last writers of this inventory (thread name, ms, own delta) — attribution of per-call mismatches */
+    @Unique private final java.util.ArrayDeque<String> nw$writers = new java.util.ArrayDeque<>(8);
 
     @Override public AtomicLong nw$claimed() { return nw$claimed; }
     @Override public AtomicLong nw$observed() { return nw$observed; }
@@ -46,6 +48,13 @@ public abstract class IfaceLedgerMixin implements IfaceLedger.Acc {
 
     @Unique private long nw$sum() { return nw$stored(); }
 
+    /** is this inventory's LOCAL guard lock held by the current thread? (null = not locally guarded / field not cached) */
+    @Unique private String nw$heldNow() {
+        if (!((Object) this instanceof ChestGuard.LocalLockHolder h)) return "n/a";
+        ReentrantLock l = h.nw$localLock();
+        return l == null ? "nolock" : String.valueOf(l.isHeldByCurrentThread());
+    }
+
     /** measured write under the inventory's guard (same lock as every guarded accessor; none in pinned mode) */
     @Unique private void nw$write(boolean outer, Runnable op) {
         ReentrantLock p = ChestGuard.enter(this);
@@ -57,6 +66,11 @@ public abstract class IfaceLedgerMixin implements IfaceLedger.Acc {
             long d = nw$sum() - before - nested;
             nw$observed.addAndGet(d);
             if (outer) { nw$claimed.addAndGet(d); IfaceLedger.moved(d); }
+            synchronized (nw$writers) {
+                if (nw$writers.size() >= 6) nw$writers.pollFirst();
+                nw$writers.addLast(Thread.currentThread().getName() + "@" + (System.nanoTime() / 1000) + "us d=" + d + (outer ? " outer" : " nested")
+                        + " held=" + nw$heldNow());
+            }
         } finally {
             ChestGuard.exit(p);
         }
@@ -90,7 +104,11 @@ public abstract class IfaceLedgerMixin implements IfaceLedger.Acc {
                 long measured = nw$sum() - before;
                 // + claims of re-entrant operations on this inventory during the call (listener callbacks)
                 long expect = (mode == Actionable.MODULATE ? (in ? r : -r) : 0) + (nw$claimed.get() - claimed0);
-                if (measured != expect) IfaceLedger.callMismatch(this, (in ? "insert " : "extract ") + mode, expect, measured);
+                if (measured != expect) {
+                    String w; synchronized (nw$writers) { w = String.join(" | ", nw$writers); }
+                    IfaceLedger.callMismatch(this, (in ? "insert " : "extract ") + mode + " r=" + r + " callStartUs=" + (System.nanoTime() / 1000)
+                            + " lockHeld=" + nw$heldNow() + " lastWriters=[" + w + "]", expect, measured);
+                }
             }
             if (outer && mode == Actionable.MODULATE && r != 0) {
                 long d = in ? r : -r;

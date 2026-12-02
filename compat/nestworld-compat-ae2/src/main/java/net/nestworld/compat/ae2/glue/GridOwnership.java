@@ -122,6 +122,16 @@ final class GridOwnership {
                 uncoveredHosts++;
                 continue;
             }
+            // IFACE-PART-GUARD (2026-12-02): every interface PART of a claimed host is guarded, whatever its neighbour is.
+            // Registration used to happen only further down, after the neighbour-type filter: an interface part facing an
+            // untyped neighbour (curvy_pipes) or air stayed UNGUARDED while its tick ran on the worker and a MAIN pipe wrote
+            // the same inventory (IJ1-A: worker extract -5 / MAIN insert +5 interleaved, no lock; AE2 "extraction mismatch").
+            if (partHost) {
+                for (Direction d : Direction.values()) {
+                    var ip = ((appeng.api.parts.IPartHost) h).getPart(d);
+                    if (ip != null && !MainServiced.part(ip) && MainServiced.isInterface(ip) && registerInterface(ip)) chestGuarded++;
+                }
+            }
             for (Direction d : Direction.values()) {
                 BlockPos np = h.getBlockPos().relative(d);
                 if (level.getChunkSource().getChunkNow(np.getX() >> 4, np.getZ() >> 4) == null) {
