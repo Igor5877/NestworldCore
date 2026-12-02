@@ -321,8 +321,10 @@ See §5a (T1–T8, each with what a player could observe).
 ## 10. Release note — milestone 1 (model A, pin kept as fallback)
 
 **Requires:** Core ≥ 47.4.569 (contains fdfc73717 lease-holder CCE fix, e973eeee9 BEPOLICY-002, 76168a0e5 exclusiveFirst),
-addon nestworld-compat-ae2 0.10.0 built from ae2-next ≥ 9f9f1cd63 (the import-cursor LOSS fix; earlier model-A builds lose
-items), the existing AE2-ecosystem pins unchanged (they hold every grid model A refuses).
+addon nestworld-compat-ae2 0.10.0 built from ae2-next ≥ eec9e5521 = cand-0.10.0k or later (contains 9f9f1cd63, the
+import-cursor LOSS fix, and eec9e5521 IFACE-PART-GUARD, the unguarded interface-part race; earlier model-A builds lose or
+may duplicate items), the existing AE2-ecosystem pins unchanged (they hold every grid model A refuses). The rig
+instrumentation added later (ef57b8c16: WRITE-DETECTOR, CRAFT-LEDGER, crafting load) is flag-gated and off by default.
 
 **JVM flags to add** (on top of the current live set, which already has busTransit, busImportCursor, sophExtractIndex,
 machinesMemo, craftCalcDedupe …):
@@ -344,8 +346,9 @@ machinesMemo, craftCalcDedupe …):
 -Dnestworld.compatAe2.guardLockField=true
 -Dnestworld.compatAe2.blockCallbackQueue=true
 ```
-Never on live: `unpinTestCoveredTypes`, `testTransitLoseOne`, any `*Fixtures`, `guardNegCache` (no effect), `blockCallbackSync`,
-`chemP2PLane` (untested).
+Never on live: `unpinTestCoveredTypes`, `testTransitLoseOne`, `testIfaceLoseOne`, `testNoIfacePartGuard`, `testCraftLoad*`,
+any `*Fixtures`, `guardNegCache` (no effect), `blockCallbackSync`, `chemP2PLane` (untested). Rig instruments, not for live
+(cost on every inventory write): `writeDetector`, `ifaceLedger` (also enables CRAFT-LEDGER / craft-push census).
 
 **First hour — what to watch** (RCON, read-only):
 | command | expected |
@@ -355,6 +358,7 @@ Never on live: `unpinTestCoveredTypes`, `testTransitLoseOne`, any `*Fixtures`, `
 | `nwcompatae2 netdiag <x y z>` (a host of the big grid) | `modelA{ownedByWorker=1 …}`, `gridThread NestWorld-Domain-ae2`, no `GRID_NOT_ON_WORKER` |
 | `forge tps`, latest.log | no `ConcurrentModificationException`, no `job failed`, no ServerHangWatchdog, no `bus transit commit step failed` |
 | crash-reports/ | nothing new |
+| `grep -c "extraction mismatch" logs/latest.log` | 0 — AE2's own `GenericStackInv simulation/modulation extraction mismatch` warning was the only visible symptom of the IFACE-PART-GUARD race (12 / 21 model-A runs before the fix, 0 pinned, 0 after) |
 
 **Kill switch / rollback:** stop the server (systemctl), remove `-Dnestworld.compatAe2.gridWorker=true` and
 `-Dnestworld.compatAe2.gridOwnership=true` (the other model-A flags then have no effect), start again — same jar, plain pinned
@@ -366,10 +370,19 @@ an adapter, an unguardable interface inventory, a touching part facing an unload
 rule), > 50 000 participants, planes / spatial IO in the grid (never on the worker). Refusals are visible in
 `gridcensus coverage` and `netdiag` (`ownershipVerdict`).
 
-**Not proven (release-note caveats):** item conservation is proven for the bus transit only (ledger exact, 0 in every
-run since 0.10.0e, negative control detected). Not covered by a counter: MAIN-serviced device ticks, interface paths
-(pipes → interface; interface tick on the worker), crafting CPU pushes, soul adapter ops, chemical P2P forwarding — all
-run stock AE2 code under P(G) / local locks, but no ledger checks them. Residual timing differences: §5a.
+**Proven on the rig (0.10.0k+; §11, §11a–c):** bus transit ledger exact (0 since 0.10.0e, control detected); interface
+ledger over all ~980 GenericStackInv exact in A and B (incl. pattern-provider return injections; control detected);
+crafting CPU ledger exact under a sustained crafting load (≈ 320 jobs / 180 s, 8 CPUs, MM / Mekanism / ExtendedAE /
+packaged / HNN routes; no short delivery, no cancelled job, A ≈ B per tick); WRITE-DETECTOR: 0 MAIN⇄worker conflicts and
+0 overlaps in A, 1254 with the IFACE-PART-GUARD hole re-opened.
+**Not proven / uncovered:** (1) G1 model-B phases on the worker are serialised against MAIN's BE phase by Core's
+acting-main lease only; MAIN work outside the BE phase (ServerTickEvent handlers, packets) is covered empirically
+(detector) not by construction; (2) inventory classes outside the instrumented set (custom IItemHandler / tank
+implementations that do not extend Forge ItemStackHandler / FluidTank) are invisible to the detector; (3) read-only
+races (worker reads while MAIN writes config/upgrade/cell inventories from GUIs) are not detected (write detector);
+(4) no ledger on soul adapter ops and chemical P2P forwarding; (5) region-thread vs AE2-phase writes exist in pinned mode
+too (§11b finding) — not changed by model A; (6) crafting on the rig uses fixture-placed CPUs (the owner's CPUs are not
+in the rig's loaded area). Residual timing differences: §5a (owner decision on T1–T5 pending).
 
 ## 11. Item conservation — what is covered (2026-12-01)
 
@@ -443,3 +456,100 @@ the same stock code on the same thread kind (MAIN) as pinned; the worker cannot 
 phase holds P(G) and MAIN services take P(G) (TickManagerServiceMixin.java:196-205; CraftingCpuMainServiceMixin via
 MainService.call; AsyncMainDevices.drainOnMain tryLock P(G)). NetworkStorage insert/extract: serialised by
 GridWorker.ingress (NetworkStorageGridMixin.java:27-34, GridWorker.java:325).
+
+## 11b. Registration class closed? — WRITE-DETECTOR (runtime) + claim-path table (static) (2026-12-02)
+
+**Runtime detector** (flag `writeDetector`, rig only; glue/WriteDetector.java, cost/mixin/WriteDetector*Mixin.java).
+Instrumented mutators (outermost call per thread): AE2 `GenericStackInv` (interface storage/config of AE2 / ExtendedAE /
+AdvancedAE / crazyae2 variants, pattern-provider return invs, bus config invs), AE2 `AppEngInternalInventory` (upgrades,
+patterns, cells), Forge `ItemStackHandler` + `FluidTank` (most modded machine inventories, Titanium InventoryComponent),
+Titanium `FluidTankComponent`, Mekanism `BasicInventorySlot` / `BasicFluidTank` / `BasicChemicalTank`, Sophisticated
+`InventoryHandler` (keyed by its storage wrapper, like ChestGuard), vanilla `RandomizableContainerBlockEntity`. Per write:
+thread, whether the thread holds the lock ChestGuard serialises that object with (local lock or P(G)), MAIN servicing a
+parked worker call, P(G) of the phase grid. Grid-phase windows are taken from `GridPhaseGate.phase` on any thread.
+- `CONFLICTS(must be 0)`: an unserialised write by MAIN while the worker's grid phase that wrote the same object runs, or
+  the reverse — a pair that cannot exist while AE2 is pinned (one thread).
+- `conflictsWithRegionThreads`: the same with a region thread on one side — exists in pinned mode too (MAIN's AE2 phase vs
+  the region thread), reported and compared with B.
+- `OVERLAPS(must be 0)`: two threads inside a mutator of the same worker-written object at the same instant.
+- Negative control: TEST-ONLY `testNoIfacePartGuard` (same jar) re-opens the IFACE-PART-GUARD hole.
+
+| run (cand-0.10.0u, crafting load on) | CONFLICTS | region pairs | OVERLAPS (worker objs) | evidence |
+|---|---|---|---|---|
+| X1-NC (A, hole re-opened) | **1254, all `OversizeConfigInv`** (detected) | 0 | 0 | comparison-20261202-061900 |
+| X2-B (pinned) | 0 (no worker) | 95 (Sophisticated `StorageBlockEntity$1` 93 …) | 0 | -062734 |
+| X3-A | 0 | 0 | 0 | -063641 |
+| X4-T (A, forced nether) | 0 | 0 | 0 | -064535 (host not quiet: q=False) |
+| X5-A (A, 30 min, 51.8 M writes, 2.27 M by the worker) | 0 (also 0 at 0/10/20 min) | 0 | 0 | -065415 |
+
+Earlier detector builds (m–q) used weaker definitions (writers mixed over the whole run, worker-job windows); their
+"flags" were attributed with the worker-side context: every worker write into a non-AE2 machine inventory (Mekanism,
+HNN, Woot, MM ports, IF, JustDireThings …) happened in **G1 model-B phases on the worker** (`gsWorkerOwned=false`, AE2's
+own inline bus path with `why=inlineMainNeighbour / inlineSourceTypeNotLocal`), not in promoted grids.
+
+**Finding for the Core lead (pinned mode, pre-existing, CORRELATED):** in pinned B the AE2 phase on MAIN and the
+NestWorld-Region-0 thread write the same Sophisticated chest unserialised (X2-B: 95 window conflicts per 180 s, botany-pot
+exporters on the region thread vs AE2 storage-bus inserts on MAIN; WS2-B: 25). In model A the same chests are
+ChestGuard-registered (P(G)) and show 0. This is the live configuration today (AE2 pinned, region threads free-running);
+no loss was measured (no ledger on Sophisticated), but it is the same race class. Not part of this work.
+
+**Static pass — every claim path and where the inventories it exposes are serialised** (glue/GridOwnership.java):
+| claim path (what becomes worker-ticked) | file:line | inventory-bearing objects | serialisation / registration |
+|---|---|---|---|
+| node host claimed (`put(out,h)`) — every BE hosting a grid node, except MainServiced.HOSTS | GridOwnership.java:108-109 | — (per host below) | — |
+| whole-block NO_TOUCH hosts: Drive, ExDrive (cells), Controller, energy cells, CraftingBlockEntity (CPU), AdvCrafting (AdvancedAE), SuperAssembler wall/frame, HybridCore, Quantum bridge, Spatial pylon, Wireless connector/hub, EntropyCradle(+capacitor), ResearchPedestalTop/UnitFrame, EnergyAcceptor, GrowthAccelerator (tick hops to MAIN) | :59-74, :121 | cell invs (AppEngInternalInventory): written by players only (MAIN); CPU inventory (ListCraftingInventory): CPU tick (phase thread) + `insertIntoCpus` via NetworkStorage | cells: not written by the worker (detector: 0 worker writes of AppEngInternalInventory); CPU inv: NetworkStorage ingress takes P(G) (NetworkStorageGridMixin.java:27-34 → GridWorker.java:325), CPU ledger exact |
+| whole-block interface (InterfaceBlockEntity, ExtendedAE TileOversizeInterface …) | :117-119 | storage + config GenericStackInv | `registerInterface` → local interface lock (interfaceLocalLocks) |
+| interface PART on a claimed cable bus (AE2 InterfacePart, ExtendedAE PartOversizeInterface …) | :130-136 (IFACE-PART-GUARD) and :177-178 | storage + config GenericStackInv | `registerInterface` for every interface part before the neighbour scan (the 0.10.0k fix) |
+| crafting-card interface, pattern-provider parts/blocks, molecular assembler, packaged crafters … | MainServiced.java HOSTS/PARTS, GridOwnership :108, :176 | provider return inv, pattern inv, assembler inv | not claimed / device tick served on MAIN (same thread kind as pinned); CPU pushPattern MAIN-serviced (CraftingCpuMainServiceMixin) |
+| storage bus → Sophisticated chest / placed backpack | :197-209 | Sophisticated InventoryHandler | ChestGuard.register(wrapper) — P(G) or local lock for every accessor |
+| storage bus → Mekanism evaporation valve / IF fluid laser base | :188-191 | Mekanism/Forge/Titanium tanks | registerTanks → identity-registered tank guard mixins |
+| storage bus → radioactive barrel / soul laser base | :184-189 | chemical tank / soul storage | facade ops are synchronous MAIN calls (MekanismChemicalFacadeMainServiceMixin, SoulStorageMainServiceMixin) |
+| storage bus with late target (chunk below FULL) | :152 (LateNeighbours) | none until the chunk ticks | NullInventory; transition guarded at runtime |
+| import / export bus → any machine | :214-217 (BusTransit.transitSafe) | target machine inventory | NOT touched by the worker: transit record, owner (MAIN / region) executes |
+| import / export bus → claimed group member (MM) | BusTransit.java:668-672 | MM port handlers | same domain (claimed whole group, CoreGroupMembers.wholeGroupClaimSafe :165-170) |
+| chemical P2P input on a hot grid | :193-197 | Mekanism chemical handler of the tunnel | ingress under P(G) (ChemicalP2PInputGuardMixin) |
+| anything else facing a typed neighbour | :220-229 | — | refused: grid stays B |
+| G1 model-B phase on the worker (grid not promoted) | GridWorker.java:197-218 | every AE2 inline path (all neighbour types) | Core acting-main lease: MAIN kept out of the levels' BE phase / chunk tasks / save / stop until the job ends (docs/contracts/ExecutionDomainPrimitive.md); detector CONFLICTS 0 in X3/X4/X5 — but MAIN work outside the BE phase (ServerTickEvent handlers such as curvy_pipes, packets) is NOT excluded by the lease: covered only empirically |
+
+**Worker-written classes without a ChestGuard registration, and why they are safe** (detector census, X3-A):
+the first worker write of each such class (WO1-A, cand-0.10.0o, one sample per class) was inside a G1 model-B phase
+(inline bus path, `gsWorkerOwned=false`) — STRONGLY INDICATED, not proven per write — Mekanism slots/tanks,
+HNN/ExtraHNN handlers, Woot tanks, MM item ports, IF/Titanium components, JustDireThings, NuclearCraft tanks, Forge
+ItemStackHandler/FluidTank of other machines. Safe by the G1 acting-main lease against MAIN's BE phase; against
+region threads they are exactly as exposed as in pinned mode (MAIN's phase). The must-be-0 criteria (MAIN⇄worker conflicts,
+overlaps) are 0 in every A run with the fix and 1254 with the hole re-opened.
+
+## 11c. Active crafting on the rig (TEST-ONLY crafting load) (2026-12-02)
+
+**Fixture** (`-Dnestworld.compatAe2.testCraftLoad=8x64`, glue/CraftLoad.java, rig only): from server tick 400, on the largest
+grid, probe 120 craftables with `CraftingService.beginCraftingCalculation(level, requester, key, 64, REPORT_MISSING_ITEMS)`,
+keep plans with no missing items, choose 8 with the most diverse pattern targets, then keep each running:
+`submitJob(plan, requester, null, false, IActionSource.ofMachine(requester))` on MAIN (the call a player's crafting
+terminal makes), re-submit 20 ticks after it finishes. The requester accepts nothing, so AE2 stores outputs in the network
+(as for a requester-less job) and the requester counts what is offered. **Rig world caveat:** the owner's grid #1 has no
+crafting CPU in the rig's loaded area (the 6 CPU clusters that load are isolated crazyae2addons research-unit structures in
+jamd:mining, 2–27 nodes, inactive); the fixture places 8 two-block CPUs (256k storage + accelerator) on free cable sides
+of grid #1 once (world restored from the snapshot each run). Chosen jobs (X-series): nuclearcraft boron plate (ExtendedAE
+providers → fluxnetworks / mekanism_extras / nuclearcraft), Mekanism thermonuclear infuse (Mekanism machines), potion
+(thermal / powah), botania elf glass (botanicalextramachinery), enderio fused quartz, extendedcrafting singularity
+(extrahnn + MM), packaged AE crafter (kubejs), HNN loot (extrahnn). The owner's own automation also crafted during the
+runs (CPU submits beyond the fixture's: e.g. X5-A 1531 CPU submits, 955 by the fixture).
+
+**Checks:** CRAFT-LEDGER per CPU inventory (in = initial extraction + intermediate returns, out = pushes + leftovers
+stored back; invariant in − out − now = 0; per call: executeCrafting changes the CPU inventory by exactly −pushed);
+SHORT-DELIVERY (final output offered to the requester < requested, must be 0); started / finished / cancelled.
+`DELIVERY-MISMATCH` (offered ≠ Σ final-key pattern outputs) is informational: when the requested amount is reached AE2
+finishes the job and outputs of crafts still in machines arrive later into the network directly (seen in A and B).
+`notEmptyAtJobEnd` counts CPU inventories with leftovers right after finishJob (network did not take them that tick; AE2
+retries every tick) — A and B alike, 0 left at the soak's stop.
+
+| run | TPS | MAIN ms/tick | worker ms/tick | jobs started / finished / cancelled | per tick | craftPush calls / units | CPU invariant | execMismatch | short | transit / iface ledger | evidence |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| X2-B pinned | 14.29 | 59.2 | — | 269 / 264 / 0 | 0.103 | 7000 / 457 988 | 0 | 0 | 0 | 0 / 0/0 | comparison-20261202-062734 |
+| X3-A | 16.78 | 43.6 | 41.5 | 321 / 316 / 0 | 0.105 | 9175 / 620 078 | 0 | 0 | 0 | 0 / 0/0 | -063641 |
+| X1-NC (A, hole re-opened) | 16.77 | 44.1 | 39.7 | 345 / 339 / 0 | 0.112 | 7609 / 138 424 | 0 | 0 | 0 | 0 / 0/0 | -061900 |
+| X4-T (A, forced nether) | 15.41 | 43.3 | — | 319 / 315 / 0 | 0.114 | — | 0 | 0 | 0 | 0 / 0/0 | -064535 |
+| X5-A soak 30 min | 19.42 | 38.1 | 30.3 | 955 / 951 / 0 | — | 35 562 / 1 888 879 | 0 (cpuInvNow 0) | 0 | 0 | 0 / 0/0 | -065415 |
+"per tick" = finished / (TPS × 180 s). Soak caveat: the fixture's inputs ran out after ≈ 15 min (`missingItems=985`
+re-submit refusals; counters identical at the 10- and 20-min snapshots), so the second half of the soak had only the
+owner's automation crafting. MAIN and worker ms are from the same contended host (QUIET flag per row in the run lines).
