@@ -397,7 +397,7 @@ public final class CrossDomainCensus {
                         String c = fr.getClassName();
                         Class<?> d = fr.getDeclaringClass();
                         if (BlockEntity.class.isAssignableFrom(d) && d.isAssignableFrom(targetClass)) return false;
-                        return !(c.startsWith("net.minecraft.") || c.startsWith("net.minecraftforge.") || c.startsWith("net.nestworld.")
+                        return !(c.startsWith("net.minecraft.") || c.startsWith("net.minecraftforge.") || isCoreClass(c)
                                 || c.startsWith("java.") || c.startsWith("jdk.") || c.startsWith("sun.") || c.startsWith("com.mojang.")
                                 || c.startsWith("it.unimi.") || c.startsWith("org.spongepowered."));
                     })
@@ -411,6 +411,19 @@ public final class CrossDomainCensus {
             }
             synchronized (c) { c[0]++; }
         }
+
+        /** Core's own packages (not every net.nestworld.* class: addons and example mods live there too). */
+        private static boolean isCoreClass(String c) {
+            if (!c.startsWith("net.nestworld.")) return false;
+            for (String pkg : CORE_PACKAGES) if (c.startsWith(pkg)) return true;
+            return false;
+        }
+
+        private static final String[] CORE_PACKAGES = {"net.nestworld.region.", "net.nestworld.chunk.", "net.nestworld.adapter.",
+                "net.nestworld.api.", "net.nestworld.diagnostics.", "net.nestworld.inspect.", "net.nestworld.gmeil.",
+                "net.nestworld.racedetect.", "net.nestworld.module.", "net.nestworld.startup.", "net.nestworld.modapi.",
+                "net.nestworld.client.", "net.nestworld.addons.", "net.nestworld.compat.NestworldCoremodSupport",
+                "net.nestworld.compat.NestworldModCompat"};   // addons (net.nestworld.compat.<addon>.*) stay visible as origins
 
         static void reset() {
             PAIRS.clear();
