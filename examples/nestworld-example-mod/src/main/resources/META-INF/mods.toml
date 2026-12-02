@@ -1,0 +1,25 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="nwexample"
+version="1.0.0"
+displayName="NestWorld Example Mod"
+description='''Bins connected by cables, written the right way for a region-threaded server, plus the same machine
+written the wrong way (package antipattern) for comparison. Runs unchanged on stock Forge.'''
+
+[[dependencies.nwexample]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+
+# A mandatory dependency gives a clean FML error instead of a NoClassDefFoundError if the API is missing.
+[[dependencies.nwexample]]
+    modId="nestworld_modapi"
+    mandatory=true
+    versionRange="[1.1.0,2.0.0)"
+    ordering="NONE"
+    side="BOTH"

@@ -1,0 +1,47 @@
+// NestWorld example mod (MODAPI-AUTHOR-KIT-001): an ordinary Forge mod that runs well on NestWorld Core and unchanged
+// on stock Forge. It consumes the PUBLISHED Mod API by Maven coordinates — no project(...) dependency on NestWorld.
+// Build: ../../gradlew -p . build   (after ./gradlew :modapi:publishAllPublicationsToNestworldFileRepoRepository in
+// the NestWorld repository root, or any repository that hosts the two artifacts below).
+plugins {
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+}
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+version = '1.0.0'
+group = 'net.nestworld.example'
+
+def modapiVersion = '1.1.0'
+
+minecraft { mappings channel: 'official', version: '1.20.1' }
+jarJar.enable()
+
+repositories {
+    mavenCentral()
+    // The NestWorld Mod API repository. Here: the file repository the NestWorld build publishes to; later the same
+    // coordinates from a hosted Maven repository. mavenLocal() works too (./gradlew :modapi:publishToMavenLocal).
+    maven { url = uri(file('../../build/nestworld-maven')) }
+    mavenLocal()
+}
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.20'
+    // Compile against the API — NEVER bundle its classes (PKG-002: a jar that contains net.nestworld.modapi.* cannot
+    // boot on NestWorld).
+    compileOnly "net.nestworld:nestworld-mod-api-forge-1.20.1:${modapiVersion}"
+    // Form B: carry the provider MOD (nestworld_modapi) as jar-in-jar, so stock-Forge servers need no extra install.
+    // NestWorld ships the same artifact built in; FML keeps one copy (same group:artifact).
+    jarJar(group: 'net.nestworld', name: 'nestworld-modapi-provider', version: "[${modapiVersion},2.0.0)") {
+        jarJar.pin(it, modapiVersion)
+    }
+}
+
+reobf { jarJar { } }
+tasks.named('jarJar') {
+    archiveBaseName = 'nestworld-example-mod'
+    archiveClassifier = ''
+    finalizedBy 'reobfJarJar'
+}
+tasks.named('jar', Jar) {
+    archiveBaseName = 'nestworld-example-mod'
+    archiveClassifier = 'slim'
+    finalizedBy 'reobfJar'
+}
