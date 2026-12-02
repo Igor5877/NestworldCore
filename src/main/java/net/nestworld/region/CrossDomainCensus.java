@@ -58,6 +58,8 @@ public final class CrossDomainCensus {
     static final int MAX_POSITIONS = 12;
     static final int MAX_ORIGINS = 6;
     static final int WATCH_MAX = Integer.getInteger("nestworld.crossDomainCensus.watch", 512);
+    /** At most this many watched block entities per pair, so a few chatty pairs cannot fill the whole sample. */
+    static final int WATCH_PER_PAIR = Integer.getInteger("nestworld.crossDomainCensus.watchPerPair", 8);
     /** Two writes of one watched block entity from two threads closer than this are a near-concurrent overlap. */
     static final long NEAR_WINDOW_NANOS = Long.getLong("nestworld.crossDomainCensus.nearMicros", 100L) * 1000L;
     static final long REPORT_PERIOD_SEC = Long.getLong("nestworld.crossDomainCensus.reportSec", 60L);
@@ -196,6 +198,7 @@ public final class CrossDomainCensus {
         final LongAdder lookups = new LongAdder(), mutations = new LongAdder(), neighbors = new LongAdder(), lookupsDuringTick = new LongAdder(),
                 mutationsDuringTick = new LongAdder(), nearConcurrent = new LongAdder();
         final AtomicLong seen = new AtomicLong();
+        final java.util.concurrent.atomic.AtomicInteger watched = new java.util.concurrent.atomic.AtomicInteger();
         final AtomicLong regionBits = new AtomicLong();       // caller/target region ids < 64 seen
         final List<String> positions = new ArrayList<>(MAX_POSITIONS);
         final Map<String, long[]> origins = new ConcurrentHashMap<>();
@@ -353,7 +356,8 @@ public final class CrossDomainCensus {
                     w.lastNanos = now;
                     w.lastPair = p;
                 }
-            } else if (p != null && mutation && WATCH.size() < WATCH_MAX) {
+            } else if (p != null && kind == K_WRITE && p.watched.get() < WATCH_PER_PAIR && WATCH.size() < WATCH_MAX
+                    && p.watched.incrementAndGet() <= WATCH_PER_PAIR) {   // spread the sample over pairs
                 Watch nw = new Watch(be);
                 nw.lastThread = f.thread;
                 nw.lastNanos = System.nanoTime();
@@ -397,6 +401,7 @@ public final class CrossDomainCensus {
                         String c = fr.getClassName();
                         Class<?> d = fr.getDeclaringClass();
                         if (BlockEntity.class.isAssignableFrom(d) && d.isAssignableFrom(targetClass)) return false;
+                        if (c.startsWith(targetClass.getName() + "$")) return false;   // its inner handlers (onContentsChanged)
                         return !(c.startsWith("net.minecraft.") || c.startsWith("net.minecraftforge.") || isCoreClass(c)
                                 || c.startsWith("java.") || c.startsWith("jdk.") || c.startsWith("sun.") || c.startsWith("com.mojang.")
                                 || c.startsWith("it.unimi.") || c.startsWith("org.spongepowered."));
