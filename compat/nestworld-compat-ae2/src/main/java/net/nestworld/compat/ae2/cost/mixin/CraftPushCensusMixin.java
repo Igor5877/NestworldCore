@@ -20,6 +20,7 @@ public abstract class CraftPushCensusMixin {
             long units = 0;
             for (KeyCounter kc : inputs) if (kc != null) for (var e : kc) units += e.getLongValue();
             IfaceLedger.craftPush(units);
+            net.nestworld.compat.ae2.glue.CraftLedger.pushedUnits(units);
         }
         return ok;
     }

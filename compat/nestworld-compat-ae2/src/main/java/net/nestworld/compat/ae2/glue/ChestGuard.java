@@ -170,6 +170,27 @@ public final class ChestGuard {
         return l;
     }
 
+    /** WRITE-DETECTOR (rig only): is {@code key} registered with ChestGuard at all? */
+    static boolean registeredForDetector(Object key) { return key != null && GUARDED.containsKey(key); }
+
+    /** WRITE-DETECTOR (rig only): does the current thread hold the lock that serialises {@code key} (its local lock or the
+     *  P(G) of its node grid)? false for an unregistered object. No acquisition, no side effects. */
+    static boolean ownHeldForDetector(Object key) {
+        if (key == null) return false;
+        if (LOCK_FIELD && key instanceof LocalLockHolder h) {
+            ReentrantLock l = h.nw$localLock();
+            if (l != null && l != NOT_GUARDED) return l.isHeldByCurrentThread();
+        }
+        Object k = LOCAL_KEY.get(key);
+        if (k != null) { LocalLock l = LOCAL_LOCKS.get(k); return l != null && l.isHeldByCurrentThread(); }
+        Object src = GUARDED.get(key);
+        if (src == null) return false;
+        if (LOCAL && src instanceof appeng.parts.storagebus.StorageBusPart) { LocalLock l = LOCAL_LOCKS.get(key); return l != null && l.isHeldByCurrentThread(); }
+        if (LOCAL_IFACE && src instanceof appeng.helpers.InterfaceLogic) { LocalLock l = LOCAL_LOCKS.get(src); return l != null && l.isHeldByCurrentThread(); }
+        IGridNode node = nodeOf(src);
+        return node != null && node.getGrid() instanceof Grid g && ((NwGrid) g).nw$p().isHeldByCurrentThread();
+    }
+
     /** Slow path only (not per guarded call): does the current thread hold any local inventory lock? */
     static boolean holdsAnyLocal() {
         for (LocalLock l : LOCAL_LOCKS.values()) if (l.isHeldByCurrentThread()) return true;

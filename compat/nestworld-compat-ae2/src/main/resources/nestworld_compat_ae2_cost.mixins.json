@@ -19,7 +19,19 @@
     "CraftCalcDedupeMixin",
     "IfaceFlowCensusMixin",
     "IfaceLedgerMixin",
-    "CraftPushCensusMixin"
+    "IfaceLedgerReturnInvMixin",
+    "CraftPushCensusMixin",
+    "CraftLedgerMixin",
+    "WriteDetectorGenericStackInvMixin",
+    "WriteDetectorAeInternalInvMixin",
+    "WriteDetectorForgeItemMixin",
+    "WriteDetectorForgeFluidMixin",
+    "WriteDetectorTitaniumFluidMixin",
+    "WriteDetectorMekFluidMixin",
+    "WriteDetectorMekChemMixin",
+    "WriteDetectorMekSlotMixin",
+    "WriteDetectorSophisticatedMixin",
+    "WriteDetectorVanillaContainerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

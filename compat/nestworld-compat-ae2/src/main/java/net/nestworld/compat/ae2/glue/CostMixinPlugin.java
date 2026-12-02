@@ -28,6 +28,9 @@ public final class CostMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".BeLoopServiceMixin")) return Boolean.getBoolean("nestworld.compatAe2.beLoopService");
         if (mixinClassName.endsWith(".GridMachinesMemoMixin")) return Boolean.getBoolean("nestworld.compatAe2.machinesMemo");
         if (mixinClassName.endsWith(".CraftPushCensusMixin")) return Boolean.getBoolean("nestworld.compatAe2.ifaceLedger");
+        if (mixinClassName.contains(".WriteDetector")) return Boolean.getBoolean("nestworld.compatAe2.writeDetector");
+        if (mixinClassName.endsWith(".CraftLedgerMixin")) return Boolean.getBoolean("nestworld.compatAe2.ifaceLedger");
+        if (mixinClassName.endsWith(".IfaceLedgerReturnInvMixin")) return Boolean.getBoolean("nestworld.compatAe2.ifaceLedger");
         if (mixinClassName.endsWith(".IfaceLedgerMixin")) return Boolean.getBoolean("nestworld.compatAe2.ifaceLedger");
         if (mixinClassName.endsWith(".IfaceFlowCensusMixin")) return Boolean.getBoolean("nestworld.compatAe2.ifaceFlowCensus");
         if (mixinClassName.endsWith(".CraftCalcCensusMixin")) return Boolean.getBoolean("nestworld.compatAe2.craftCalcCensus");

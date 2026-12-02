@@ -26,6 +26,7 @@ public final class NestworldCompatAe2 {
 
     public NestworldCompatAe2() {
         MinecraftForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> register(e.getDispatcher()));
+        net.nestworld.compat.ae2.glue.CraftLoad.init();   // TEST-ONLY (flag testCraftLoad), no-op otherwise
         // AE2-NETDIAG-001: read-only diagnostics (report section, journal events); both Core bindings are optional
         if (Ae2CompatMixinPlugin.isActive()) {
             net.nestworld.compat.ae2.glue.NetDiag.registerSection();

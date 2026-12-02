@@ -72,6 +72,8 @@ final class GridOwnership {
             // AE2-UNPIN-001 stage 2 (bereach.py 2026-11-30): NO-TOUCH — crazyae2addons research-unit frame (node + controller
             // ref only); AE2 energy acceptor (no neighbour access; its FE ingress is the audited energy domain)
             "ResearchUnitFrameBE", "EnergyAcceptorBlockEntity");
+    /** TEST-ONLY negative control (rig): disable IFACE-PART-GUARD (the pre-0.10.0k registration hole). Never on live. */
+    static final boolean TEST_NO_IFACE_PART_GUARD = Boolean.getBoolean("nestworld.compatAe2.testNoIfacePartGuard");
     static final boolean SOUL_ADAPTER = Boolean.getBoolean("nestworld.compatAe2.soulAdapter");
     static final LongAdder soulAdapter = new LongAdder();
     static volatile String lastRefusal = "-";
@@ -126,7 +128,7 @@ final class GridOwnership {
             // Registration used to happen only further down, after the neighbour-type filter: an interface part facing an
             // untyped neighbour (curvy_pipes) or air stayed UNGUARDED while its tick ran on the worker and a MAIN pipe wrote
             // the same inventory (IJ1-A: worker extract -5 / MAIN insert +5 interleaved, no lock; AE2 "extraction mismatch").
-            if (partHost) {
+            if (partHost && !TEST_NO_IFACE_PART_GUARD) {
                 for (Direction d : Direction.values()) {
                     var ip = ((appeng.api.parts.IPartHost) h).getPart(d);
                     if (ip != null && !MainServiced.part(ip) && MainServiced.isInterface(ip) && registerInterface(ip)) chestGuarded++;

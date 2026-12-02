@@ -109,6 +109,14 @@ public final class BusTransit {
 
     // ---------------------------------------------------------------- counters (global)
     public static final class Counters {
+        /** WRITE-DETECTOR attribution: field name of a counter (slow path, rig only). */
+        String nameOf(LongAdder a) {
+            if (a == null) return "null";
+            for (var f : Counters.class.getDeclaredFields()) {
+                try { if (f.get(this) == a) return f.getName(); } catch (ReflectiveOperationException ignored) {}
+            }
+            return "?";
+        }
         public final LongAdder scheduled = new LongAdder(), opsTransitImport = new LongAdder(), opsTransitExport = new LongAdder();
         public final LongAdder inlineInactive = new LongAdder(), inlineClass = new LongAdder(), inlineCrafting = new LongAdder(),
                 inlineFuzzy = new LongAdder(), inlineRandom = new LongAdder(), inlineStrategy = new LongAdder(),
@@ -365,6 +373,9 @@ public final class BusTransit {
     private static final String NO_BE = "";
 
     /** BE type id expected at {@code pos} from its block state (no BE map read off its domain); null = no BE. */
+    /** WRITE-DETECTOR attribution (rig only): why the current bus op runs inline. */
+    public static final ThreadLocal<String> INLINE_CTX = new ThreadLocal<>();
+
     static String expectedBeType(ServerLevel level, BlockPos pos) {
         LevelChunk ch = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
         if (ch == null) return null;
@@ -709,9 +720,13 @@ public final class BusTransit {
             if (bs.regionRunning.get() > 0) C.inlineOverlapRisk.increment();
             boolean work;
             Boolean perfPrevious = BusTransitPerf.beginInline();
+            String ctxPrev = WriteDetector.ON ? INLINE_CTX.get() : null;
+            if (WriteDetector.ON) INLINE_CTX.set("busInline why=" + C.nameOf(why) + " gsWorkerOwned=" + gs.workerOwned + " promoted=" + GridWorker.isOwned(grid)
+                    + " nType=" + nType + " delegated=" + MainService.delegatedFor(grid) + " async=" + AsyncMainDevices.runningFor(grid));
             try {
                 work = inline.get();
             } finally {
+                if (WriteDetector.ON) INLINE_CTX.set(ctxPrev);
                 BusTransitPerf.endInline(perfPrevious);
                 long d = System.nanoTime() - t0;
                 C.mainOpNsInline.add(d);
@@ -1672,6 +1687,8 @@ public final class BusTransit {
         C.stopWaitNanos.add(System.nanoTime() - t0);
         Ae2Compat.LOG.info("[nestworld-compat-ae2] CONSERVATION at stop (no region step running={}): {}", REGION_STEPS.get() == 0, ledger());
         if (IfaceLedger.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] IFACE-CONSERVATION at stop: {}", IfaceLedger.status());
+        if (WriteDetector.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] WRITE-DETECTOR at stop: {}", WriteDetector.status());
+        if (IfaceLedger.ON) Ae2Compat.LOG.info("[nestworld-compat-ae2] CRAFT-CONSERVATION at stop: {} {}", CraftLedger.status(), CraftLoad.status());
         if (REGION_STEPS.get() > 0) {
             C.stopWaitTimeout.increment();
             Ae2Compat.LOG.error("[nestworld-compat-ae2] bus transit: {} region step(s) still running at the final save; their "
