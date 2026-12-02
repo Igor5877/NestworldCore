@@ -346,9 +346,9 @@ public final class InspectorScreen extends Screen {
             int by = y + GraphMath.y(budget, top, h);
             for (int i = 0; i < w; i += 4) g.fill(x + i, by, x + i + 2, by + 1, 0xC0FFFFFF);
         }
-        g.drawString(font, fit(title.getString() + " (0–" + Fmt.f1(top) + ")", w - 4), x + 2, y + 2, WHITE, true);
+        g.drawString(font, fit(title.getString() + "  0–" + Fmt.f1(top), w - 4), x + 2, y + 2, WHITE, true);
         String span = Component.translatable("nestworld_inspector.tier." + new String[] {"10m", "2h", "24h"}[tier]).getString();
-        g.drawString(font, span, x + w - font.width(span) - 2, y + 2, GRAY, true);
+        g.drawString(font, span, x + w - font.width(span) - 2, y + h - lineH, GRAY, true);
     }
 
     // ------------------------------------------------------------------ dimensions & regions
