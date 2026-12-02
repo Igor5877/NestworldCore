@@ -92,7 +92,7 @@ public final class CrossDomainCensus {
     public static BlockEntity lookup(Level level, BlockPos pos, BlockEntity be) {
         if (LOOKUPS && be != null && !level.isClientSide) {
             try {
-                S.event(level, pos, be, false);
+                S.event(level, pos, be, K_LOOKUP);
             } catch (Throwable t) {
                 S.hookErrors.increment();
             }
@@ -105,11 +105,26 @@ public final class CrossDomainCensus {
         if (level.isClientSide) return;
         try {
             BlockEntity be = chunk.getBlockEntities().get(pos);
-            if (be != null) S.event(level, pos, be, true);
+            if (be != null) S.event(level, pos, be, K_WRITE);
         } catch (Throwable t) {
             S.hookErrors.increment();
         }
     }
+
+    /** Level.updateNeighbourForOutputSignal, after {@code onNeighborChange} of the block entity at {@code pos}: the
+     *  setChanged of a neighbour notified this block entity (Forge onNeighborChange — e.g. a cable refreshing its
+     *  connections). Counted as a write (the handler may change the target's state). */
+    public static void neighborNotify(Level level, BlockPos pos) {
+        if (level.isClientSide) return;
+        try {
+            BlockEntity be = level.getChunkAt(pos).getBlockEntities().get(pos);
+            if (be != null) S.event(level, pos, be, K_NEIGHBOR);
+        } catch (Throwable t) {
+            S.hookErrors.increment();
+        }
+    }
+
+    static final int K_LOOKUP = 0, K_WRITE = 1, K_NEIGHBOR = 2;
 
     // ------------------------------------------------------------------------------------------------------------
     // Lifecycle, report
@@ -178,7 +193,7 @@ public final class CrossDomainCensus {
 
     static final class Pair {
         final PairKey key;
-        final LongAdder lookups = new LongAdder(), mutations = new LongAdder(), lookupsDuringTick = new LongAdder(),
+        final LongAdder lookups = new LongAdder(), mutations = new LongAdder(), neighbors = new LongAdder(), lookupsDuringTick = new LongAdder(),
                 mutationsDuringTick = new LongAdder(), nearConcurrent = new LongAdder();
         final AtomicLong seen = new AtomicLong();
         final AtomicLong regionBits = new AtomicLong();       // caller/target region ids < 64 seen
@@ -207,8 +222,8 @@ public final class CrossDomainCensus {
         static final ConcurrentHashMap<BlockEntity, Watch> WATCH = new ConcurrentHashMap<>();
         static final ConcurrentHashMap<BlockEntityType<?>, String> TYPE_IDS = new ConcurrentHashMap<>();
         static final LongAdder lookupsSeen = new LongAdder(), mutationsSeen = new LongAdder(), crossLookups = new LongAdder(),
-                crossMutations = new LongAdder(), pairOverflow = new LongAdder(), hookErrors = new LongAdder();
-        static final StackWalker WALKER = StackWalker.getInstance();
+                crossMutations = new LongAdder(), neighborsSeen = new LongAdder(), crossNeighbors = new LongAdder(), pairOverflow = new LongAdder(), hookErrors = new LongAdder();
+        static final StackWalker WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
         static volatile MinecraftServer server;
         static volatile long sinceNanos = System.nanoTime();
         private static boolean reportingInstalled;
@@ -223,11 +238,15 @@ public final class CrossDomainCensus {
             return id;
         }
 
-        static void event(Level level, BlockPos pos, BlockEntity be, boolean mutation) {
+        static void event(Level level, BlockPos pos, BlockEntity be, int kind) {
             Frame f = FRAME.get();
-            if (f.be == be) return;                               // a block entity touching itself: its own context
-            if (mutation) mutationsSeen.increment(); else lookupsSeen.increment();
+            boolean mutation = kind != K_LOOKUP;
             Watch w = WATCH.isEmpty() ? null : WATCH.get(be);
+            if (f.be == be) {                                     // a block entity touching itself: its own context
+                if (w != null && kind == K_WRITE) ownerWrite(w, f.thread);
+                return;
+            }
+            if (kind == K_WRITE) mutationsSeen.increment(); else if (kind == K_LOOKUP) lookupsSeen.increment(); else neighborsSeen.increment();
 
             // caller context
             int callerRegion = -1;
@@ -283,7 +302,7 @@ public final class CrossDomainCensus {
 
             Pair p = null;
             if (!same) {
-                if (mutation) crossMutations.increment(); else crossLookups.increment();
+                if (kind == K_WRITE) crossMutations.increment(); else if (kind == K_LOOKUP) crossLookups.increment(); else crossNeighbors.increment();
                 String caller = f.be == null ? "-" : (f.type != null ? f.type : (f.type = typeId(f.be.getType())));
                 String targetCtx = switch (tk) {
                     case T_MAIN_PINNED -> "MAIN(pinned)";
@@ -306,12 +325,12 @@ public final class CrossDomainCensus {
                     }
                 }
                 if (p != null) {
-                    if (mutation) p.mutations.increment(); else p.lookups.increment();
+                    if (kind == K_WRITE) p.mutations.increment(); else if (kind == K_LOOKUP) p.lookups.increment(); else p.neighbors.increment();
                     noteRegion(p, callerRegion);
                     noteRegion(p, targetRegion);
                     if (p.positionCount < MAX_POSITIONS) notePosition(p, level, pos);
                     long n = p.seen.getAndIncrement();
-                    if (n < 16 || (n & 1023) == 0) noteOrigin(p, mutation);
+                    if (n < 16 || (n & 1023) == 0) noteOrigin(p, kind, be.getClass());
                 }
             }
 
@@ -321,7 +340,9 @@ public final class CrossDomainCensus {
                 if (ticking != null && ticking != f.thread && p != null) {
                     if (mutation) p.mutationsDuringTick.increment(); else p.lookupsDuringTick.increment();
                 }
-                if (mutation) {
+                if (mutation && p == null) {
+                    ownerWrite(w, f.thread);
+                } else if (mutation) {
                     long now = System.nanoTime();
                     Thread last = w.lastThread;
                     if (last != null && last != f.thread && now - w.lastNanos < NEAR_WINDOW_NANOS) {
@@ -341,6 +362,17 @@ public final class CrossDomainCensus {
             }
         }
 
+        /** A write by the owner context (incl. the BE's own setChanged): near-concurrent with a recent foreign write? */
+        private static void ownerWrite(Watch w, Thread t) {
+            long now = System.nanoTime();
+            Thread last = w.lastThread;
+            Pair q = w.lastPair;
+            if (last != null && last != t && q != null && now - w.lastNanos < NEAR_WINDOW_NANOS) q.nearConcurrent.increment();
+            w.lastThread = t;
+            w.lastNanos = now;
+            w.lastPair = null;
+        }
+
         private static void noteRegion(Pair p, int id) {
             if (id < 0 || id >= 64) return;
             long bit = 1L << id;
@@ -357,18 +389,21 @@ public final class CrossDomainCensus {
             }
         }
 
-        /** First frame outside Minecraft / Forge / NestWorld / the JDK: the mod code that made the call. */
-        private static void noteOrigin(Pair p, boolean mutation) {
+        /** First frame outside Minecraft / Forge / NestWorld / the JDK and outside the target block entity's own class
+         *  hierarchy (its setChanged / markDirty overrides): the mod code that made the call. */
+        private static void noteOrigin(Pair p, int kind, Class<?> targetClass) {
             String origin = WALKER.walk(st -> st
                     .filter(fr -> {
                         String c = fr.getClassName();
+                        Class<?> d = fr.getDeclaringClass();
+                        if (BlockEntity.class.isAssignableFrom(d) && d.isAssignableFrom(targetClass)) return false;
                         return !(c.startsWith("net.minecraft.") || c.startsWith("net.minecraftforge.") || c.startsWith("net.nestworld.")
                                 || c.startsWith("java.") || c.startsWith("jdk.") || c.startsWith("sun.") || c.startsWith("com.mojang.")
                                 || c.startsWith("it.unimi.") || c.startsWith("org.spongepowered."));
                     })
                     .map(fr -> fr.getClassName() + "#" + fr.getMethodName())
                     .findFirst().orElse("(vanilla/forge only)"));
-            String key = (mutation ? "W " : "R ") + origin;
+            String key = (kind == K_WRITE ? "W " : kind == K_LOOKUP ? "R " : "N ") + origin;
             long[] c = p.origins.get(key);
             if (c == null) {
                 if (p.origins.size() >= MAX_ORIGINS) return;
@@ -380,7 +415,7 @@ public final class CrossDomainCensus {
         static void reset() {
             PAIRS.clear();
             WATCH.clear();
-            lookupsSeen.reset(); mutationsSeen.reset(); crossLookups.reset(); crossMutations.reset();
+            lookupsSeen.reset(); mutationsSeen.reset(); neighborsSeen.reset(); crossNeighbors.reset(); crossLookups.reset(); crossMutations.reset();
             pairOverflow.reset(); hookErrors.reset();
             sinceNanos = System.nanoTime();
         }
@@ -396,7 +431,7 @@ public final class CrossDomainCensus {
 
         static List<Pair> sorted(boolean byOverlap) {
             List<Pair> l = new ArrayList<>(PAIRS.values());
-            Comparator<Pair> byMut = Comparator.comparingLong((Pair p) -> p.mutations.sum()).reversed()
+            Comparator<Pair> byMut = Comparator.comparingLong((Pair p) -> p.mutations.sum() + p.neighbors.sum()).reversed()
                     .thenComparing(Comparator.comparingLong((Pair p) -> p.lookups.sum()).reversed());
             l.sort(byOverlap ? Comparator.comparingLong(Pair::overlaps).reversed().thenComparing(byMut) : byMut);
             return l;
@@ -405,7 +440,8 @@ public final class CrossDomainCensus {
         static String header() {
             long secs = Math.max(1, (System.nanoTime() - sinceNanos) / 1_000_000_000L);
             return "cross-domain census: " + secs + " s; lookups seen " + lookupsSeen.sum() + " (cross " + crossLookups.sum()
-                    + "), setChanged seen " + mutationsSeen.sum() + " (cross " + crossMutations.sum() + "); pairs " + PAIRS.size()
+                    + "), setChanged seen " + mutationsSeen.sum() + " (cross " + crossMutations.sum() + "), neighbour notifies seen "
+                    + neighborsSeen.sum() + " (cross " + crossNeighbors.sum() + "); pairs " + PAIRS.size()
                     + " (overflow " + pairOverflow.sum() + "), watched " + WATCH.size() + "/" + WATCH_MAX + ", hook errors "
                     + hookErrors.sum() + (LOOKUPS ? "" : " [lookups OFF]");
         }
@@ -425,7 +461,8 @@ public final class CrossDomainCensus {
             PairKey k = p.key;
             StringBuilder sb = new StringBuilder();
             sb.append(k.caller()).append(" [").append(k.callerCtx()).append("] -> ").append(k.target()).append(" [")
-                    .append(k.targetCtx()).append("]: writes ").append(p.mutations.sum()).append(", lookups ").append(p.lookups.sum())
+                    .append(k.targetCtx()).append("]: writes ").append(p.mutations.sum()).append(", neighbour-notifies ").append(p.neighbors.sum())
+                    .append(", lookups ").append(p.lookups.sum())
                     .append("; overlap: write-during-owner-tick ").append(p.mutationsDuringTick.sum())
                     .append(", near-concurrent writes ").append(p.nearConcurrent.sum())
                     .append(", lookup-during-owner-tick ").append(p.lookupsDuringTick.sum());
@@ -501,11 +538,11 @@ public final class CrossDomainCensus {
                 sb.append("\n== top 20 by overlap\n");
                 List<String> ov = lines(20, true);
                 for (String s : ov.subList(1, ov.size())) sb.append(s).append('\n');
-                sb.append("\n== all pairs (tsv: callerCtx caller targetCtx target writes lookups writeDuringTick nearConcurrent lookupDuringTick positions)\n");
+                sb.append("\n== all pairs (tsv: callerCtx caller targetCtx target writes neighbourNotifies lookups writeDuringTick nearConcurrent lookupDuringTick positions)\n");
                 for (Pair p : sorted(false)) {
                     PairKey k = p.key;
                     sb.append(k.callerCtx()).append('\t').append(k.caller()).append('\t').append(k.targetCtx()).append('\t').append(k.target())
-                            .append('\t').append(p.mutations.sum()).append('\t').append(p.lookups.sum()).append('\t').append(p.mutationsDuringTick.sum())
+                            .append('\t').append(p.mutations.sum()).append('\t').append(p.neighbors.sum()).append('\t').append(p.lookups.sum()).append('\t').append(p.mutationsDuringTick.sum())
                             .append('\t').append(p.nearConcurrent.sum()).append('\t').append(p.lookupsDuringTick.sum()).append('\t').append(p.positionCount)
                             .append('\n');
                 }

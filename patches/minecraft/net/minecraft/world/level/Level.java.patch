@@ -425,7 +425,7 @@
        }
  
     }
-@@ -760,16 +_,16 @@
+@@ -760,16 +_,17 @@
     public abstract Scoreboard m_6188_();
  
     public void m_46717_(BlockPos p_46718_, Block p_46719_) {
@@ -439,6 +439,7 @@
 -               this.m_213960_(blockstate, blockpos, p_46719_, p_46718_, false);
 -            } else if (blockstate.m_60796_(this, blockpos)) {
 +            blockstate.onNeighborChange(this, blockpos, p_46718_);
++            if (net.nestworld.region.CrossDomainCensus.ENABLED && blockstate.m_155947_()) net.nestworld.region.CrossDomainCensus.neighborNotify(this, blockpos); // NestWorld CORE-CROSS-DOMAIN-CENSUS-001
 +            if (blockstate.m_60796_(this, blockpos)) {
                 blockpos = blockpos.m_121945_(direction);
                 blockstate = this.m_8055_(blockpos);
