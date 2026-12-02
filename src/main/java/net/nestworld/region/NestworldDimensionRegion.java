@@ -474,6 +474,11 @@ public final class NestworldDimensionRegion {
                 : interiorRegionFor(cx, cz);
     }
 
+    /** CORE-CROSS-DOMAIN-CENSUS-001: the grid region of chunk (cx,cz) (border band included), or null. Any thread. */
+    WorldRegion gridRegionFor(int cx, int cz) {
+        return grid.getRegionForChunk(cx, cz);
+    }
+
     /** Canonical BE execution-domain resolution for chunk (cx,cz) and block-entity type
      *  {@code typeId}: the region whose thread runs it, or null for main. Safe from any thread. */
     public WorldRegion resolveBlockEntityRegion(BlockPos pos, String typeId) {

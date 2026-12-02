@@ -773,6 +773,25 @@ public final class ExecutionDomains implements DomainBackend {
         return k == null ? null : k.adapter();
     }
 
+    /** CORE-CROSS-DOMAIN-CENSUS-001 (diagnostic, any thread): the execution domain that ticks the block entity at
+     *  {@code pos} — a serial domain's name, {@link #CENSUS_KEYED} for a keyed claim — or null (MAIN / region decides).
+     *  Reads the published claim snapshots only; never blocks, never changes anything. */
+    static String censusClaimOf(Level level, long pos) {
+        Snapshot snap = SNAP;
+        if (!snap.byLevel.isEmpty()) {
+            var m = snap.byLevel.get(level.dimension());
+            Claim c = m == null ? null : m.get(pos);
+            if (c != null) return c.domain.name;
+        }
+        if (KEYED_ENABLED && keyedClaims) {
+            KeyedDomainEngine ke = KEYED;
+            if (ke != null && ke.anyClaims() && ke.snapshot().get(level.dimension(), pos) != null) return CENSUS_KEYED;
+        }
+        return null;
+    }
+
+    static final String CENSUS_KEYED = "<keyed>";
+
     /** I3 (Level.getBlockEntity): a keyed job reaching a live block entity outside its own group is refused (null). */
     public static boolean keyedForeignBlockEntity(Level level, net.minecraft.core.BlockPos pos) {
         if (!KEYED_ENABLED || !keyedStarted) return false;               // unused: one branch, nothing else

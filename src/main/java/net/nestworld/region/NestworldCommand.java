@@ -801,6 +801,12 @@ public final class NestworldCommand {
                                 .executes(ctx -> connectionAdmissionBudget(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "n")))))
                 .then(Commands.literal("serialkpi").executes(ctx -> serialKpiReport(ctx.getSource())))
                 .then(Commands.literal("domains").executes(ctx -> domainsReport(ctx.getSource())))
+                .then(Commands.literal("crossdomain").executes(ctx -> crossDomainReport(ctx.getSource(), 10, false))
+                        .then(Commands.literal("top").then(Commands.argument("n", IntegerArgumentType.integer(1, 200))
+                                .executes(ctx -> crossDomainReport(ctx.getSource(), IntegerArgumentType.getInteger(ctx, "n"), false))))
+                        .then(Commands.literal("overlaps").executes(ctx -> crossDomainReport(ctx.getSource(), 20, true)))
+                        .then(Commands.literal("reset").executes(ctx -> { CrossDomainCensus.reset();
+                            ctx.getSource().sendSuccess(() -> Component.literal("cross-domain census reset"), true); return 1; })))
                 .then(Commands.literal("cpuplanner").executes(ctx -> cpuPlannerReport(ctx.getSource()))
                         .then(Commands.literal("recommend").executes(ctx -> cpuPlannerRecommend(ctx.getSource())))
                         .then(Commands.literal("apply").executes(ctx -> cpuPlannerApply(ctx.getSource()))))
@@ -3150,6 +3156,14 @@ public final class NestworldCommand {
     }
 
     /** ExecutionDomains telemetry: serial domains, keyed domains (CORE-KEYED-DOMAINS-001), MAIN calls, world ops. */
+    /** CORE-CROSS-DOMAIN-CENSUS-001: top pairs (docs/contracts/CrossDomainCensus.md). */
+    private static int crossDomainReport(CommandSourceStack src, int n, boolean byOverlap) {
+        for (String line : CrossDomainCensus.report(n, byOverlap)) {
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return 1;
+    }
+
     private static int domainsReport(CommandSourceStack src) {
         for (String line : net.nestworld.region.ExecutionDomains.status().split("\n")) {
             src.sendSuccess(() -> Component.literal(line), false);

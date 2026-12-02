@@ -187,6 +187,8 @@ public class NestworldRegionSystem {
                 event.getServer(), new net.nestworld.region.NestworldInventorySetBackend(event.getServer()));
         // CORE-GRID-DOMAIN-001 (docs/contracts/ExecutionDomainPrimitive.md): dedicated execution domains for addons.
         net.nestworld.region.ExecutionDomains.install(event.getServer());
+        // CORE-CROSS-DOMAIN-CENSUS-001 (docs/contracts/CrossDomainCensus.md): diagnostic, no-op unless -Dnestworld.crossDomainCensus=true.
+        CrossDomainCensus.install(event.getServer());
         // Start the always-on profiler (no-op unless AUTO_SPARK + spark present).
         SparkBridge.autoStart(event.getServer());
         // CPU Capacity Planner (2026-08-30, Phase 1) -- full parameter inventory + demand model +
@@ -231,6 +233,7 @@ public class NestworldRegionSystem {
         net.nestworld.modapi.inventory.PlayerIncarnationRegistry.resetAll();
         net.nestworld.modapi.inventory.InventorySlotVersionTracker.resetAll();
         // CORE-GRID-DOMAIN-001: drain and stop execution domains before anything else tears down.
+        CrossDomainCensus.onStopping();   // CORE-CROSS-DOMAIN-CENSUS-001: final report file (no-op when off)
         net.nestworld.region.ExecutionDomains.uninstall(event.getServer());
         // MODULE-1: drive every RUNNING module through QUIESCING -> DISABLED (or FAILED) before
         // Core itself tears down -- this is the one QUIESCING precedent Core's own shutdown
