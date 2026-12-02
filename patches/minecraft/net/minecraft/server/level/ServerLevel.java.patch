@@ -238,7 +238,7 @@
 +      nestworldLastSubphaseNanos[4] = nestworldTs5 - nestworldTs4;
 +      if (++nestworldSubphaseTicks >= NESTWORLD_SUBPHASE_LOG_INTERVAL) {
 +         if (NESTWORLD_SUBPHASE_LOG) {
-+            org.slf4j.LoggerFactory.getLogger("NestWorld/VanillaSubphase").info(
++            net.nestworld.region.DiagReporter.log("NestWorld/VanillaSubphase", org.apache.logging.log4j.Level.INFO, // CORE-LOG-HOTPATH-001
 +                  "vanilla sub-phases avg ms over {} ticks: preChunkSource={} chunkSource={} blockEvents={} entitiesAndBE={} entityMgmt={}",
 +                  nestworldSubphaseTicks,
 +                  String.format("%.2f", nestworldSubphaseNanos[0] / 1e6 / nestworldSubphaseTicks),

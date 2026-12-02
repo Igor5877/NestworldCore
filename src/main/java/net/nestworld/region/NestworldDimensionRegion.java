@@ -1379,7 +1379,8 @@ public final class NestworldDimensionRegion {
         }
         if (++timedTicks >= TIMING_LOG_INTERVAL) {
             if (TIMING_LOG) {
-                LOGGER.info("[{}] Tick phases avg ms over {} ticks: vanilla={} signals={} entityXfer={} regionPool={} ghostZones={} splitMerge={}"
+                DiagReporter.log(LOGGER, org.apache.logging.log4j.Level.INFO,   // CORE-LOG-HOTPATH-001: off the Server thread
+                        "[{}] Tick phases avg ms over {} ticks: vanilla={} signals={} entityXfer={} regionPool={} ghostZones={} splitMerge={}"
                                 + " playerTick={} pinnedEntities={} predictiveGen={}",
                         key.location(), timedTicks,
                         String.format("%.2f", phaseNanos[0] / 1e6 / timedTicks),

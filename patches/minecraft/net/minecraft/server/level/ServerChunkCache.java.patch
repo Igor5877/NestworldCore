@@ -517,7 +517,7 @@
 +         nestworldCsSubphaseNanos[2] += nestworldCsT3 - nestworldCsT2; // chunkMap.tick() (unload queue) + clearCache
 +         if (++nestworldCsSubphaseTicks >= NESTWORLD_CS_SUBPHASE_LOG_INTERVAL) {
 +            if (NESTWORLD_CS_SUBPHASE_LOG) {
-+               org.slf4j.LoggerFactory.getLogger("NestWorld/ChunkSourceSubphase").info(
++               net.nestworld.region.DiagReporter.log("NestWorld/ChunkSourceSubphase", org.apache.logging.log4j.Level.INFO, // CORE-LOG-HOTPATH-001
 +                     "chunkSource sub-phases avg ms over {} ticks: distanceManager={} tickChunks={} unload={}",
 +                     nestworldCsSubphaseTicks,
 +                     String.format("%.2f", nestworldCsSubphaseNanos[0] / 1e6 / nestworldCsSubphaseTicks),
