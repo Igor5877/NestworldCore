@@ -23,7 +23,12 @@ public final class InspectorTests {
     /** frame("hello", schema 1, {protocol:1}) — the same hex is asserted by the client mod's WireTest. */
     static final String GOLDEN_HELLO = "0100000568656c6c6f000000010a000003000870726f746f636f6c0000000100";
 
+    /** Standalone run only: the vanilla negative control builds a CrashReport (SystemReport may run lshw for seconds),
+     *  which must never happen on a running server's MAIN thread. */
+    static boolean standalone;
+
     public static void main(String[] args) {
+        standalone = true;
         List<String> out = runAll();
         out.forEach(System.out::println);
         if (!out.get(out.size() - 1).endsWith("PASS")) System.exit(1);
@@ -117,11 +122,31 @@ public final class InspectorTests {
                 rejected++;
             }
         }
+        // negative control for the strict reader: vanilla NbtIo.read on the same kind of input builds a CrashReport
+        // (ReportedException) instead of an IOException — the reason InspectorNbt exists
+        Boolean vanillaReports = null;
+        if (standalone) try {
+            byte[] body = java.util.Arrays.copyOfRange(good, 2 + 2 + 3 + 4, good.length - 2);   // compound cut short
+            net.minecraft.nbt.NbtIo.read(new java.io.DataInputStream(new java.io.ByteArrayInputStream(body)),
+                    new net.minecraft.nbt.NbtAccounter(1 << 16));
+            vanillaReports = false;
+        } catch (IOException e) {
+            vanillaReports = false;   // a plain IOException would make the strict reader unnecessary
+        } catch (Throwable e) {
+            vanillaReports = true;    // CrashReport path: ReportedException on a server; "Game version not set" standalone
+        }
         boolean longType = false;
         try { InspectorWire.encode("x".repeat(33), 1, b, 1024); } catch (IOException e) { longType = true; }
+        long t0 = System.nanoTime();
         boolean ok = rejected + accepted == 2000 && rejected > 1000 && longType;
+        // huge declared lengths must not allocate: int[] of 2^30 in a tiny frame
+        byte[] evil = HexFormat.of().parseHex("01000003676574000000010a00000b000178400000000000");
+        boolean noAlloc = false;
+        try { InspectorWire.decode(evil, InspectorProtocol.MAX_C2S_NBT); } catch (IOException e) { noAlloc = e.getMessage().contains("larger"); }
+        ok &= noAlloc;
         return (ok ? "PASS " : "FAIL ") + "rejected=" + rejected + " acceptedValidLooking=" + accepted
-                + " (no other exception type escaped) longTypeRejected=" + longType;
+                + " (no other exception type escaped) longTypeRejected=" + longType + " hugeArrayRefused=" + noAlloc
+                + " negativeControl(vanilla NbtIo goes through CrashReport, not IOException)=" + (vanillaReports == null ? "skipped in-server" : vanillaReports);
     }
 
     static String negotiation() {

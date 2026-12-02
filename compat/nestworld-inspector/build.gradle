@@ -15,8 +15,13 @@ minecraft {
     runs {
         // headless check only (xvfb); never used for a release jar
         client {
-            workingDirectory project.file('run')
+            workingDirectory project.findProperty('nwRunDir') ?: project.file('run')
             property 'forge.logging.console.level', 'info'
+            if (project.hasProperty('nwAutotest')) property 'nestworld.inspector.autotest', project.property('nwAutotest')
+            if (project.hasProperty('nwAutotestPin')) property 'nestworld.inspector.autotest.pin', project.property('nwAutotestPin')
+            args '--username', project.findProperty('nwUser') ?: 'Dev'
+            if (project.hasProperty('nwServer')) args '--quickPlayMultiplayer', project.property('nwServer')
+            jvmArgs '-Xmx2G'
             mods { nestworld_inspector { source sourceSets.main } }
         }
     }

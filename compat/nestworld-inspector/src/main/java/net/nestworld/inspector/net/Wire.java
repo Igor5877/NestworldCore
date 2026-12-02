@@ -9,7 +9,6 @@ import java.io.InputStream;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 
 /**
@@ -65,7 +64,8 @@ public final class Wire {
         int schema = d.readInt();
         InputStream bodyIn = (flags & FLAG_GZIP) != 0 ? new GZIPInputStream(d, 8192) : d;
         try {
-            return new Frame(type, schema, NbtIo.read(new DataInputStream(bodyIn), new NbtAccounter(nbtLimit)));
+            // not NbtIo.read: its error path builds a CrashReport (SystemReport runs lshw) — seconds per bad frame
+            return new Frame(type, schema, SafeNbt.read(new DataInputStream(bodyIn), nbtLimit));
         } catch (RuntimeException e) {
             throw new IOException("bad body: " + e.getMessage(), e);
         }

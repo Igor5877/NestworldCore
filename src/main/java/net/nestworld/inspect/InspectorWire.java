@@ -9,7 +9,6 @@ import java.io.InputStream;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 
 /**
@@ -81,8 +80,9 @@ public final class InspectorWire {
         InputStream bodyIn = (flags & FLAG_GZIP) != 0 ? new GZIPInputStream(d, 8192) : d;
         CompoundTag body;
         try {
-            body = NbtIo.read(new DataInputStream(bodyIn), new NbtAccounter(nbtLimit));
-        } catch (RuntimeException e) {   // NbtAccounter throws RuntimeException("Tried to read NBT tag that was too big")
+            // never NbtIo.read for untrusted bytes: its error path builds a CrashReport (SystemReport runs lshw)
+            body = InspectorNbt.read(new DataInputStream(bodyIn), nbtLimit);
+        } catch (RuntimeException e) {
             throw new IOException("bad body: " + e.getMessage(), e);
         }
         return new Frame(type, schema, body);

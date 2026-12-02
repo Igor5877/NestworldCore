@@ -69,8 +69,10 @@ public final class ClientInspector {
         modBus.addListener((RegisterGuiOverlaysEvent e) -> e.registerAboveAll("nwinspect_hud", ClientInspector::renderHud));
         MinecraftForge.EVENT_BUS.addListener(ClientInspector::onClientTick);
         MinecraftForge.EVENT_BUS.addListener(ClientInspector::onRender);
+        // singleplayer / LAN host: the integrated server shares this JVM's channel registry (it would look "present"
+        // although no Core answers), so it is treated as a server without the inspector
         MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingIn e) ->
-                MODEL.onJoin(ClientChannel.serverHasChannel(), System.currentTimeMillis()));
+                MODEL.onJoin(!Minecraft.getInstance().isLocalServer() && ClientChannel.serverHasChannel(), System.currentTimeMillis()));
         MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> MODEL.onLeave());
         AutoTest.init();
     }
