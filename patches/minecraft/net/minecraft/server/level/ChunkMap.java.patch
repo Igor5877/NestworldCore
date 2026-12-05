@@ -1522,10 +1522,12 @@
  
        public TrackedEntity(Entity p_140478_, int p_140479_, int p_140480_, boolean p_140481_) {
           this.f_140471_ = new ServerEntity(ChunkMap.this.f_140133_, p_140478_, p_140480_, p_140481_, this::m_140489_);
-@@ -1343,8 +_,18 @@
+@@ -1343,8 +_,24 @@
        }
  
        public void m_140489_(Packet<?> p_140490_) {
+-         for(ServerPlayerConnection serverplayerconnection : this.f_140475_) {
+-            serverplayerconnection.m_9829_(p_140490_);
 +         // NestWorld: 2026-08-28 Entity Tracking Fan-out Attribution ТЗ (see project memory
 +         // entity-tracking-offload-next-milestone-2026-08-28.md) -- classifies each broadcast
 +         // fan-out by entity category, packet type, reason, source region, and (sampled)
@@ -1533,12 +1535,17 @@
 +         // the overhead-budget discipline (cheap fixed-key counters, sampling for the O(fanout)
 +         // per-recipient axes). One call per broadcast() call, not per individual packet-send.
 +         net.nestworld.region.TrackingMetrics.recordBroadcast(this.f_140472_, p_140490_, this.f_140475_);
-          for(ServerPlayerConnection serverplayerconnection : this.f_140475_) {
--            serverplayerconnection.m_9829_(p_140490_);
-+            // NestWorld: 2026-08-28 Outbound Tracking Optimization -- routes through the
-+            // per-recipient batch queue (feature-flagged, OFF by default) instead of sending
-+            // immediately; see OutboundBatchQueue's javadoc.
-+            net.nestworld.region.OutboundBatchQueue.route(serverplayerconnection, p_140490_);
++         // NestWorld: 2026-08-28 Outbound Tracking Optimization + CORE-TRACKER-MIXIN-COMPAT-001 -- the loop keeps
++         // the vanilla call site (ServerPlayerConnection.send) so third-party mixins on it apply and run; while this
++         // thread is inside the loop, ServerGamePacketListenerImpl.send queues the packet into the per-recipient
++         // batch (OutboundBatchQueue.batchIfBroadcasting) instead of sending it now.
++         net.nestworld.region.OutboundBatchQueue.beginBroadcast();
++         try {
++            for(ServerPlayerConnection serverplayerconnection : this.f_140475_) {
++               serverplayerconnection.m_9829_(p_140490_);
++            }
++         } finally {
++            net.nestworld.region.OutboundBatchQueue.endBroadcast();
           }
  
        }

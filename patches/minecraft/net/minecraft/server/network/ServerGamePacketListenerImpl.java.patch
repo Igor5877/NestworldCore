@@ -178,6 +178,16 @@
           if (interactionresult.m_19080_()) {
              this.f_9743_.m_21011_(interactionhand, true);
           }
+@@ -1145,6 +_,9 @@
+    }
+ 
+    public void m_243119_(Packet<?> p_243227_, @Nullable PacketSendListener p_243273_) {
++      // NestWorld CORE-TRACKER-MIXIN-COMPAT-001: tracker broadcasts are batched here (below the vanilla call site in
++      // ChunkMap$TrackedEntity.broadcast and below any mixin at this method's HEAD), see OutboundBatchQueue.
++      if (net.nestworld.region.OutboundBatchQueue.batchIfBroadcasting(this, p_243227_, p_243273_)) return;
+       try {
+          this.f_9742_.m_243124_(p_243227_, p_243273_);
+       } catch (Throwable throwable) {
 @@ -1161,7 +_,9 @@
        PacketUtils.m_131359_(p_9909_, this, this.f_9743_.m_284548_());
        if (p_9909_.m_134498_() >= 0 && p_9909_.m_134498_() < Inventory.m_36059_()) {

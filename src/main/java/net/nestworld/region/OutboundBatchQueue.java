@@ -60,7 +60,37 @@ public final class OutboundBatchQueue {
     private static volatile long flushTimeMaxNanos = 0L;
     private static volatile int maxObservedBatchSize = 0;
 
-    /** Called from {@code ChunkMap$TrackedEntity.broadcast()}'s per-recipient loop. */
+    // CORE-TRACKER-MIXIN-COMPAT-001: TrackedEntity.broadcast() keeps the vanilla call site
+    // (ServerPlayerConnection.send) so third-party mixins that redirect or wrap it apply and RUN; the batching
+    // decision is taken below it, in ServerGamePacketListenerImpl.send(Packet, PacketSendListener), while this
+    // thread is inside a tracker broadcast. A redirect that wraps the packet (e.g. a cross-dimension envelope) is
+    // therefore batched in its wrapped form. Depth counter per thread: broadcasts nest only through mod code.
+    private static final ThreadLocal<int[]> BROADCAST_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
+
+    /** ChunkMap$TrackedEntity.broadcast(): before the per-recipient loop. */
+    public static void beginBroadcast() {
+        BROADCAST_DEPTH.get()[0]++;
+    }
+
+    /** ChunkMap$TrackedEntity.broadcast(): after the loop (finally). */
+    public static void endBroadcast() {
+        int[] d = BROADCAST_DEPTH.get();
+        if (d[0] > 0) d[0]--;
+    }
+
+    /**
+     * ServerGamePacketListenerImpl.send(Packet, PacketSendListener), after any mixin at its HEAD: true = the packet
+     * was queued for this tick's flush and must not be sent now. Only inside a tracker broadcast on this thread,
+     * only without a send listener (a caller that wants the completion callback gets the vanilla path).
+     */
+    public static boolean batchIfBroadcasting(ServerGamePacketListenerImpl impl, Packet<?> packet,
+                                              net.minecraft.network.PacketSendListener listener) {
+        if (!ENABLED || listener != null || BROADCAST_DEPTH.get()[0] == 0) return false;
+        impl.nestworldOutboundBatch.add(packet);
+        return true;
+    }
+
+    /** Direct routing for Core call sites that are not vanilla call sites (pairing queues). */
     public static void route(ServerPlayerConnection conn, Packet<?> packet) {
         if (!ENABLED || !(conn instanceof ServerGamePacketListenerImpl impl)) {
             conn.send(packet);
