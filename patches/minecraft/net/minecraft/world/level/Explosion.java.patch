@@ -270,7 +270,7 @@
     }
  
     public void m_46075_(boolean p_46076_) {
-@@ -234,53 +_,124 @@
+@@ -234,18 +_,61 @@
           }
        }
  
@@ -320,38 +320,34 @@
 -         Util.m_214673_(this.f_46020_, this.f_46012_.f_46441_);
 -
 -         for(BlockPos blockpos : this.f_46020_) {
--            BlockState blockstate = this.f_46012_.m_8055_(blockpos);
--            Block block = blockstate.m_60734_();
--            if (!blockstate.m_60795_()) {
--               BlockPos blockpos1 = blockpos.m_7949_();
--               this.f_46012_.m_46473_().m_6180_("explosion_blocks");
++         // NestWorld CORE-EXPLOSION-MIXIN-COMPAT-001: the destroy-and-loot loop for this thread's own positions stays
++         // INLINE in finalizeExplosion, as in vanilla. Third-party mixins target calls inside this method (e.g. Malum's
++         // @ModifyArg on BlockState.getDrops); when the loop lived only in nestworldDestroyBlocks they failed with
++         // "Critical injection failure" and the server did not start. Same statements as nestworldDestroyBlocks, which
++         // remains for foreign-region batches replayed later (mixins into this method do not apply to those).
++         ObjectArrayList<Pair<ItemStack, BlockPos>> objectarraylist = new ObjectArrayList<>();
++         for(BlockPos blockpos : nestworldLocalBlow) {
+             BlockState blockstate = this.f_46012_.m_8055_(blockpos);
+             Block block = blockstate.m_60734_();
+             if (!blockstate.m_60795_()) {
+                BlockPos blockpos1 = blockpos.m_7949_();
+                this.f_46012_.m_46473_().m_6180_("explosion_blocks");
 -               if (block.m_6903_(this)) {
--                  Level $$9 = this.f_46012_;
--                  if ($$9 instanceof ServerLevel) {
--                     ServerLevel serverlevel = (ServerLevel)$$9;
--                     BlockEntity blockentity = blockstate.m_155947_() ? this.f_46012_.m_7702_(blockpos) : null;
--                     LootParams.Builder lootparams$builder = (new LootParams.Builder(serverlevel)).m_287286_(LootContextParams.f_81460_, Vec3.m_82512_(blockpos)).m_287286_(LootContextParams.f_81463_, ItemStack.f_41583_).m_287289_(LootContextParams.f_81462_, blockentity).m_287289_(LootContextParams.f_81455_, this.f_46016_);
--                     if (this.f_46010_ == Explosion.BlockInteraction.DESTROY_WITH_DECAY) {
--                        lootparams$builder.m_287286_(LootContextParams.f_81464_, this.f_46017_);
--                     }
--
--                     blockstate.m_222967_(serverlevel, blockpos, ItemStack.f_41583_, flag1);
--                     blockstate.m_287290_(lootparams$builder).forEach((p_46074_) -> {
--                        m_46067_(objectarraylist, p_46074_, blockpos1);
--                     });
--                  }
--               }
--
++               if (blockstate.canDropFromExplosion(this.f_46012_, blockpos, this)) {
+                   Level $$9 = this.f_46012_;
+                   if ($$9 instanceof ServerLevel) {
+                      ServerLevel serverlevel = (ServerLevel)$$9;
+@@ -262,8 +_,7 @@
+                   }
+                }
+ 
 -               this.f_46012_.m_7731_(blockpos, Blocks.f_50016_.m_49966_(), 3);
 -               block.m_7592_(this.f_46012_, blockpos, this);
--               this.f_46012_.m_46473_().m_7238_();
--            }
--         }
--
--         for(Pair<ItemStack, BlockPos> pair : objectarraylist) {
--            Block.m_49840_(this.f_46012_, pair.getSecond(), pair.getFirst());
--         }
-+         nestworldDestroyBlocks(nestworldLocalBlow, flag1);
++               blockstate.onBlockExploded(this.f_46012_, blockpos, this);
+                this.f_46012_.m_46473_().m_7238_();
+             }
+          }
+@@ -274,13 +_,77 @@
        }
  
        if (this.f_46009_) {
@@ -363,11 +359,10 @@
 +
 +   }
 +
-+   // NestWorld: Stage 3 -- the destroy-and-loot loop body, extracted so it can run over
-+   // either the full toBlow (main-thread/unsharded case, unchanged behaviour) or just a
-+   // region's own local subset (region-thread case) or a foreign batch replayed later on
-+   // main (see NestworldExplosionBatch/nestworldApplyBatch below). Logic is byte-for-byte
-+   // the original loop body, only the iterated list changed.
++   // NestWorld: Stage 3 -- the destroy-and-loot loop body for a FOREIGN batch replayed later on the
++   // owner's thread (see NestworldExplosionBatch/nestworldApplyBatch below). The loop for the detonating
++   // thread's own positions is inline in finalizeExplosion (CORE-EXPLOSION-MIXIN-COMPAT-001); keep the
++   // two bodies identical.
 +   private void nestworldDestroyBlocks(java.util.List<BlockPos> p_positions, boolean p_flag1) {
 +      ObjectArrayList<Pair<ItemStack, BlockPos>> objectarraylist = new ObjectArrayList<>();
 +      for(BlockPos blockpos : p_positions) {
