@@ -63,6 +63,7 @@ ICraftingProvider	com/extendedae_plus/content/matrix/supermatrix/SuperAssemblerM
 ICraftingProvider	com/extendedae_plus/content/matrix/supermatrix/SuperAssemblerMatrixFrameBlockEntity	extendedae_plus	1.6.3	d8634db4ca56fe725799084b3c2c67b17874db50377ea497670379221d374764	BYTECODE-SCREEN-1
 ICraftingProvider	com/extendedae_plus/content/matrix/supermatrix/SuperAssemblerMatrixWallBlockEntity	extendedae_plus	1.6.3	d8634db4ca56fe725799084b3c2c67b17874db50377ea497670379221d374764	BYTECODE-SCREEN-1
 ICraftingProvider	com/glodblock/github/extendedae/common/tileentities/matrix/TileAssemblerMatrixPattern	expatternprovider	1.20-1.4.21-forge	30fc8abe66d4b96919f0fd7b33badd0bb2013b31e2ee57f6aeaa63ffae37df4b	BYTECODE-SCREEN-1
+ICraftingProvider	com/glodblock/github/extendedae/common/tileentities/matrix/TileAssemblerMatrixPattern	expatternprovider	1.20-1.4.22-forge	3689f700b9a438cc6c690ba1addc61bc00f60000b30947d0cd7a18de439a7137	BYTECODE-SCREEN-1
 ICraftingProvider	gripe/_90/appliede/part/EMCModulePart	appliede	0.14.3-fix	36d6b413513b49c579ce31bb89b7515a2190ffa0902327e0915f326139ec1a2d	BYTECODE-SCREEN-1
 ICraftingProvider	io/github/langqi99/aeallpattern/ae/VirtualCraftingProvider	aeallpattern	0.2.6-beta.1	250fb541f635e242d234d8a5ffa433c24b50e3467306d619b2976368df38e873	BYTECODE-SCREEN-1
 ICraftingProvider	io/github/langqi99/aeallpattern/gametest/CoreGameTests$3	aeallpattern	0.2.6-beta.1	250fb541f635e242d234d8a5ffa433c24b50e3467306d619b2976368df38e873	BYTECODE-SCREEN-1 (gametest-only anonymous provider)
@@ -80,10 +81,15 @@ IGridServiceProvider	stone/mae2/me/service/MultiP2PService	mae2	2.1.0	b931dcaa01
 IStorageProvider	cn/dancingsnow/neoecoae/blocks/entity/storage/ECODriveBlockEntity	neoecoae	20.4.2	e6ba909b2bf4ccce2ab055a7293d487b8df1ae8239220181e0f9d4bf0cf95571	BYTECODE-SCREEN-1
 IStorageProvider	cn/dancingsnow/neoecoae/blocks/entity/storage/ECOStorageSystemBlockEntity	neoecoae	20.4.2	e6ba909b2bf4ccce2ab055a7293d487b8df1ae8239220181e0f9d4bf0cf95571	BYTECODE-SCREEN-1
 IStorageProvider	com/glodblock/github/extendedae/common/parts/PartModStorageBus	expatternprovider	1.20-1.4.21-forge	30fc8abe66d4b96919f0fd7b33badd0bb2013b31e2ee57f6aeaa63ffae37df4b	BYTECODE-SCREEN-1
+IStorageProvider	com/glodblock/github/extendedae/common/parts/PartModStorageBus	expatternprovider	1.20-1.4.22-forge	3689f700b9a438cc6c690ba1addc61bc00f60000b30947d0cd7a18de439a7137	BYTECODE-SCREEN-1
 IStorageProvider	com/glodblock/github/extendedae/common/parts/PartPreciseStorageBus	expatternprovider	1.20-1.4.21-forge	30fc8abe66d4b96919f0fd7b33badd0bb2013b31e2ee57f6aeaa63ffae37df4b	BYTECODE-SCREEN-1
+IStorageProvider	com/glodblock/github/extendedae/common/parts/PartPreciseStorageBus	expatternprovider	1.20-1.4.22-forge	3689f700b9a438cc6c690ba1addc61bc00f60000b30947d0cd7a18de439a7137	BYTECODE-SCREEN-1
 IStorageProvider	com/glodblock/github/extendedae/common/parts/PartTagStorageBus	expatternprovider	1.20-1.4.21-forge	30fc8abe66d4b96919f0fd7b33badd0bb2013b31e2ee57f6aeaa63ffae37df4b	BYTECODE-SCREEN-1
+IStorageProvider	com/glodblock/github/extendedae/common/parts/PartTagStorageBus	expatternprovider	1.20-1.4.22-forge	3689f700b9a438cc6c690ba1addc61bc00f60000b30947d0cd7a18de439a7137	BYTECODE-SCREEN-1
 IStorageProvider	com/glodblock/github/extendedae/common/parts/base/PartSpecialStorageBus	expatternprovider	1.20-1.4.21-forge	30fc8abe66d4b96919f0fd7b33badd0bb2013b31e2ee57f6aeaa63ffae37df4b	BYTECODE-SCREEN-1
+IStorageProvider	com/glodblock/github/extendedae/common/parts/base/PartSpecialStorageBus	expatternprovider	1.20-1.4.22-forge	3689f700b9a438cc6c690ba1addc61bc00f60000b30947d0cd7a18de439a7137	BYTECODE-SCREEN-1
 IStorageProvider	com/glodblock/github/extendedae/common/tileentities/TileExDrive	expatternprovider	1.20-1.4.21-forge	30fc8abe66d4b96919f0fd7b33badd0bb2013b31e2ee57f6aeaa63ffae37df4b	BYTECODE-SCREEN-1
+IStorageProvider	com/glodblock/github/extendedae/common/tileentities/TileExDrive	expatternprovider	1.20-1.4.22-forge	3689f700b9a438cc6c690ba1addc61bc00f60000b30947d0cd7a18de439a7137	BYTECODE-SCREEN-1
 IStorageProvider	gripe/_90/appliede/part/EMCModulePart	appliede	0.14.3-fix	36d6b413513b49c579ce31bb89b7515a2190ffa0902327e0915f326139ec1a2d	BYTECODE-SCREEN-1
 IStorageProvider	net/oktawia/crazyae2addons/mobstorage/MobFormationPlane	crazyae2addons	2.6.2	6a0e023beefd183fc5995b3e65b1a3392b846d8a7ff3f56c17c9092201025e22	BYTECODE-SCREEN-1
 IStorageProvider	net/oktawia/crazyae2addons/parts/NBTStorageBusPart	crazyae2addons	2.6.2	6a0e023beefd183fc5995b3e65b1a3392b846d8a7ff3f56c17c9092201025e22	BYTECODE-SCREEN-1

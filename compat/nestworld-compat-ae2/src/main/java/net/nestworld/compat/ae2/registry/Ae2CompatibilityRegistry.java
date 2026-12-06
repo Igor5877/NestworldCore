@@ -95,6 +95,25 @@ public final class Ae2CompatibilityRegistry {
                     "appeng/server/testplots/CraftingTerminalTestPlots",
                     "appeng/server/testplots/TestPlots"),
             "equivalent release: AE2-RELEASE-EQUIV-001 (5 changed + 2 added classes, none a mixin target)");
+    /** AE2 15.4.12 = 15.4.11 + 4 classes (AEItemKey.getReadOnlyStack copies the tag instead of sharing the interned one;
+     *  IBlockTool/BlockToolDispenseItemBehavior method naming). Class-by-class jar diff against 15.4.11 on 2026-12-06:
+     *  no other class differs, none of the four is a mixin target or an audited manifest class. */
+    public static final Descriptor AE2_15412 = d("ae2", "15.4.12",
+            "b9c5928893a20d3feb0b4393e2c23d756a16d9abee24d9c14c98e6096d53844d", Tier.GRID_INTERNAL,
+            MachinePolicy.MAIN_ONLY, CallbackPolicy.AUDITED, StoragePolicy.MAIN_ONLY, TopologyPolicy.KERNEL_GUARDED,
+            SupportStatus.ENGINEERING_VERIFIED, Set.of(
+                    "appeng/client/render/overlay/OverlayManager",
+                    "appeng/core/localization/Tooltips",
+                    "appeng/core/sync/packets/FillCraftingGridFromRecipePacket",
+                    "appeng/core/sync/packets/FillCraftingGridFromRecipePacket$DisplacedItem",
+                    "appeng/me/cluster/implementations/CraftingCPUCalculator",
+                    "appeng/server/testplots/CraftingTerminalTestPlots",
+                    "appeng/server/testplots/TestPlots",
+                    "appeng/api/stacks/AEItemKey",
+                    "appeng/api/stacks/AEItemKey$InternedTag",
+                    "appeng/hooks/BlockToolDispenseItemBehavior",
+                    "appeng/hooks/IBlockTool"),
+            "equivalent release: jar diff 15.4.11 -> 15.4.12 (4 changed classes, none a mixin target), 2026-12-06");
 
     public static final Descriptor EXTENDEDAE_1415 = addon("expatternprovider", "1.20-1.4.15-forge",
             "999281e5e12efc7b2b947a05c698a35b315502a07a99be9e6ad3f9499821b29f", Tier.CUSTOM_MACHINES, SupportStatus.PARTIAL,
@@ -102,6 +121,11 @@ public final class Ae2CompatibilityRegistry {
     public static final Descriptor EXTENDEDAE_1421 = addon("expatternprovider", "1.20-1.4.21-forge",
             "30fc8abe66d4b96919f0fd7b33badd0bb2013b31e2ee57f6aeaa63ffae37df4b", Tier.CUSTOM_MACHINES, SupportStatus.PARTIAL,
             "ALLOWLIST-002, manifest screen");
+    /** ExtendedAE 1.4.22 = 1.4.21 + 6 classes (wireless connector/hub blocks, connect tool, WirelessHelpers,
+     *  CraftingMatrixThread): jar diff 2026-12-06, none of them a manifest or power-allowlist class. */
+    public static final Descriptor EXTENDEDAE_1422 = addon("expatternprovider", "1.20-1.4.22-forge",
+            "3689f700b9a438cc6c690ba1addc61bc00f60000b30947d0cd7a18de439a7137", Tier.CUSTOM_MACHINES, SupportStatus.PARTIAL,
+            "jar diff 1.4.21 -> 1.4.22 (6 changed classes, none audited), 2026-12-06");
     public static final Descriptor ADVANCEDAE_135 = addon("advanced_ae", "1.3.5-1.20.1",
             "a580ee70f20c6465f3d7d68fa99fba91f6885efe1dc9df70b5af951ed64c211c", Tier.GRID_INTERNAL, SupportStatus.PARTIAL,
             "ALLOWLIST-001");
@@ -176,7 +200,7 @@ public final class Ae2CompatibilityRegistry {
             power(c, AE2);
         }
         for (String c : new String[]{"TileCaner", "TileCircuitCutter", "TileExCharger", "TileExInscriber"}) {
-            power("com/glodblock/github/extendedae/common/tileentities/" + c, EXTENDEDAE_1415, EXTENDEDAE_1421);
+            power("com/glodblock/github/extendedae/common/tileentities/" + c, EXTENDEDAE_1415, EXTENDEDAE_1421, EXTENDEDAE_1422);
         }
         for (String c : new String[]{"QuantumCrafterEntity", "ReactionChamberEntity"}) {
             power("net/pedroksl/advanced_ae/common/entities/" + c, ADVANCEDAE_135, ADVANCEDAE_136);

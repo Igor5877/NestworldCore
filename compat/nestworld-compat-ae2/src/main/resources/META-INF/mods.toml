@@ -7,7 +7,7 @@ modId="nestworld_compat_ae2"
 version="${addon_version}"
 displayName="NestWorld compat: AE2 energy domain"
 displayTest="IGNORE_SERVER_VERSION"
-description='''Region-parallel concurrency domain for AE2 15.4.10–15.4.11 energy and tick state on NestWorld. Fail-closed: inactive unless the audited mod set is present.'''
+description='''Region-parallel concurrency domain for AE2 15.4.10–15.4.12 energy and tick state on NestWorld. Fail-closed: inactive unless the audited mod set is present.'''
 
 [[dependencies.nestworld_compat_ae2]]
     modId="forge"
@@ -19,6 +19,6 @@ description='''Region-parallel concurrency domain for AE2 15.4.10–15.4.11 ener
 [[dependencies.nestworld_compat_ae2]]
     modId="ae2"
     mandatory=true
-    versionRange="[15.4.10,15.4.11]"
+    versionRange="[15.4.10,15.4.12]"
     ordering="AFTER"
     side="BOTH"

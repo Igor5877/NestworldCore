@@ -339,7 +339,7 @@ public final class ListMemo {
             try {
                 String ae2 = ModList.get().getModContainerById("ae2").map(x -> x.getModInfo().getVersion().toString()).orElse("absent");
                 String ae = ModList.get().getModContainerById("appliedenhancements").map(x -> x.getModInfo().getVersion().toString()).orElse("absent");
-                if (!ae2.equals("15.4.10") && !ae2.equals("15.4.11")) problems.add("ae2 " + ae2);
+                if (!ae2.equals("15.4.10") && !ae2.equals("15.4.11") && !ae2.equals("15.4.12")) problems.add("ae2 " + ae2);
                 if (!ae.equals("1.1.2") && !ae.equals("1.1.2-forge")) problems.add("appliedenhancements " + ae);
                 if (H.ERROR != null) problems.add("resolve: " + H.ERROR);
                 int ours = 0, theirs = 0, other = 0;
