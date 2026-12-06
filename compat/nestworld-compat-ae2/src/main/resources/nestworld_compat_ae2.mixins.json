@@ -38,6 +38,7 @@
     "SpatialPylonClusterD4aMixin",
     "PartNeighborAffinityMixin",
     "HostNeighborAffinityMixin",
+    "StockBridgeNeighborAffinityMixin",
     "InterestManagerMixin",
     "LevelChunkMixin",
     "LevelMixin",

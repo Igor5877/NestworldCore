@@ -126,6 +126,14 @@ public final class Ae2CompatibilityRegistry {
     public static final Descriptor EXTENDEDAE_1422 = addon("expatternprovider", "1.20-1.4.22-forge",
             "3689f700b9a438cc6c690ba1addc61bc00f60000b30947d0cd7a18de439a7137", Tier.CUSTOM_MACHINES, SupportStatus.PARTIAL,
             "jar diff 1.4.21 -> 1.4.22 (6 changed classes, none audited), 2026-12-06");
+    /** Create Stock Bridge 0.2.0 (bridge between Create's logistics network and an AE2 grid): bytecode screen
+     *  2026-12-06, docs/compat/AE2-CREATESTOCKBRIDGE-AUDIT.md. Its bridge block entity is an IStorageProvider and an
+     *  ICraftingProvider; it stays MAIN-only (namespace pinned with the AE2 family) and its six neighbours are pinned
+     *  to MAIN while it is loaded (StockBridgeNeighborAffinityMixin), because the adjacent Create packager calls into
+     *  it (pull / processRequest -> AE2 network extraction). */
+    public static final Descriptor CREATESTOCKBRIDGE_020 = addon("createstockbridge", "0.2.0",
+            "5eda896c93997d5920c8721f52c577c5195c25b0cb043840ed181dec2a4ecab7", Tier.CUSTOM_MACHINES, SupportStatus.PARTIAL,
+            "BYTECODE-SCREEN-1 2026-12-06 (AE2-CREATESTOCKBRIDGE-AUDIT)");
     public static final Descriptor ADVANCEDAE_135 = addon("advanced_ae", "1.3.5-1.20.1",
             "a580ee70f20c6465f3d7d68fa99fba91f6885efe1dc9df70b5af951ed64c211c", Tier.GRID_INTERNAL, SupportStatus.PARTIAL,
             "ALLOWLIST-001");
