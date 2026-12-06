@@ -178,13 +178,15 @@
           if (interactionresult.m_19080_()) {
              this.f_9743_.m_21011_(interactionhand, true);
           }
-@@ -1145,6 +_,9 @@
+@@ -1145,6 +_,11 @@
     }
  
     public void m_243119_(Packet<?> p_243227_, @Nullable PacketSendListener p_243273_) {
 +      // NestWorld CORE-TRACKER-MIXIN-COMPAT-001: tracker broadcasts are batched here (below the vanilla call site in
 +      // ChunkMap$TrackedEntity.broadcast and below any mixin at this method's HEAD), see OutboundBatchQueue.
 +      if (net.nestworld.region.OutboundBatchQueue.batchIfBroadcasting(this, p_243227_, p_243273_)) return;
++      // CORE-OUTBOUND-ORDER-001: a direct send must not overtake packets already batched for this connection.
++      if (!this.nestworldOutboundBatch.isEmpty()) net.nestworld.region.OutboundBatchQueue.flushBeforeDirectSend(this);
        try {
           this.f_9742_.m_243124_(p_243227_, p_243273_);
        } catch (Throwable throwable) {

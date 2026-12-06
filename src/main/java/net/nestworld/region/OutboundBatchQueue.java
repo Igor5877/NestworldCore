@@ -65,7 +65,7 @@ public final class OutboundBatchQueue {
     // decision is taken below it, in ServerGamePacketListenerImpl.send(Packet, PacketSendListener), while this
     // thread is inside a tracker broadcast. A redirect that wraps the packet (e.g. a cross-dimension envelope) is
     // therefore batched in its wrapped form. Depth counter per thread: broadcasts nest only through mod code.
-    private static final ThreadLocal<int[]> BROADCAST_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
+    private static final ThreadLocal<int[]> BROADCAST_DEPTH = ThreadLocal.withInitial(() -> new int[2]);
 
     /** ChunkMap$TrackedEntity.broadcast(): before the per-recipient loop. */
     public static void beginBroadcast() {
@@ -85,10 +85,37 @@ public final class OutboundBatchQueue {
      */
     public static boolean batchIfBroadcasting(ServerGamePacketListenerImpl impl, Packet<?> packet,
                                               net.minecraft.network.PacketSendListener listener) {
-        if (!ENABLED || listener != null || BROADCAST_DEPTH.get()[0] == 0) return false;
+        if (!ENABLED || listener != null) return false;
+        int[] d = BROADCAST_DEPTH.get();
+        if (d[0] == 0 || d[1] != 0) return false;      // d[1]: this thread is flushing a batch right now
         impl.nestworldOutboundBatch.add(packet);
         return true;
     }
+
+    /**
+     * CORE-OUTBOUND-ORDER-001: per-connection packet order must stay the vanilla order. A packet that is sent
+     * directly while this connection still has batched packets waiting would overtake them (seen with a mod that
+     * sends entity removal directly: the client got "remove item entity" before the batched "take item" packet and
+     * played no pickup sound / animation). So a direct send first flushes what is queued for this connection.
+     * Called from ServerGamePacketListenerImpl.send only when the queue is not empty. Any thread; one flusher at a
+     * time per connection, and the flush's own sends are not re-batched.
+     */
+    public static void flushBeforeDirectSend(ServerGamePacketListenerImpl impl) {
+        int[] d = BROADCAST_DEPTH.get();
+        if (d[1] != 0) return;                           // we are the flush: let its packets through
+        d[1] = 1;
+        try {
+            Queue<Packet<?>> queue = impl.nestworldOutboundBatch;
+            synchronized (queue) {
+                flushOne(impl, queue);
+            }
+            orderFlushes.increment();
+        } finally {
+            d[1] = 0;
+        }
+    }
+
+    private static final java.util.concurrent.atomic.LongAdder orderFlushes = new java.util.concurrent.atomic.LongAdder();
 
     /** Direct routing for Core call sites that are not vanilla call sites (pairing queues). */
     public static void route(ServerPlayerConnection conn, Packet<?> packet) {
@@ -112,7 +139,15 @@ public final class OutboundBatchQueue {
             if (conn == null) continue;
             Queue<Packet<?>> queue = conn.nestworldOutboundBatch;
             if (queue.isEmpty()) continue;
-            flushOne(conn, queue);
+            int[] d = BROADCAST_DEPTH.get();
+            d[1] = 1;
+            try {
+                synchronized (queue) {
+                    flushOne(conn, queue);
+                }
+            } finally {
+                d[1] = 0;
+            }
         }
         long elapsed = System.nanoTime() - start;
         flushTimeTotalNanos += elapsed;
