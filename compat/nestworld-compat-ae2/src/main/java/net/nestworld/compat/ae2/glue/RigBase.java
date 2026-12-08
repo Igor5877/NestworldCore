@@ -589,7 +589,10 @@ public final class RigBase {
             for (BlockPos p : BlockPos.betweenClosed(bx.a, bx.b)) {
                 BlockEntity e = l.getBlockEntity(p);
                 if (e != null && e.getClass().getName().equals("com.aewireless.block.WirelessConnectBlockEntity")) {
-                    call(e, "setFrequency", new Class<?>[] { String.class }, (Object) null);
+                    // aewireless saves placerId only when non-null; the builder's transceivers have none, so after a reload
+                    // the slave link's owner uuid is null and it never finds the master (player-placed ones carry a UUID):
+                    // set it again, then the frequency (a no-op when unchanged; the BE tick connects every 20 ticks)
+                    call(e, "setPlacerId", new Class<?>[] { UUID.class, String.class }, null, null);
                     call(e, "setFrequency", new Class<?>[] { String.class }, FREQ);
                     n++;
                 }
