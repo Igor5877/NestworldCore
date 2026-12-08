@@ -31,6 +31,9 @@ public final class NestworldCompatAe2 {
         String rig = net.nestworld.compat.ae2.glue.RigTools.startupLine();
         if (rig != null) net.nestworld.compat.ae2.glue.Ae2Compat.LOG.warn("[nestworld-compat-ae2] {}", rig);
         net.nestworld.compat.ae2.glue.CraftLoad.init();   // TEST-ONLY (flag testCraftLoad), no-op otherwise
+        if (net.nestworld.compat.ae2.glue.ReadRaceProbe.on()) MinecraftForge.EVENT_BUS.addListener((TickEvent.ServerTickEvent e) -> {
+            if (e.phase == TickEvent.Phase.END) net.nestworld.compat.ae2.glue.ReadRaceProbe.tick(e.getServer());
+        });
         if (net.nestworld.compat.ae2.glue.LockWaits.STALL) MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStartedEvent e) ->
                 net.nestworld.compat.ae2.glue.LockWaits.startStallWatch(e.getServer()));   // rig only (flag stallDump)
         // AE2-NETDIAG-001: read-only diagnostics (report section, journal events); both Core bindings are optional
@@ -463,6 +466,7 @@ public final class NestworldCompatAe2 {
                                                     com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "amount"))))))))));
             root = root.then(fx).then(qx).then(ix).then(lx).then(gx).then(px).then(tx);
         }
+        root = root.then(Commands.literal("readprobe").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.ReadRaceProbe.status())));
         root = root.then(Commands.literal("upstreamfixes").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.UpstreamFixes.status())));
         if (net.nestworld.compat.ae2.glue.RigTools.MASTER) {
             // AE2-CUBEWARPER-MODEL-A-001 TEST-ONLY rig base builder (rigTools only)

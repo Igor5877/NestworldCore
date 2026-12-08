@@ -355,6 +355,18 @@ public final class GridWorker {
         }
     }
 
+    /** AE2-CUBEWARPER-MODEL-A-001 MAIN-READ-SNAPSHOT: {@link #ingress} for a call that returns an object (whole-network
+     *  reads by a non-owner thread: NetworkStorage.getAvailableStacks, the crafting simulation's cached-inventory copy). */
+    /** Kill switch / negative control of MAIN-READ-SNAPSHOT: {@code -Dnestworld.compatAe2.mainReadSnapshot=false}. */
+    public static final boolean MAIN_READ_SNAPSHOT = !"false".equals(System.getProperty("nestworld.compatAe2.mainReadSnapshot"));
+
+    public static <T> T ingressCall(Grid g, java.util.function.Supplier<T> call) {
+        Object[] out = new Object[1];
+        ingress(g, () -> { out[0] = call.get(); return 0L; });
+        @SuppressWarnings("unchecked") T t = (T) out[0];
+        return t;
+    }
+
     /** Per grid: the participant set claimed for it and the epoch at which the claim was requested. MAIN only. */
     private static final class Owned {
         GridOwnership.Participants claimed;

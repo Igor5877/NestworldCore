@@ -18,7 +18,7 @@ public final class RigTools {
             "testSophLoseOne", "testTransitLoseOne", "unpinTestCoveredTypes", "teardownHonorOverrides",
             "writeDetector", "ifaceLedger", "sophLedger", "pinnedEntryCensus", "mekInterplayCensus", "ae2LockWaitLog",
             "stallDump", "fixtures", "costFixtures", "appliedEnhFixtures", "molecularRecipeTokenFixtures",
-            "molecularRecipeReplayShapeDump");
+            "molecularRecipeReplayShapeDump", "testReadRaceProbe");
 
     public static boolean flag(String name) {
         return MASTER && Boolean.getBoolean("nestworld.compatAe2." + name);

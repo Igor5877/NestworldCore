@@ -16,6 +16,7 @@ public final class GridWorkerMixinPlugin implements IMixinConfigPlugin {
         if (!ENABLED) return false;
         if (mixinClassName.endsWith(".P2PServiceLaneMixin") || mixinClassName.endsWith(".P2PTunnelTaxDeferMixin"))
             return Boolean.getBoolean("nestworld.compatAe2.chemP2PLane");
+        if (mixinClassName.endsWith(".CraftCalcSnapshotIngressMixin")) return GridWorker.MAIN_READ_SNAPSHOT;
         if (mixinClassName.endsWith(".GenericStackInvLockFieldMixin")) return Boolean.getBoolean("nestworld.compatAe2.guardLockField");
         if (mixinClassName.endsWith(".ItemHandlerBatchLockMixin"))   // AE2-UNPIN-001 IFACE-BATCH-LOCK (default OFF)
             return Boolean.getBoolean("nestworld.compatAe2.ifaceBatchLock") && Boolean.getBoolean("nestworld.compatAe2.interfaceLocalLocks");

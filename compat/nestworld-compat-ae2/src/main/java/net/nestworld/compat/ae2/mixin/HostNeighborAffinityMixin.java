@@ -12,12 +12,11 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** AE2-NEIGHBOR-AFFINITY-001: full-block interfaces and pattern providers (+ ME chest, AppliedFlux flux accessor) pin their six neighbours while ready. */
+/** AE2-NEIGHBOR-AFFINITY-001: full-block interfaces and pattern providers (+ AppliedFlux flux accessor; the ME chest is in PoweredHostNeighborAffinityMixin) pin their six neighbours while ready. */
 @Mixin(value = AENetworkBlockEntity.class, remap = false)
 public abstract class HostNeighborAffinityMixin {
     /** AE2-CUBEWARPER-MODEL-A-001: whole-block hosts whose capability reaches the AE2 network / a mounted cell on the
-     *  CALLER's thread (AppliedFlux flux accessor: NetworkFEPower → NetworkStorage insert/extract; AE2 ME chest: fluid
-     *  capability writes the cell, item input slot read by its MAIN tick) — neighbours kept on MAIN like interfaces. */
+     *  CALLER's thread (AppliedFlux flux accessor: NetworkFEPower → NetworkStorage insert/extract;) — neighbours kept on MAIN like interfaces. */
     @Unique private static final java.util.Set<String> NW$CAP_TO_NETWORK = java.util.Set.of(
             "com.glodblock.github.appflux.common.tileentities.TileFluxAccessor");
     @Unique private long[] nw$affinity;
@@ -27,7 +26,6 @@ public abstract class HostNeighborAffinityMixin {
     private void nw$pinNeighbours(CallbackInfo ci) {
         Object self = this;
         if (nw$affinity != null || !(self instanceof InterfaceLogicHost || self instanceof PatternProviderLogicHost
-                || self instanceof appeng.blockentity.storage.ChestBlockEntity
                 || NW$CAP_TO_NETWORK.contains(self.getClass().getName()))) return;
         AENetworkBlockEntity be = (AENetworkBlockEntity) self;
         if (!(be.getLevel() instanceof ServerLevel level)) return;

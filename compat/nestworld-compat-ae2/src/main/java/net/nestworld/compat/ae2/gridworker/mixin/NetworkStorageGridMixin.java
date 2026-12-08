@@ -29,6 +29,15 @@ public abstract class NetworkStorageGridMixin implements NwGridBound {
         return GridWorker.ingress(nw$grid, () -> op.call(what, amount, type, src));
     }
 
+    /** AE2-CUBEWARPER-MODEL-A-001 MAIN-READ-SNAPSHOT: a whole-network listing (open ME terminals, merequester GUI,
+     *  any non-owner caller) is taken under P(G) like insert/extract — iterating the mounted cells while the worker's
+     *  phase changes them could yield a null key (soak SOAK-A: KeyCounter.add NPE in the same class of read). */
+    @WrapMethod(method = "getAvailableStacks")
+    private void nw$list(appeng.api.stacks.KeyCounter out, Operation<Void> op) {
+        if (!GridWorker.MAIN_READ_SNAPSHOT) { op.call(out); return; }
+        GridWorker.ingress(nw$grid, () -> { op.call(out); return 0L; });
+    }
+
     @WrapMethod(method = "extract")
     private long nw$extract(AEKey what, long amount, Actionable mode, IActionSource source, Operation<Long> op) {
         return GridWorker.ingress(nw$grid, () -> op.call(what, amount, mode, source));
