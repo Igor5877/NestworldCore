@@ -70,7 +70,20 @@ public final class MainServiced {
             "net.lmor.botanicalextramachinery.blocks.tiles.mechanicalIndustrialAgglomerationFactory.BlockEntityIndustrialAgglomerationFactoryUltimate",
             "appbot.block.FluixPoolBlockEntity",
             "net.oktawia.crazyae2addons.entities.EntropyCradleControllerBE",
-            "appeng.blockentity.networking.WirelessAccessPointBlockEntity");
+            "appeng.blockentity.networking.WirelessAccessPointBlockEntity",
+            // AE2-CUBEWARPER-MODEL-A-001 (2026-12-08, Cube Warper pack census): aewireless 1.3.7 transceiver — its BE tick (every 20 ticks) creates / destroys grid connections across
+            // dimensions (WirelessLink.update), reads the global WirelessData registry and setBlocks its own state: BE tick on
+            // MAIN as today; its topology changes take the grids' P(G) through GridPhaseGate.topology
+            "com.aewireless.block.WirelessConnectBlockEntity",
+            // ExtendedAE 1.4.22 crystal fixer — its grid tick reads and setBlocks the block in front (budding quartz repair):
+            // device tick on MAIN (a worker setBlock would be a Core UNHANDLED deferred world side effect)
+            "com.glodblock.github.extendedae.common.tileentities.TileCrystalFixer",
+            // ExtendedAE 1.4.22 extended molecular assembler — like AE2's MolecularAssemblerBlockEntity (above): its crafting
+            // threads push results into neighbour block entities (CraftingThread.pushOut → Level.getBlockEntity)
+            "com.glodblock.github.extendedae.common.tileentities.TileExMolecularAssembler",
+            // AE2 inscriber (15.4.10-15.4.12) — its grid tick pushes results to neighbours (pushOutResult →
+            // InternalInventory.wrapExternal); same class as ExtendedAE's TileExInscriber / the AE2 charger above
+            "appeng.blockentity.misc.InscriberBlockEntity");
     static final Set<String> PARTS = Set.of(
             "appeng.parts.crafting.PatternProviderPart",
             "com.glodblock.github.extendedae.common.parts.PartExPatternProvider",

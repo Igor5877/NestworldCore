@@ -463,6 +463,31 @@ public final class NestworldCompatAe2 {
                                                     com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "amount"))))))))));
             root = root.then(fx).then(qx).then(ix).then(lx).then(gx).then(px).then(tx);
         }
+        root = root.then(Commands.literal("upstreamfixes").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.UpstreamFixes.status())));
+        if (net.nestworld.compat.ae2.glue.RigTools.MASTER) {
+            // AE2-CUBEWARPER-MODEL-A-001 TEST-ONLY rig base builder (rigTools only)
+            var pos = net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos();
+            root = root.then(Commands.literal("rigbase")
+                    .then(Commands.literal("build")
+                            .then(Commands.literal("main").then(Commands.argument("pos", pos).executes(c -> say(c.getSource(),
+                                    net.nestworld.compat.ae2.glue.RigBase.buildMain(c.getSource().getLevel(),
+                                            net.minecraft.commands.arguments.coordinates.BlockPosArgument.getBlockPos(c, "pos"))))))
+                            .then(Commands.literal("refused").then(Commands.argument("pos", pos).executes(c -> say(c.getSource(),
+                                    net.nestworld.compat.ae2.glue.RigBase.buildRefused(c.getSource().getLevel(),
+                                            net.minecraft.commands.arguments.coordinates.BlockPosArgument.getBlockPos(c, "pos"))))))
+                            .then(Commands.literal("affinity").then(Commands.argument("pos", pos).executes(c -> say(c.getSource(),
+                                    net.nestworld.compat.ae2.glue.RigBase.buildAffinity(c.getSource().getLevel(),
+                                            net.minecraft.commands.arguments.coordinates.BlockPosArgument.getBlockPos(c, "pos"))))))
+                            .then(Commands.literal("hex").then(Commands.argument("pos", pos).executes(c -> say(c.getSource(),
+                                    net.nestworld.compat.ae2.glue.RigBase.buildHex(c.getSource().getLevel(),
+                                            net.minecraft.commands.arguments.coordinates.BlockPosArgument.getBlockPos(c, "pos")))))))
+                    .then(Commands.literal("load").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.RigBase.load(c.getSource().getServer()))))
+                    .then(Commands.literal("link").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.RigBase.link(c.getSource().getServer()))))
+                    .then(Commands.literal("fill").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.RigBase.fill(c.getSource().getServer()))))
+                    .then(Commands.literal("freeze").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.RigBase.freeze(c.getSource().getServer(), true))))
+                    .then(Commands.literal("thaw").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.RigBase.freeze(c.getSource().getServer(), false))))
+                    .then(Commands.literal("count").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.RigBase.count(c.getSource().getServer())))));
+        }
         d.register(root);
     }
 

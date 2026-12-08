@@ -42,6 +42,9 @@ public final class StartupGate {
 
     static final String AE2_BASE = net.nestworld.compat.ae2.registry.Ae2CompatibilityRegistry.AE2_BASE_VERSION;
     static final String SELF_MOD_ID = "nestworld_compat_ae2";
+    /** Upstream-fix mixin (internal name) → the one changed AE2 class it may target (AE2-IBLOCKTOOL-USEON-001). */
+    static final Map<String, String> UPSTREAM_FIX_TARGETS = Map.of(
+            "net/nestworld/compat/ae2/fixes/mixin/BlockToolDispenseUseOnMixin", "appeng/hooks/BlockToolDispenseItemBehavior");
 
     /** An audited AE2 release: exact jar, and the classes (internal names) whose bytecode differs from {@link #AE2_BASE}. */
     record Ae2Release(String version, String sha256, Set<String> changedVsBase) {
@@ -142,6 +145,9 @@ public final class StartupGate {
                 Header h = classes.get(name);
                 if (!SELF_MOD_ID.equals(h.owner().modId())) continue;
                 for (String t : h.mixinTargets()) {
+                    // version-scoped upstream fixes target exactly the changed class they repair (UpstreamFixes: applied only
+                    // when the bytecode precondition of that release holds)
+                    if (t.equals(UPSTREAM_FIX_TARGETS.get(name))) continue;
                     if (ae2Release.changedVsBase().contains(t)) {
                         problems.add("mixin " + name + " targets " + t + ", changed in ae2 " + ae2Release.version()
                                 + " since the audited " + AE2_BASE);

@@ -54,7 +54,16 @@ final class GridOwnership {
     static volatile int lastHosts, lastNeighbours, lastGroupMembers, lastTotal, lastForeign, lastTransitCovered, lastMainServiced, lastChestGuarded;
     /** Parts that never touch the block they face (fail-closed allowlist; everything else needs an adapter). */
     static final Set<String> NO_TOUCH_PARTS = Set.of("TerminalPart", "CraftingTerminalPart", "PatternEncodingTerminalPart",
-            "PatternAccessTerminalPart", "PanelPart", "SemiDarkPanelPart", "DarkPanelPart", "ConversionMonitorPart", "StorageMonitorPart");
+            "PatternAccessTerminalPart", "PanelPart", "SemiDarkPanelPart", "DarkPanelPart", "ConversionMonitorPart", "StorageMonitorPart",
+            // AE2-CUBEWARPER-MODEL-A-001 (2026-12-08, javap of AE2 15.4.10/15.4.12, ExtendedAE 1.4.22, merequester 1.2.1, AppliedFlux 1.3.7):
+            // "TerminalPart" above never matched — the ME terminal class is ItemTerminalPart (15.4.10 too); no IGridTickable,
+            // its only neighbour reaction is AbstractReportingPart.onNeighborChanged (light opacity, block callback)
+            "ItemTerminalPart",
+            // AbstractTerminalPart / AbstractDisplayPart subclasses without IGridTickable (same shape as the AE2 terminals above)
+            "PartExCraftingTerminal", "PartExPatternAccessTerminal", "RequesterTerminalPart",
+            // neighbour access only in IEnergyDistributor.distribute(), which runs in EnergyDistributeService.onLevelEndTick —
+            // one synchronous MAIN call (AppFluxDistributeMainServiceMixin); the worker never touches the faced block
+            "PartFluxAccessor");
     /** Whole-block hosts that never touch neighbouring block entities (fail-closed allowlist). */
     static final Set<String> NO_TOUCH_BLOCK_HOSTS = Set.of("DriveBlockEntity", "ControllerBlockEntity", "EnergyCellBlockEntity",
             "DenseEnergyCellBlockEntity", "CreativeEnergyCellBlockEntity", "CraftingBlockEntity", "CraftingMonitorBlockEntity",
@@ -71,7 +80,17 @@ final class GridOwnership {
             "GrowthAcceleratorBlockEntity",
             // AE2-UNPIN-001 stage 2 (bereach.py 2026-11-30): NO-TOUCH — crazyae2addons research-unit frame (node + controller
             // ref only); AE2 energy acceptor (no neighbour access; its FE ingress is the audited energy domain)
-            "ResearchUnitFrameBE", "EnergyAcceptorBlockEntity");
+            "ResearchUnitFrameBE", "EnergyAcceptorBlockEntity",
+            // AE2-CUBEWARPER-MODEL-A-001: AppliedFlux 1.3.7 flux accessor — not ticking; neighbour access only in distribute()
+            // (MAIN-serviced, AppFluxDistributeMainServiceMixin); its FE capability is NetworkStorage ingress (P(G))
+            "TileFluxAccessor");
+    /** Node hosts whose grid-side API (MEStorage of an IStorageProvider, ICraftingProvider) reaches foreign mod state that
+     *  is not serialised with the worker: a grid that contains one is never claimed (stays B = pinned-equivalent).
+     *  AE2-CUBEWARPER-MODEL-A-001: Create Stock Bridge 0.2.0 — BridgeStorage.extract(MODULATE) issues a Create logistics
+     *  request (GlobalLogisticsManager, packagers) and getAvailableStacks reads the summary its MAIN BE tick writes; on a
+     *  claimed grid both would run on the AE2 worker concurrently with Create's own tickers (AE2-CREATESTOCKBRIDGE-AUDIT). */
+    static final Set<String> REFUSE_BLOCK_HOSTS = Set.of("com.tom.stockbridge.ae.AEStockBridgeBlockEntity");
+    static final LongAdder refusedForeignProvider = new LongAdder();
     /** TEST-ONLY negative control (rig): disable IFACE-PART-GUARD (the pre-0.10.0k registration hole). Never on live. */
     static final boolean TEST_NO_IFACE_PART_GUARD = net.nestworld.compat.ae2.glue.RigTools.flag("testNoIfacePartGuard");
     static final boolean SOUL_ADAPTER = Boolean.getBoolean("nestworld.compatAe2.soulAdapter");
@@ -104,6 +123,14 @@ final class GridOwnership {
             if (hostKeys.add(key(be))) hosts.add(be);
         }
         int mainServiced = 0, chestGuarded = 0;
+        for (BlockEntity h : hosts) {
+            if (REFUSE_BLOCK_HOSTS.contains(h.getClass().getName())) {
+                refusedForeignProvider.increment();
+                note("refused host " + h.getClass().getName());
+                if (!census) return refuse("storage/crafting provider with foreign side effects: " + h.getClass().getName()
+                        + " at " + h.getBlockPos().toShortString());
+            }
+        }
         for (BlockEntity h : hosts) {
             if (MainServiced.host(h)) { mainServiced++; continue; }   // MVP-001: not claimed, its BE tick stays on MAIN
             put(out, h);
@@ -359,6 +386,6 @@ final class GridOwnership {
                 + " | last claimable set: positions=" + lastTotal + " claimedByReason{nodeHost=" + lastHosts + " MM-group=" + lastGroupMembers
                 + "} class-2 via transit (not claimed)=" + lastTransitCovered + " MAIN-serviced (MVP-001)=" + lastMainServiced + " P(G)-guarded chests=" + lastChestGuarded + " uncovered class-2 (keeps grid B)=" + lastForeign
                 + " | unloadedNeighbour{refusals=" + unloadedNeighbourRefusals.sum() + " lastPart=" + lastUnloadedNeighbourPart
-                + " skippedNoTouchSides=" + unloadedNeighbourSkipped.sum() + "} " + LateNeighbours.status() + " soulAdapter{on=" + SOUL_ADAPTER + " accepted=" + soulAdapter.sum() + " testOnlyCovered=" + TEST_ONLY_COVERED + "}";
+                + " skippedNoTouchSides=" + unloadedNeighbourSkipped.sum() + "} " + LateNeighbours.status() + " refusedForeignProvider=" + refusedForeignProvider.sum() + " soulAdapter{on=" + SOUL_ADAPTER + " accepted=" + soulAdapter.sum() + " testOnlyCovered=" + TEST_ONLY_COVERED + "}";
     }
 }
