@@ -43,6 +43,13 @@ public abstract class SophLedgerMixin implements SophLedger.Counted {
     private ItemStack nw$sl1(ItemStack stack, boolean sim, Operation<ItemStack> op) {
         SophLedger.Rec r = sim ? null : SophLedger.enter(this);
         try {
+            if (r != null && SophLedger.TEST_LOSE_ONE && stack.getCount() >= 2 && SophLedger.TEST_DONE.compareAndSet(false, true)) {
+                ItemStack less = stack.copy(); less.shrink(1);
+                ItemStack rem = op.call(less, sim);
+                if (rem.isEmpty()) { SophLedger.testLost(); r.claimed.addAndGet(stack.getCount()); return ItemStack.EMPTY; }
+                r.claimed.addAndGet(less.getCount() - rem.getCount());
+                return rem;
+            }
             int in = stack.getCount();
             ItemStack rem = op.call(stack, sim);
             if (r != null) r.claimed.addAndGet(in - rem.getCount());

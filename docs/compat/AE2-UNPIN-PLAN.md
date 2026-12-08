@@ -713,7 +713,7 @@ uncovered class-2 ingress: 6 (PartExExportBus->mm:gigantic_fluid_port_input)` (M
 domain after startup), 10 min later `claimable positions=3091` / CLAIMABLE — the grid runs pinned-equivalent (B) until
 then, which is the designed fallback.
 
-## 16. Release note — milestone 1 for the owner's server (supersedes §10 for deployment)
+## 16. Release note — milestone 1 for the owner's server (supersedes §10 for deployment; updated for 0.10.2 + Mekanism `fine`)
 
 **What changes for players:** nothing visible by design. AE2's big networks are run on a separate CPU thread instead of
 the main server thread; the main thread gets ≈ 15–20 ms per tick back on the test copy (MAIN 54–65 → 39–44 ms/tick).
@@ -721,8 +721,9 @@ Accepted by the owner (2026-12-02): up to 1 tick later for a few AE2 reactions (
 
 **Deploy (lead, owner's "так", 0 players or announced, backup first, restart via systemctl):**
 1. Core 47.4.608 (if not already there) — separate step of the lead.
-2. Replace the AE2 addon jar with `nestworld-compat-ae2-0.10.1-all.jar` (sha256 36b42564ece14d34…, commit f81fff580).
-   Other addons unchanged (mm 0.2.0, dimpockets 0.1.0, Mekanism addon as today, no Mekanism foreign guard).
+2. Replace the AE2 addon jar with `nestworld-compat-ae2-0.10.2-all.jar` (sha256 fcd5ff66b6a05fca…, commit 4f4d54206;
+   0.10.1 must NOT be used together with the Mekanism guard — §13). Other addons unchanged (mm 0.2.0, dimpockets 0.1.0,
+   Mekanism addon 0.3.3 with `-Dnestworld.compatMek.foreignGuard=fine` as the owner runs it since 2026-12-02 11:24).
 3. ADD these lines to `user_jvm_args.txt` (keep every existing line):
 ```
 -Dnestworld.compatAe2.gridWorker=true
@@ -762,7 +763,9 @@ That is exactly today's behaviour (the "B" arm of every rig pair). No runtime sw
 | `grep -c "extraction mismatch" logs/latest.log` | **0** |
 | latest.log | no `ConcurrentModificationException`, no `job failed`, no `bus transit commit step failed`, no ServerHangWatchdog |
 | `forge tps` | MSPT not worse than before the deploy |
-| at the next stop | `pre-stop save done …`, `All dimensions are saved`, and `[nestworld-compat-ae2] CONSERVATION at stop (no region step running=true): transitLedger{… invariant(in-out-held)=0 voidedHeld(must be 0)=0 … terminalHeldRescued(must be 0)=0 …}` |
+| `nwcompatae2 gridcensus worker` → `leafLocks{…}` | `on=true`, `pending(b-d)=0` (or a handful mid-tick), `flushSkipped(…, must be 0)=0`, `inlineUnderLock(must be 0)=0`, `flushExceptions` 0, `foreignWaitWhileWorkerParked` 0 (if it grows: report — §13a residual class) |
+| `nwcompatmek foreign` | as the Mekanism release note: `upgradeAttempts(must be 0)=0`, `l1NestedBlocking(must be 0)=0`, `longWaits(>100ms)` few, each in `logs/mek-foreign-waits.log` |
+| at the next stop | `pre-stop save done …`, `All dimensions are saved`, `[nestworld-compat-ae2] LEAF-LOCKS at stop: leafLocks{on=true … pending(b-d)=0 … inlineUnderLock(must be 0)=0 …}` and `[nestworld-compat-ae2] CONSERVATION at stop (no region step running=true): transitLedger{… invariant(in-out-held)=0 voidedHeld(must be 0)=0 … terminalHeldRescued(must be 0)=0 …}` |
 
 **What a problem looks like in the log:** `GenericStackInv simulation/modulation extraction mismatch` (an AE2
 inventory written by two threads — the IFACE-PART-GUARD class); `CONSERVATION at stop … invariant(in-out-held)=<not 0>`
@@ -775,8 +778,8 @@ worker`. Any of these ⇒ kill switch, keep the log.
 under a real crafting load (exact); no AE2 inventory written by MAIN and the AE2 thread at the same time (detector 0,
 and 1254 when the fixed hole is deliberately re-opened); same crafting results (no job lost, no short delivery);
 clean stop and save. **Not proved:** inventory types outside the checked set (exotic mod handlers), read-only races
-(GUI writes to configs while the AE2 thread reads), soul adapter and chemical P2P amounts (no ledger), behaviour
-together with the Mekanism foreign guard (`fine`) — analysed separately, not to be combined yet (§13); the separate
+(GUI writes to configs while the AE2 thread reads), soul adapter and chemical P2P amounts (no ledger), the residual
+lock class of §13a (a non-MAIN thread holding a Mekanism lock waiting on a parked AE2 worker — not seen, counted); the separate
 pre-existing problem of the current setup (Packaged crafters on region threads writing into AE2, §12) is NOT fixed by
 this release.
 
@@ -919,16 +922,61 @@ Census with Mekanism 0.3.3 `fine`, Core 608, model A (10 min each):
 | Z1-ON (0.10.2 release jar) | on | **0** | 0 | 458 935 / 458 935, flushSkipped 0, flushExceptions 0 | comparison-20261202-170603 |
 | Z1-OFF | off (negative control) | 28 322 | 555 070 | 0 | (chain-Z) |
 
-Other half after the fix: AE2-lock contentions whose waiter is inside Mekanism transmitter code: all on MAIN
-(`contendedInMekNonMain` = 0 in every run). MAIN's AE2 lock waits service parked worker calls (lockOnMain, local-lock MAIN
+Other half after the fix: AE2-lock contentions whose waiter is inside Mekanism transmitter code are almost all on MAIN;
+non-MAIN ones (`contendedInMekNonMain`): 0 in Z1-ON/OFF, Z2-A, Z3-AC, Z5-L/LR; 3 in Z6-A, 9 in Z4-TR, 5 in Z6-AR (60 min). MAIN's AE2 lock waits service parked worker calls (lockOnMain, local-lock MAIN
 loop), and a serviced call that reaches a transmitter while MAIN holds another network's L1 takes the second L1 by
 tryLock/deferral (Mekanism §9.1) — `l1NestedBlocking` stayed 0. Example (Z1-ON, one wait > 100 ms): MAIN in
 `BoxedChemicalNetwork.tickEmit` (Mekanism network tick) → chemical P2P input (`ChemicalP2PInputGuardMixin`) → P(G) held by
 the worker scanning a Sophisticated chest — MAIN waited one worker job (bounded, serviced), no cycle.
 
-**Residual class (not observed, analysed):** a NON-MAIN thread that holds a Mekanism lock and blocks on an AE2 lock held
-by a worker that is parked on a MAIN call, while MAIN is blocked on a Mekanism lock held by that thread. Counter
-`foreignWaitWhileWorkerParked` (always on): 0 in every run; `contendedInMekNonMain` 0. A region-ticked `mekanism_extras`
-transmitter pushing into an AE2 interface of a model-A grid would be the first such waiter; none on this world. Should
-it appear, the fix belongs to the Mekanism side through Core: MAIN's waits for S.write / L1 should service Core domain
-calls (`ExecutionDomains.serviceMainCalls`) the way AE2's MAIN lock waits do.
+**Residual class (deadlock not observed; its edges are, separately):** a NON-MAIN thread T that holds a Mekanism lock
+(S.read + L1) blocks on an AE2 lock held by the worker while the worker is parked on a synchronous MAIN call, and MAIN at
+that moment is blocked on a Mekanism lock (S.write for registry housekeeping, or that L1) held by T. Observed edges:
+non-MAIN AE2-lock waits from inside Mekanism transmitter code (`contendedInMekNonMain`, above: 3–9 per 10 min in some
+runs); non-MAIN, non-worker AE2-lock waits while the worker is parked (`foreignWaitWhileWorkerParked`, always-on): 24 in
+Z3-AC (craft load), 2 in the 60-min soak Z6-AR, 0 elsewhere; MAIN waits for Mekanism S.write / L1 (Mekanism counters:
+tens of contended S.write per run, ms in total). All three would have to coincide on the same locks; no stall dump and no
+AE2/Mekanism lock wait > 100 ms with such a holder occurred in ~3 h of `fine` runs. Label: HYPOTHESIS-level risk,
+counted live. Attribution of the non-MAIN waiters: diagnostics run D1-A (below). Fix options if the lead wants it
+closed by construction: (a) Mekanism side through Core — MAIN's waits for S.write / L1 service Core domain calls
+(`ExecutionDomains.serviceMainCalls`), exactly as AE2's MAIN lock waits do; (b) AE2 side — a non-MAIN thread that finds
+an AE2 lock held by a PARKED worker waits with the same servicing rule MAIN uses (it cannot service; so instead the worker
+must not park on MAIN while holding a ChestGuard local lock: release-and-reacquire is not equivalent, therefore (a) is
+preferred).
+
+## 18. FINAL GATE (2026-12-02 evening): 0.10.2 + Mekanism 0.3.3 `fine` + Core 47.4.608 — the owner's actual setup
+
+Jar `nestworld-compat-ae2-0.10.2-all.jar` sha256 `fcd5ff66b6a05fcaea09930a8a56ae978548cc8f5a20ce75edd4f8cfaee6d896`
+(commit 4f4d54206; Z1…Z5-L ran the previous build 4161b456 = same code except the 4 000-char cap on rig-tool stop lines).
+Mekanism addon 0.3.3 (sha 12f31542…) `foreignGuard=fine` + `frequencyTickFast/Verify=64`, Core 608, mm 0.2.0, dimpockets
+0.1.0, owner's flags and pins; instruments: rigTools + ifaceLedger + writeDetector + mekInterplayCensus + ae2LockWaitLog +
+stallDump (AE2), foreignDetect + foreignLedger (Mekanism). From 19:15 the gate ran under QUIET (lead's order).
+
+| run | TPS | MAIN ms | MSPT avg / p95 | transit / iface ledger | detector | ENTRIES_UNDER_AE2_LOCK | leafLocks inlineUnderLock / flushSkipped / pending | Mek upgradeAttempts / l1NestedBlocking / waits>100ms / overlaps | AE2 `extraction mismatch` | evidence (comparison-20261202-…) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Z1-ON (A) | 17.88 | 42.5 | 45.7 / 87.1 | 0 / 0/0 | 0/0 | **0** | 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 | 170603 |
+| Z1-OFF (A, leafLocks=false, negative control) | 17.41 | 44.0 | 48.2 / 107.4 | 0 / 0/0 | 0/0 | **28 322** | 555 070 (control) | 0 / 0 / 0 / 0 | 0 | 171435 |
+| Z2-B (pinned) | lost: host stall (other agents' builds, before QUIET) — 6 tick stalls > 5 s, MAIN RUNNABLE in log4j writes / file reads, no lock wait | | | | | | | | | 172313 |
+| Z2-BR (pinned, rerun under QUIET) | 16.27 | 58.5 | 50.5 / 129.7 | 0 / 0/0 | 0/0 | n/a (pinned: no foreign thread waits on an AE2 lock) | — | 0 / 0 / 0 / 0 | 0 | 192208 |
+| Z2-A | 18.42 | 40.2 | 40.7 / 79.1 | 0 / 0/0 | 0/0 | 0 | 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 | 173440 |
+| Z3-BC / Z3-AC (craft load) | 15.41 / 15.36 | 61.9 / 47.0 | 51.7·89.0 / 51.8·99.8 | 0 / 0/0 | 0/0 | n/a / 0 | — / 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 | 174316 / 175202 |
+| Z4-T (forced nether) | lost: startup INVALID (JVM exit 1 after 5 min, ticks 1–2 > 5 s in class definition, host DNS failure) | | | | | | | | | 180051 |
+| Z4-TR (forced nether, under QUIET) | 17.66 | 43.4 | 44.8 / 91.2 | 0 / 0/0 | 0/0 | 0 | 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 | 193038 |
+| Z5-L (exact live flags + A, no rig tools) | 18.59 | 39.3 | 40.1 / 69.3 | 0 (stop) | n/a | n/a | 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 | 180724 |
+| Z5-LR (same, final jar) | 17.03 | 40.5 | 45.8 / 112.3 | 0 (stop) | n/a | n/a | 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 | 193922 |
+| Z6-A 60 min | 16.44 | 39.6 | 48.1 / 87.8 | 0 / 0/0 (6 snapshots 0) | 0/0 | 0 | 0 / 0 / 0 | 0 / 0 / 20 / 0 | 0 | 181552 — 15 tick stalls > 5 s from MY orphaned grep (21 GB, killed 19:2x); rerun Z6-AR below |
+| **Z6-AR 60 min, QUIET (final jar)** | 19.75 | 36.7 | 39.6 / 91.9 | 0 / 0/0 (snapshots 0/10/20/30 min all 0) | 0/0 | 0 | 0 / 0 / 0 | 0 / 0 / 0 / 0 | 0 | 194739 — stall dumps 0; 6 AE2 lock waits > 100 ms (MAIN serviced waits for a worker phase, max non-MAIN 116 ms), pre-stop save 393 ms |
+Craft pair: jobs started/finished/cancelled B 287/282/0, A 369/363/0; CPU ledger 0, execMismatch 0, short delivery 0.
+Mekanism item ledger `mismatched` 86–97 containers in every run, A and B alike — the Mekanism addon's known uncovered
+item ledger (MEK-FOREIGN-THREAD-001 §11.4), not an AE2 effect.
+Live-flags runs: startup `compatibility manifest ELIGIBLE`, `MEK-FOREIGN-THREAD-001 ACTIVE mode=fine`, Core 608, grid #1
+CLAIMABLE; clean stop `pre-stop save done in 693 / 798 ms`, `All dimensions are saved`, `LEAF-LOCKS at stop` and
+`CONSERVATION at stop … invariant(in-out-held)=0` (heldNow = items in transit at that instant, sealed into the save
+right after — `sealedHeld`).
+
+**Closing notes (2026-12-08):** Sophisticated-ledger lose-one control: the TEST trigger never fired in P5/P7/P8 (inserts
+reached the ledgered handler only through paths the trigger did not cover) — the Sophisticated ledger therefore has NO
+working negative control; its "0" in §12 is weaker evidence than the transit / iface / CPU ledgers. D1-A attribution run
+(comparison-20261202-211037 … -210133): all sampled AE2-lock contentions inside Mekanism code were MAIN (serviced waits);
+no non-MAIN sample was captured. 0.10.2 was deployed by the lead on 12-02 21:10 and stopped cleanly on 12-06 01:16
+(`CONSERVATION at stop … invariant 0`, leafLocks buffered = delivered = 19.68 M).
