@@ -19,11 +19,17 @@ import net.minecraft.world.item.Items;
 public final class ReadRaceProbe {
     private ReadRaceProbe() {}
     static final int N = RigTools.integer("testReadRaceProbe", 0);
+    /** Probe at every level's tick START too (inside MAIN's level loop, while overlapStart lets the worker run). */
+    static final boolean PER_LEVEL = RigTools.flag("testReadRaceProbeLevel");
     static final LongAdder listings = new LongAdder(), listFailures = new LongAdder(), nullKeys = new LongAdder(),
             calcs = new LongAdder(), calcFailures = new LongAdder();
     static volatile String lastFailure = "-";
 
     public static boolean on() { return N > 0; }
+
+    public static void levelTick(MinecraftServer server) {
+        if (PER_LEVEL) tick(server);
+    }
 
     public static void tick(MinecraftServer server) {
         if (N <= 0 || server.getTickCount() < 400) return;
@@ -53,7 +59,7 @@ public final class ReadRaceProbe {
     }
 
     public static String status() {
-        return "readRaceProbe{n=" + N + " mainReadSnapshot=" + GridWorker.MAIN_READ_SNAPSHOT + " listings=" + listings.sum()
+        return "readRaceProbe{n=" + N + " perLevel=" + PER_LEVEL + " mainReadSnapshot=" + GridWorker.MAIN_READ_SNAPSHOT + " listings=" + listings.sum()
                 + " listFailures(must be 0)=" + listFailures.sum() + " nullKeys(must be 0)=" + nullKeys.sum() + " calcs=" + calcs.sum()
                 + " calcFailures(must be 0)=" + calcFailures.sum() + " last=" + lastFailure + "}";
     }

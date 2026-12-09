@@ -34,6 +34,10 @@ public final class NestworldCompatAe2 {
         if (net.nestworld.compat.ae2.glue.ReadRaceProbe.on()) MinecraftForge.EVENT_BUS.addListener((TickEvent.ServerTickEvent e) -> {
             if (e.phase == TickEvent.Phase.END) net.nestworld.compat.ae2.glue.ReadRaceProbe.tick(e.getServer());
         });
+        if (net.nestworld.compat.ae2.glue.ReadRaceProbe.on()) MinecraftForge.EVENT_BUS.addListener((TickEvent.LevelTickEvent e) -> {
+            if (e.phase == TickEvent.Phase.START && !e.level.isClientSide && e.level.getServer() != null)
+                net.nestworld.compat.ae2.glue.ReadRaceProbe.levelTick(e.level.getServer());
+        });
         if (net.nestworld.compat.ae2.glue.LockWaits.STALL) MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStartedEvent e) ->
                 net.nestworld.compat.ae2.glue.LockWaits.startStallWatch(e.getServer()));   // rig only (flag stallDump)
         // AE2-NETDIAG-001: read-only diagnostics (report section, journal events); both Core bindings are optional
