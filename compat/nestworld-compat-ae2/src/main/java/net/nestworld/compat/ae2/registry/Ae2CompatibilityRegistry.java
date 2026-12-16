@@ -163,6 +163,11 @@ public final class Ae2CompatibilityRegistry {
                 Tier.API_ONLY, SupportStatus.UNKNOWN, "manifest screen + diff vs 1.1-SNAPSHOT (DEVMODS-001)");
         addon("aeinfinity", "0.9.9", "a02319c731c8dcf3ae284d6a8e9a19c99cf98b97876d2a84ec09761e32e036a4",
                 Tier.CUSTOM_MACHINES, SupportStatus.UNKNOWN, "manifest screen + diff vs 0.7.0 (DEVMODS-001)");
+        // aeinfinity 0.9.10 = 0.9.9 + one class (crafting/ModRecipeAdapters: private isSingularityItem check removed, pure
+        // recipe-adapter computation); ExtremeAutoAssemblerBlockEntity differs only in constant-pool indices. Jar-level
+        // class diff 2026-12-17: no manifest class changed.
+        addon("aeinfinity", "0.9.10", "847aaf35ed3d6910ca228c2be3174158285aeeffa4e8e09a157612a54f607729",
+                Tier.CUSTOM_MACHINES, SupportStatus.UNKNOWN, "jar diff vs 0.9.9: 1 changed class, not a manifest class (2026-12-17)");
         addon("unae2addon", "1.0.0", "e3ebb9b6ca49fbdd7071302f50696e99d6c54e52a3b67f92f870de1b16441a41",
                 Tier.CUSTOM_MACHINES, SupportStatus.UNKNOWN, "manifest (Airis)");
         addon("extendedae_plus", "1.5.4.1", "9e7b1cf9eef9ca97c0c6c70aa456bd172cd18f2093e3149e2617e1f80ab05909",
