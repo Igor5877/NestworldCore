@@ -33,6 +33,10 @@ import java.util.Set;
  * WARN — the server behaves exactly as with 0.9.12. Otherwise (and always when DEGRADED, as in 0.9.11) every ecosystem
  * namespace not yet pinned is session-pinned.
  *
+ * <p>0.10.8: a world pin of {@code ae2} that Core's AUTO-PIN made (Core has a recorded pin reason for {@code mod:ae2}) is
+ * not a policy. The addon then session-pins the rest of the ecosystem as if ae2 were not pinned. Without this an island
+ * whose error counter re-pins ae2 at every start ran ae2 on the main thread and 19 ecosystem mods on region threads.
+ *
  * <p>Kill switches: {@code -Dnestworld.compatAe2.degradedSelfPin=false} disables the DEGRADED case only (0.9.11 switch);
  * {@code -Dnestworld.compatAe2.mainThreadSelfPin=false} disables all cases — FOR EXPERIMENTS ONLY: unpinned AE2
  * without the grid worker is known-broken (formation plane, unserialised storage access).
@@ -80,6 +84,21 @@ public final class MainThreadSelfPin {
     /** Core's pin registry of this run, kept for the stop-time cleanup (Core may drop its region system first). */
     private static volatile Object runPins;
 
+    /** 0.10.8: ae2's world pin came from Core's auto-pin, and the addon pinned the rest of the ecosystem next to it. */
+    public static volatile boolean autoPinCompleted;
+
+    /** True when Core recorded an auto-pin reason for this mod pin. Core records reasons only for auto-pins; a pin made
+     *  with /nestworld pinmod has none. A world pin of ae2 with a reason is therefore not the admin's policy: Core pinned
+     *  ae2 alone after an error, which leaves every other ecosystem mod on region threads next to a main-thread AE2. */
+    private static boolean autoPinReason(Object pins, String ns) {
+        if (pins == null) return false;
+        try {
+            return pins.getClass().getMethod("getPinReason", String.class, String.class).invoke(pins, "mod", ns) != null;
+        } catch (Throwable t) {
+            return false; // older Core without pin reasons: keep the 0.9.13 behaviour
+        }
+    }
+
     public static boolean active() {
         return !pinned.isEmpty();
     }
@@ -112,7 +131,9 @@ public final class MainThreadSelfPin {
             List<String> before = pins == null ? List.of() : modList(pins);
             preexisting = Set.copyOf(before);
             List<String> had = new ArrayList<>(), done = new ArrayList<>();
-            if (why != Reason.DEGRADED && before.contains("ae2")) {
+            boolean autoPinned = before.contains("ae2") && autoPinReason(pins, "ae2");
+            if (autoPinned) autoPinCompleted = true;
+            if (why != Reason.DEGRADED && before.contains("ae2") && !autoPinned) {
                 // the server already keeps AE2 itself on MAIN by its own world/config pins (e.g. the owner's main server):
                 // its pin set is a deliberate policy — add nothing, change nothing, no WARN
                 List<String> notPinned = new ArrayList<>();
@@ -151,7 +172,9 @@ public final class MainThreadSelfPin {
                 Ae2Compat.LOG.info(logLine);
                 return;
             }
-            String tail = (had.isEmpty() ? "" : "; already pinned before: " + had) + " (pin path: " + path
+            String tail = (had.isEmpty() ? "" : "; already pinned before: " + had)
+                    + (autoPinned ? "; ae2 itself was pinned by Core's auto-pin (error counter), not by the admin, so the rest of"
+                            + " the ecosystem is pinned with it" : "") + " (pin path: " + path
                     + (persisted ? ", PERSISTED to the pinned-mods file, removed again at stop)" : ", not persisted)");
             if (why == Reason.DEGRADED) {
                 logLine = "[nestworld-compat-ae2] manifest not eligible (" + Ae2Compat.manifestProblems.size() + " problem(s)): AE2 ecosystem "
