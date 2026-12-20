@@ -1,0 +1,15 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All rights reserved"
+[[mods]]
+modId="nestworld_cucumber_probe"
+version="0.1.1"
+displayName="NestWorld Cucumber probe (TEST ONLY)"
+description="Test-only observer for CUCUMBER-TAGS-001. Not for production servers."
+displayTest="IGNORE_ALL_VERSION"
+[[dependencies.nestworld_cucumber_probe]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"

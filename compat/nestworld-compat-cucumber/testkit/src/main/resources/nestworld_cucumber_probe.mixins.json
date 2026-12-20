@@ -1,0 +1,9 @@
+{
+  "required": false,
+  "minVersion": "0.8.5",
+  "package": "net.nestworld.compat.cucumber.testkit.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "nestworld_cucumber_probe.refmap.json",
+  "mixins": ["TagMapperTraceMixin"],
+  "injectors": { "defaultRequire": 0 }
+}

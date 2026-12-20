@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "package": "net.nestworld.compat.cucumber.mixin",
+  "plugin": "net.nestworld.compat.cucumber.gate.CucumberMixinPlugin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "nestworld_compat_cucumber.refmap.json",
+  "mixins": ["TagMapperMixin", "OutputResolverTagAccessor", "ShapedTagRecipeMixin", "ShapelessTagRecipeMixin",
+             "ShapedTagSerializerMixin", "ShapelessTagSerializerMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

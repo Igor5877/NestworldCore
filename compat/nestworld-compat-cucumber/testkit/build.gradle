@@ -1,0 +1,26 @@
+// TEST-ONLY observer for CUCUMBER-TAGS-001 (never shipped with the addon). Installed identically in every series (A–D) of
+// the experiment on the test copy: passive tracing of Cucumber's original file writers, reload markers, and the
+// /nwcuprobe check command (real crafting grids through CraftingMenu/InventoryMenu, all-match listing, recipe-packet
+// encode→decode round trip, reference resolution of every Cucumber tag recipe). No compile dependency on any mod.
+plugins {
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+    id 'org.spongepowered.mixin' version '0.7.38'
+}
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+version = '0.1.1'
+group = 'net.nestworld.compat'
+minecraft { mappings channel: 'official', version: '1.20.1' }
+mixin {
+    add sourceSets.main, 'nestworld_cucumber_probe.refmap.json'
+    config 'nestworld_cucumber_probe.mixins.json'
+}
+repositories { mavenCentral() }
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.20'
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+}
+tasks.named('jar', Jar).configure {
+    archiveBaseName = 'nestworld-cucumber-probe'
+    manifest.attributes('MixinConfigs': 'nestworld_cucumber_probe.mixins.json')
+    finalizedBy 'reobfJar'
+}

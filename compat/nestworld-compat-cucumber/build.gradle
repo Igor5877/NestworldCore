@@ -1,0 +1,41 @@
+// nestworld-compat-cucumber: an ordinary server-side Forge mod (CUCUMBER-TAGS-001, 2026-12-20).
+// Cucumber 7.0.16 TagMapper resolves tag outputs (cucumber:shaped_tag / shapeless_tag) from worker threads and rewrites
+// config/cucumber-tags.json from each of them with a plain FileWriter; on a cold start it also resolves against tags that are
+// not bound yet. This addon gives the config a single owner (atomic writes) and resolves every recipe against the tags of
+// its own reload generation. No compile dependency on Cucumber: the mixins target it by name and are applied only for the
+// audited jar (version + jar sha256 + class sha256).
+plugins {
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+    id 'org.spongepowered.mixin' version '0.7.38'
+}
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+version = '0.1.0'
+group = 'net.nestworld.compat'
+
+minecraft { mappings channel: 'official', version: '1.20.1' }
+mixin {
+    add sourceSets.main, 'nestworld_compat_cucumber.refmap.json'
+    config 'nestworld_compat_cucumber.mixins.json'
+}
+repositories { mavenCentral() }
+// Compile-only view of the audited Cucumber jar (its own classes are not obfuscated). Never packaged into our jar.
+def cucumberJar = findProperty('cucumberJar') ?: '/root/cucumber-rig/srv/mods/Cucumber-1.20.1-7.0.16.jar'
+dependencies {
+    compileOnly files(cucumberJar)
+    testImplementation files(cucumberJar)
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.20'
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+test {
+    useJUnitPlatform()
+    maxHeapSize = '1g'
+    testLogging { events 'failed'; exceptionFormat 'full'; showStandardStreams = false }
+    reports.junitXml.required = true
+}
+tasks.named('jar', Jar).configure {
+    archiveBaseName = 'nestworld-compat-cucumber'
+    manifest.attributes('MixinConfigs': 'nestworld_compat_cucumber.mixins.json')
+    finalizedBy 'reobfJar'
+}

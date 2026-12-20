@@ -1,0 +1,21 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All rights reserved"
+[[mods]]
+modId="nestworld_compat_cucumber"
+version="0.1.0"
+displayName="NestWorld compatibility: Cucumber tag outputs"
+description="CUCUMBER-TAGS-001: one owner for config/cucumber-tags.json (atomic writes, no concurrent FileWriter) and generation-bound tag-output resolution for cucumber:shaped_tag / shapeless_tag recipes. Server-side, exact-build gated (Cucumber 7.0.16, jar + class sha256); inactive for any other build."
+displayTest="IGNORE_ALL_VERSION"
+[[dependencies.nestworld_compat_cucumber]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+[[dependencies.nestworld_compat_cucumber]]
+    modId="cucumber"
+    mandatory=false
+    versionRange="*"
+    ordering="AFTER"
+    side="SERVER"
