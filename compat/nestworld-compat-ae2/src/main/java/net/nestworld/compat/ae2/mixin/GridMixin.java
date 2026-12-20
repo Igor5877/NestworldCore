@@ -90,6 +90,24 @@ public abstract class GridMixin implements NwGrid {
         return nw$p;
     }
 
+    /** 0.10.10 topology generation (GridOwnership / GridWorker caches; a replaced node is a new generation). */
+    @Unique private volatile long nw$topoGen;
+
+    @Override
+    public long nw$topoGen() {
+        return nw$topoGen;
+    }
+
+    @Inject(method = "add", at = @At("HEAD"))
+    private void nw$genAdd(GridNode node, net.minecraft.nbt.CompoundTag saved, CallbackInfo ci) {
+        nw$topoGen++;
+    }
+
+    @Inject(method = "remove", at = @At("HEAD"))
+    private void nw$genRemove(GridNode node, CallbackInfo ci) {
+        nw$topoGen++;
+    }
+
     @Override
     public int nw$phaseDepth() {
         return nw$phaseDepth;

@@ -102,9 +102,11 @@ final class GridOwnership {
     private GridOwnership() {}
 
     static Participants participants(Grid grid, int tick) {
-        int n = grid.size();
+        // 0.10.10: keyed by the grid's topology generation (node add / remove, GridMixin), not by node count — a node replaced
+        // by another without a size change is a new generation; the timer stays for neighbour changes (see §11)
+        long n = ((NwGrid) grid).nw$topoGen();
         Object[] c = CACHE.get(grid);
-        if (c != null && (int) c[0] == n && tick - (int) c[1] < RECHECK_TICKS) return (Participants) c[2];
+        if (c != null && (long) c[0] == n && tick - (int) c[1] < RECHECK_TICKS) return (Participants) c[2];
         Participants p = compute(grid);
         CACHE.put(grid, new Object[] { n, tick, p });
         computed.increment();

@@ -202,8 +202,10 @@ public final class BeDomainReady {
         try {
             return (boolean) IS_CURRENT_THREAD_IN.invokeExact(level, pos, type);
         } catch (Throwable t) {
-            COUNTERS.domainLookupFailed.increment();      // visible, not silent (fail-open to AE2's own behaviour)
-            return true;                                  // cannot resolve: keep AE2's own behaviour (inline)
+            COUNTERS.domainLookupFailed.increment();      // visible, not silent
+            // 0.10.10: UNKNOWN is never a permission for the AE2 worker (not in the domain ⇒ the owner path / deferral);
+            // other threads keep AE2's own behaviour (inline) as before
+            return !GridWorker.isWorkerThread(Thread.currentThread());
         }
     }
 

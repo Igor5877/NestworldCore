@@ -6,6 +6,9 @@ import java.util.concurrent.locks.ReentrantLock;
 public interface NwGrid {
     ReentrantLock nw$p();
 
+    /** 0.10.10: topology generation, incremented on every node add / remove (MAIN or topology-gated thread). */
+    long nw$topoGen();
+
     /** > 0 while main runs a Grid.on*Tick phase of this grid (main writes only). */
     int nw$phaseDepth();
 

@@ -65,7 +65,14 @@ public final class GridWorker {
     }
 
     private static volatile Object handle;
-    private static final Map<Grid, Object[]> LEVELS = new WeakHashMap<>();   // MAIN only: {nodeCount, Set<ResourceKey>}
+
+    /** 0.10.10 WORKER-GATE: the Core API the worker paths need is present (and, with ownership, the claim API). */
+    static boolean coreApi() {
+        if (OPEN == null || SUBMIT == null || AWAIT == null || IS_DOMAIN == null) return false;
+        if (OWNERSHIP && (SUBMIT_OWNED == null || CLAIM == null || RELEASE == null || EPOCH == null || OWNS == null)) return false;
+        return handle() != null;
+    }
+    private static final Map<Grid, Object[]> LEVELS = new WeakHashMap<>();   // MAIN only: {topoGen, Set<ResourceKey>}
     public static final LongAdder submitted = new LongAdder(), inline = new LongAdder(), ingressLocked = new LongAdder(),
             ingressContended = new LongAdder(), awaits = new LongAdder(), mainHops = new LongAdder(), submittedOwned = new LongAdder(),
             claimRequests = new LongAdder(), releaseRequests = new LongAdder(), promotions = new LongAdder(), demotions = new LongAdder(),
@@ -141,7 +148,7 @@ public final class GridWorker {
         long epoch;
         try { epoch = h == null || EPOCH == null ? -1 : (long) EPOCH.invokeExact(h); } catch (Throwable t) { return false; }
         long[] c = SHARE_CACHE.get(grid);
-        if (c == null || c[0] != grid.size() || c[1] != epoch) {
+        if (c == null || c[0] != ((NwGrid) grid).nw$topoGen() || c[1] != epoch) {
             boolean shares = false;
             for (IGridNode node : grid.getNodes()) {
                 Object o = node.getOwner();
@@ -152,7 +159,7 @@ public final class GridWorker {
                     break;
                 }
             }
-            c = new long[] { grid.size(), epoch, shares ? 1 : 0 };
+            c = new long[] { ((NwGrid) grid).nw$topoGen(), epoch, shares ? 1 : 0 };
             SHARE_CACHE.put(grid, c);
         }
         if (c[2] != 0) return false;
@@ -198,7 +205,13 @@ public final class GridWorker {
 
     private static boolean submit(Grid grid, Level endLevel, boolean start, Runnable body0) {
         if (!ENABLED || SUBMIT == null || !Ae2Compat.onMainThread()) return false;
-        if (!GridWorkerEligibility.eligible(grid)) return false;
+        // 0.10.10 WORKER-GATE: one decision before ownedNow / claims / any submission (B and A alike)
+        String refusal = WorkerAdmission.refusal(grid);
+        if (refusal != null) {
+            admissionLost(grid, refusal);
+            WorkerAdmission.decided(grid, WorkerAdmission.MAIN, refusal);
+            return false;
+        }
         Object h = handle();
         if (h == null) return false;
         Set<ResourceKey<Level>> levels = levelsOf(grid);
@@ -225,6 +238,7 @@ public final class GridWorker {
                     HELD_TOUCHED.addAll(levels);
                     heldPhases.increment();
                     submittedOwned.increment();
+                    WorkerAdmission.decided(grid, WorkerAdmission.A, null);
                     // a phase of a level the grid has nodes in may tick devices: hand it over now (worker overlap as before)
                     if (!start && levels.contains(endLevel.dimension())) flushHeld();
                     return true;
@@ -232,18 +246,29 @@ public final class GridWorker {
                 flushHeld();
                 if ((boolean) SUBMIT_OWNED.invokeExact(h, levels, body)) {
                     submittedOwned.increment();
+                    WorkerAdmission.decided(grid, WorkerAdmission.A, null);
                     return true;
                 }
                 pc.decrementAndGet();
+                // 0.10.10: a refused owned submission never falls through to a B submission of the same phase
+                inline.increment();
+                WorkerAdmission.decided(grid, WorkerAdmission.MAIN, "submitOwned refused by Core");
+                return false;
             }
             // AE2-UNPIN-001 inlineUnownedGrids: AFTER ownedNow (which drives claims/promotion) — a grid that is not owned and
             // shares no claimed host runs inline on MAIN without awaitAll (fixed 2026-11-30: the check ran before ownedNow,
             // so no grid was ever claimed and the worker stayed idle)
-            if (INLINE_UNOWNED && inlineConcurrently(grid)) return false;   // runs on MAIN, as concurrent with owned jobs as before
+            if (INLINE_UNOWNED && inlineConcurrently(grid)) { WorkerAdmission.decided(grid, WorkerAdmission.MAIN, null); return false; }
+            if (!WorkerAdmission.ALLOW_B) {         // 0.10.10: model B only for the verified B profile
+                WorkerAdmission.refusedB.increment();
+                WorkerAdmission.decided(grid, WorkerAdmission.MAIN, "not A and allowModelB=false");
+                return false;
+            }
             flushHeld();                              // APPFLUX-COALESCE: a domain job never overtakes a held phase
             pc.incrementAndGet();
             if ((boolean) SUBMIT.invokeExact(h, levels, body)) {
                 submitted.increment();
+                WorkerAdmission.decided(grid, WorkerAdmission.B, null);
                 return true;
             }
             pc.decrementAndGet();
@@ -282,6 +307,7 @@ public final class GridWorker {
         heldFlushes.increment();
         Runnable combined = () -> DistBatch.runCombined(lv, starts, bodies);
         Object h = handle;
+        if (WorkerAdmission.GATE && WorkerAdmission.globalRefusal() != null) h = null;   // admission lost since holding: MAIN below
         try {
             if (h != null && SUBMIT_OWNED != null && (boolean) SUBMIT_OWNED.invokeExact(h, touched, combined)) return;
         } catch (Throwable t) {
@@ -568,9 +594,9 @@ public final class GridWorker {
     }
 
     private static Set<ResourceKey<Level>> levelsOf(Grid grid) {
-        int n = grid.size();
+        long n = ((NwGrid) grid).nw$topoGen();       // 0.10.10: topology generation, not node count
         Object[] c = LEVELS.get(grid);
-        if (c != null && (int) c[0] == n) {
+        if (c != null && (long) c[0] == n) {
             @SuppressWarnings("unchecked") Set<ResourceKey<Level>> s = (Set<ResourceKey<Level>>) c[1];
             return s;
         }
@@ -581,6 +607,15 @@ public final class GridWorker {
         Set<ResourceKey<Level>> frozen = Set.copyOf(s);
         LEVELS.put(grid, new Object[] { n, frozen });
         return frozen;
+    }
+
+    /** `gridcensus allowlist` (MAIN): every grid's machine classes with role / verdict, and its last admission decision. */
+    public static String allowlistCensus() {
+        StringBuilder sb = new StringBuilder(GridWorkerEligibility.census());
+        sb.append("\ndecisions:");
+        for (Grid g : appeng.hooks.ticking.TickHandler.instance().getGridList())
+            sb.append("\n grid nodes=").append(g.size()).append(" ").append(WorkerAdmission.decisionOf(g)).append(isOwned(g) ? " [promoted]" : "");
+        return sb.append("\n").append(WorkerAdmission.status()).toString();
     }
 
     public static String status() {
@@ -595,6 +630,10 @@ public final class GridWorker {
                 + " demotionRequests=" + demotionRequests.sum() + " inline="
                 + inline.sum() + " awaits=" + awaits.sum() + " ingressLocked=" + ingressLocked.sum() + " ingressContended="
                 + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + DistBatch.status() + " heldFlushes=" + heldFlushes.sum() + " heldInline=" + heldInline.sum() + "\n" + TerminalSnapshot.status() + " " + craftGuardStatus() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + " " + IfaceFlowCensus.status() + "\n" + OwnedBlockCallbacks.status() + "\n" + BusTransit.ledger() + "\n" + (IfaceLedger.ON ? IfaceLedger.status() + "\n" : "") + (ENABLED ? LeafLocks.status() + "\n" : "") + (WriteDetector.ON ? WriteDetector.status() + "\n" : "") + (MekInterplay.ON || LockWaits.ON ? MekInterplay.status() + "\n" : "") + (PinnedEntryCensus.ON || SophLedger.ON ? PinnedEntryCensus.status() + " " + SophLedger.status() + "\n" : "") + (IfaceLedger.ON ? CraftLedger.status() + " " + CraftLoad.status() + "\n" : "") + P2PLane.status() + "\n" + CraftCalcOffMain.status() + "\n" + awaitSites() + "\n" + DeferredTickOps.status() + " transitCrafting{planned=" + BusTransit.C.craftingPlanned.sum() + " requests=" + BusTransit.craftRequests.sum() + " accepted=" + BusTransit.craftRequestsAccepted.sum() + "} inlineUnowned=" + inlineUnowned.sum() + " " + ChestGuard.waitsByClass() + " localDelegated=" + ChestGuard.localDelegated.sum() + " localServiced=" + ChestGuard.localServiced.sum() + " localLocked=" + ChestGuard.localLocked.sum() + " localScoped=" + ChestGuard.localScoped.sum() + " batchLocks=" + ChestGuard.batches.sum() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
+                + "\n" + WorkerAdmission.status() + "\nownershipVerify{verified=" + ownershipVerified.sum() + " partial=" + ownershipPartial.sum()
+                + " reverifyFailed=" + ownershipReverifyFailed.sum() + " sharedPositionRefusals=" + sharedPositionRefusals.sum() + " unknownOwnerRefusals="
+                + unknownOwnerRefusals.sum() + " positionsChecked=" + positionsVerified.sum() + " ledgerPositions=" + POS_OWNER.values().stream().mapToInt(java.util.Map::size).sum()
+                + (TEST_OWNERSHIP_DROP ? " TEST testOwnershipDrop" : "") + " last=" + lastPartial + "}\n" + AdvCpu.status()
                 + "\ndemotion reasons: " + DEMOTION_REASONS.entrySet().stream().map(e -> e.getValue().sum() + "× " + e.getKey()).toList();
     }
 

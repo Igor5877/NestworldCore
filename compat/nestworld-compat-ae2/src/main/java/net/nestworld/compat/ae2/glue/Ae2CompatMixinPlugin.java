@@ -28,6 +28,12 @@ public final class Ae2CompatMixinPlugin implements IMixinConfigPlugin {
             return;
         }
         active = r.active();
+        if (active && RigTools.flag("testManifestProblem")) {
+            // TEST-ONLY negative control (0.10.10 WORKER-GATE): the same eligibility failure a missing / unaudited jar produces
+            var probs = new java.util.ArrayList<>(r.manifestProblems());
+            probs.add("TEST-ONLY testManifestProblem: synthetic manifest problem (rig)");
+            r = new StartupGate.Result(r.active(), r.problems(), r.scannedClasses(), r.millis(), java.util.List.copyOf(probs));
+        }
         if (active && !r.manifestProblems().isEmpty()) {
             // eligibility failure: the layer stays on (no fail-open) but runs DEGRADED and unpin is refused
             Ae2Compat.manifestEligible = false;

@@ -359,13 +359,24 @@ public final class BusTransit {
         IS_MAIN = m;
     }
 
-    /** True when work at {@code pos} (BE type {@code type}) belongs to MAIN now; true (fail-closed) when unknown. */
+    /** 0.10.10: Core owner resolution present (worker gate requirement). */
+    static boolean ownerResolvable() { return RESOLVE != null && IS_MAIN != null; }
+
+    static final LongAdder ownerUnknown = new LongAdder();
+
+    /**
+     * True when work at {@code pos} (BE type {@code type}) belongs to MAIN now. 0.10.10: an owner that cannot be resolved
+     * is a distinct UNKNOWN state — never a permission for the AE2 worker: on the worker thread UNKNOWN answers false (not
+     * MAIN ⇒ no inline foreign access; model A demotes, see the callers), elsewhere (MAIN, pinned semantics) true as before.
+     * Counted ({@code ownerUnknown}, must be 0).
+     */
     static boolean domainIsMain(ServerLevel level, BlockPos pos, String type) {
-        if (RESOLVE == null) return true;
+        if (RESOLVE == null) { ownerUnknown.increment(); return !GridWorker.isWorkerThread(Thread.currentThread()); }
         try {
             return (boolean) IS_MAIN.invokeExact((Object) RESOLVE.invokeExact(level, pos, type));
         } catch (Throwable t) {
-            return true;
+            ownerUnknown.increment();
+            return !GridWorker.isWorkerThread(Thread.currentThread());
         }
     }
 
@@ -1870,7 +1881,7 @@ public final class BusTransit {
                 + c.inlineLinkedCrossDomain.sum() + " sourceTypeNotLocal=" + c.inlineSourceTypeNotLocal.sum() + " returnSourceNotLocal="
                 + c.returnSourceNotLocal.sum() + " (linkedSameDomain transit=" + c.transitLinkedSameDomain.sum() + ") noNeighbourBe="
                 + c.inlineNoNeighbourBe.sum() + " overlapRisk=" + c.inlineOverlapRisk.sum() + "}"
-                + "\nmodelA flipsToWorker=" + c.ownerFlipsToWorker.sum() + " flipsToMain=" + c.ownerFlipsToMain.sum() + " ownedDrains="
+                + "\nownerUnknown(must be 0)=" + ownerUnknown.sum() + " modelA flipsToWorker=" + c.ownerFlipsToWorker.sum() + " flipsToMain=" + c.ownerFlipsToMain.sum() + " ownedDrains="
                 + c.ownedDrains.sum() + " ownedDrainUs=" + c.ownedDrainNs.sum() / 1000 + " drainWithoutP=" + c.ownedDrainWithoutP.sum()
                 + " transitToMainNeighbour=" + c.ownedTransitMainNeighbour.sum() + " ownedNeighbourInline=" + c.ownedNeighbourInline.sum()
                 + " inlineRefused(must be 0)=" + c.ownedInlineRefused.sum() + " leaseReleaseToMain=" + c.leaseReleaseToMain.sum() + " exportEmptyConfig=" + c.exportEmptyConfig.sum() + " inlineMainServiced=" + c.inlineMainServiced.sum()

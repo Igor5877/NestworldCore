@@ -47,7 +47,7 @@ public final class MainService {
     public static volatile boolean workerParked;
     public static volatile String parkedKey;
     static final LongAdder kernelRefused = new LongAdder(), noGridRefused = new LongAdder(), delegatedIngress = new LongAdder(),
-            mainLockServiced = new LongAdder(), nestedLockRefused = new LongAdder();
+            mainLockServiced = new LongAdder(), nestedLockRefused = new LongAdder(), unavailableRefused = new LongAdder();
 
     public static boolean available() { return CALL != null; }
 
@@ -62,7 +62,13 @@ public final class MainService {
     /** Worker: run {@code body} on MAIN and return its result. Not a worker thread: runs directly. */
     @SuppressWarnings("unchecked")
     public static <T> T call(String key, Supplier<T> body) {
-        if (!GridWorker.isWorkerThread() || CALL == null) return body.get();
+        if (!GridWorker.isWorkerThread()) {
+            // 0.10.10 WORKER-GATE: a protected operation on the AE2 worker thread without a usable service is REFUSED before
+            // the provider is called (0.10.9 ran it directly on the worker when the service was absent)
+            if (GridWorker.isWorkerThread(Thread.currentThread())) { unavailableRefused.increment(); throw new Refused("worker thread, domain handle unresolved"); }
+            return body.get();
+        }
+        if (CALL == null) { unavailableRefused.increment(); throw new Refused("MAIN service unavailable"); }
         if (Ae2Compat.KERNEL.inSection()) { kernelRefused.increment(); throw new Refused("kernel section held"); }
         Grid g = CURRENT.get();
         if (g == null) { noGridRefused.increment(); throw new Refused("no current grid"); }
@@ -113,7 +119,8 @@ public final class MainService {
             Runnable r0 = IfaceLedger.ON ? () -> { Object ctx = IfaceLedger.suspend(); try { op.run(); } finally { IfaceLedger.resume(ctx); } } : op;
             return LeafLocks.ON ? () -> { LeafLocks.beginServiced(); try { r0.run(); } finally { LeafLocks.endServiced(); } } : r0;
         };
-        if (!GridWorker.isWorkerThread() || CALL == null) { for (Runnable op : ops) op.run(); return; }
+        if (!GridWorker.isWorkerThread() && !GridWorker.isWorkerThread(Thread.currentThread())) { for (Runnable op : ops) op.run(); return; }
+        if (CALL == null || !GridWorker.isWorkerThread()) { unavailableRefused.increment(); throw new Refused("MAIN service unavailable"); }
         if (Ae2Compat.KERNEL.inSection()) { kernelRefused.increment(); throw new Refused("kernel section held"); }
         Supplier<Object> body = () -> { for (Runnable op : ops) wrap.apply(op).run(); return null; };
         batchCalls.increment();
@@ -169,7 +176,7 @@ public final class MainService {
     static String status() {
         return "mainService{available=" + available() + " kernelRefused(must be 0)=" + kernelRefused.sum() + " noGridRefused="
                 + noGridRefused.sum() + " delegatedIngress=" + delegatedIngress.sum() + " mainLockServiced=" + mainLockServiced.sum()
-                + " nestedLockRefused(must be 0)=" + nestedLockRefused.sum() + " batchCalls=" + batchCalls.sum() + " batchOps=" + batchOps.sum() + " devices=" + MainServiced.devices.sum()
+                + " nestedLockRefused(must be 0)=" + nestedLockRefused.sum() + " unavailableRefused(must be 0)=" + unavailableRefused.sum() + " batchCalls=" + batchCalls.sum() + " batchOps=" + batchOps.sum() + " devices=" + MainServiced.devices.sum()
                 + " crafting=" + MainServiced.crafting.sum() + " refusedOps=" + MainServiced.refused.sum()
                 + " stickyMainBuses=" + MainServiced.stickyAdded.sum() + "}";
     }
