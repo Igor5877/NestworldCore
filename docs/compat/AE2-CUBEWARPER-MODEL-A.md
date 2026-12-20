@@ -456,6 +456,253 @@ Every run: startup ELIGIBLE, clean stop, no new crash report (newest still 12-09
 Jar: `/root/perf1b-rig/gate/nestworld-compat-ae2-0.10.9-all.jar` (sha256 next to it), clean build from the commit adding this
 section.
 
+## 11. 0.10.10 — fail-closed worker admission, audited allow-list, AdvancedAE CPU coverage, ownership verification (2026-12-20)
+
+Scope (owner plan 2026-12-20, supersedes the brief where they differ): safety + accounting only. Nothing here changes pinned
+mode (the owner's live configuration): every new path is inside the gridworker mixin config / `gridWorker` code, the AdvancedAE
+CPU mixins apply only with `gridWorker` (census / ledger mixins only with rig flags), TRANSIT-ADOPT acts only with
+`busTransit`. No Core change. Evidence: `/root/cube-warper/ae2-rig/runs/<run>/` (Cube Warper core-test, CPUs 0-7) and
+`/root/island-clone/out/a1010-2026-12-20/<run>/` (island clone, CPUs 20-23). Labels as in the rest of this document.
+
+| flag (`-Dnestworld.compatAe2.…`) | default | what |
+|---|---|---|
+| `workerGate` | ON (with gridWorker) | §11.1 one admission decision before claims / any submission; `=false` ⇒ 0.10.9 behaviour |
+| `allowModelB` | true | a grid that is admitted but not (yet) A runs B on the worker as in 0.10.9; `=false` ⇒ such a grid runs on MAIN |
+| `workerAllowlist` | ON | §11.2 exact full-name allow-list; `=false` ⇒ 0.10.9 deny-list only |
+| `advCpuMainService` | ON (with gridWorker) | §11.3 AdvancedAE CPU provider calls MAIN-serviced + MAIN-side writes guarded; `=false` ⇒ mixins not applied ⇒ a grid with an AdvancedAE CPU never runs on the worker |
+| `craftIngressGuard` | ON (0.10.9) | also the new AE2 CPU listener guard and the AdvancedAE guards |
+| `transitAdoptStates` | ON | §11.5 bus-transit record adoption states; `=false` ⇒ 0.10.9 set semantics |
+| rig only (need `rigTools=true`) | — | `testManifestProblem`, `testGateRefuse=manifest\|mode\|service\|mixin\|core`, `testAllowlistRemove=<full class>`, `testOwnershipDrop`, `testCraftKeyFault=lose\|dupe\|swap`, `advCpuCensus` |
+
+### 11.1 WORKER-GATE (plan 3.1)
+`WorkerAdmission.refusal(grid)` runs in `GridWorker.submit` BEFORE `ownedNow` (claims) and before any domain submission; every
+path that puts grid work on the worker goes through it (START / level END / server END phases, held END phases, deferred craft
+calculations). Required, in this order: `gridWorker`; addon active (startup gate); manifest ELIGIBLE; kernel mode NORMAL; Core
+domain API (and with ownership the claim API) present; synchronous MAIN service available; Core owner resolution available;
+mandatory mixins really applied (`MixinProof`: recorded in the config plugin's postApply); the grid's allow-list verdict (§11.2).
+Refused ⇒ the phase runs inline on MAIN (the callers' existing fallback, after `awaitAll`), the grid's claims are released and it is
+demoted at that barrier (`admissionLost`); a refused `submitOwned` no longer falls through to a B submission of the same phase.
+Held (batched) phases are run on MAIN if admission closed between holding and flushing. Also fail-closed now:
+`MainService.call` on the worker thread with no usable service REFUSES before the provider is called (0.10.9 ran it directly on
+the worker); owner resolution that throws is a distinct UNKNOWN (`ownerUnknown`, `domainLookupFailed`) and never a permission
+for the worker thread (`BusTransit.domainIsMain`, `BeDomainReady.inDomain`; other threads keep the old answer). Per grid the
+decision MAIN / B / A and the first refusal reason are published (`gridcensus worker` → `workerGate{…}`, `gridcensus allowlist`).
+The pure decision is unit-tested (`AdmissionLogicTest`: each of the 8 inputs alone ⇒ MAIN; B only if allowed).
+
+### 11.2 WORKER-ALLOWLIST (plan 3.2)
+`GridWorkerEligibility` is now an ALLOW list of FULL class names (111 entries), each with the role under which the addon audited it:
+NO_TOUCH (GridOwnership NO_TOUCH lists), CABLE, MAIN_SERVICED (MainServiced HOSTS/PARTS), GUARDED_INTERFACE, BUS (transit / B lease),
+STORAGE_BUS, EMITTER, P2P, AE2_CPU, ADV_CPU. Exact match only (no package / subclass implication); the deny list still wins.
+A role can require ACTIVE coverage: AE2_CPU needs `CraftingCpuMainServiceMixin` (+ the CPU ingress guards) applied and its handlers
+present in the loaded class; ADV_CPU needs §11.3 active. The verdict is recomputed from `grid.getMachineClasses()` and memoised
+only by (topology generation, mixin-proof version) — no timer. New: a per-grid TOPOLOGY GENERATION (`GridMixin`: +1 on every
+node add / remove); `GridOwnership.participants`, `GridWorker.levelsOf` and the inline share cache are keyed by it instead of the
+node count (a node replaced by another without a size change is a new generation).
+**What became ineligible** (were B on the worker in 0.10.9, now MAIN): Cube Warper refused grids R3 (Create Stock Bridge),
+R5 (ME chest / IO port / vibration chamber / ex charger: not on the list), R4 (formation plane: deny, as before); island: the
+11-node grid with an annihilation plane (deny, as before). The measured main grids (Cube Warper main + hex, island quantum-computer
+grid) stay eligible — `gridcensus allowlist` in every run.
+
+### 11.3 ADVCPU — AdvancedAE crafting CPU coverage (plan 3.4)
+Audited target: `net.pedroksl.advanced_ae.common.logic.AdvCraftingCPULogic`, class bytes sha256 `e6b7bb60…9b19` — identical in
+AdvancedAE 1.3.5 and 1.3.6 (all 25 CPU / provider / cluster / mixin classes byte-identical between the two jars, compared
+2026-12-20). New OPTIONAL mixin config `nestworld_compat_ae2_advancedae.mixins.json` (plugin `GridWorkerMixinPlugin`): applied only
+when the class exists AND its bytes have the audited sha (probe at mixin load, no class loading) AND `gridWorker` AND
+`advCpuMainService`; the server starts normally without AdvancedAE (Cube Warper: not installed, `advCpuSha=not probed`).
+* `AdvCraftingCpuMainServiceMixin`: `executeCrafting`'s `ICraftingProvider.isBusy` and `pushPattern` calls run on MAIN as ONE
+  synchronous call each when on the worker — exactly `CraftingCpuMainServiceMixin` for AE2's CPU. Same calls, same order, same
+  arguments; extraction of inputs, energy simulate / extract, waitingFor, markDirty, progress stay unchanged on the phase thread.
+  A refusal happens BEFORE the provider call and maps to AdvancedAE's own "busy" / "not pushed"; an exception from the provider
+  propagates unchanged. Counters: `advCpu{execCalls, byThread, wrapped{isBusy,push}, mainServiced{calls, queueMs, bodyMs, replyMs},
+  refusedBeforeCall}` — a real-execution counter for the route.
+* Admission: a grid containing `AdvCraftingBlockEntity` is eligible only with this coverage ACTIVE (switch on, audited bytes,
+  mixins recorded as applied, merged handlers present in the loaded class); otherwise it runs on MAIN (§11.2).
+* Audit of AdvancedAE's other CPU-side code (MixinCraftingService / MixinCraftingCPUMenu, AdvCraftingCPU / Cluster):
+  | entry | reached from (outside the phase) | writes | 0.10.10 |
+  |---|---|---|---|
+  | `CraftingService.submitJob` → AdvancedAE `onSubmitJob` → `AdvCraftingCPUCluster.submitJob` → `trySubmitJob` | craft confirm, requesters | links, CPU job / inventory | covered by the 0.10.9 `submitJob` guard (inject runs inside it) |
+  | `CraftingService.insertIntoCpus` (AdvancedAE @Overwrite) | network-storage mount | AE2 + AdvancedAE CPU inventories | 0.10.9 WrapMethod still applies to the overwritten body |
+  | `AdvCraftingCPUCluster.getActiveCPUs` | AE2 `CraftingService.getCpus` (terminals' CPU list, craft confirm), CPU menu, rig | KILLS job-less CPUs (cancel, markForDeletion, grid event) | guarded (`AdvCpuClusterIngressGuardMixin`) |
+  | `AdvCraftingCPUCluster.cancelJob(UUID)`, `cancelJobs`, `destroy` | menu / multiblock break | CPU logic, links, store back | guarded |
+  | `AdvCraftingCPU.cancelJob` | `CraftingCPUMenu.cancelCrafting` (AdvancedAE inject) | job, links, store back | guarded (`AdvCpuIngressGuardMixin`) |
+  | `AdvCraftingCPULogic.addListener / removeListener` | CPU menu open / switch / close | HashSet iterated by `postChange` on the worker | guarded (`AdvCpuLogicIngressGuardMixin`) |
+  | AE2 `CraftingCpuLogic.addListener / removeListener` | AE2 CPU menu | same class of race for AE2's own CPU (found by this audit) | guarded (`CraftListenerIngressGuardMixin`, craftIngressGuard switch) |
+  | CPU menu `broadcastChanges` → `getAllItems`, `isCantStoreItems` | open CPU menu | reads only | not guarded (display; same read class as §5.2) |
+* Second path (provider side): `AdvPatternProviderEntity` and `SmallAdvPatternProviderEntity` (block providers,
+  `AdvPatternProviderLogic$Ticker → doWork → sendStacksOut` into all active sides) added to `MainServiced.HOSTS` (device tick on
+  MAIN, host not claimed — like the AdvancedAE provider parts that were already MAIN-serviced).
+* Island provider classes actually called by the CPU: `appeng.helpers.patternprovider.PatternProviderLogic` (AE2 cable provider)
+  and `net.pedroksl.advanced_ae.common.logic.AdvPatternProviderLogic` (AdvancedAE provider part), 50 % each (census below).
+
+### 11.4 CRAFT-LEDGER for the AdvancedAE CPU (plan 3.5; rig only)
+`AdvCraftLedgerMixin` + `AdvCraftPushCensusMixin` (flags `ifaceLedger` or `advCpuCensus`): the CraftLedger invariant now includes
+the AdvancedAE CPU (submit / intermediates + final outputs / pushed units / storeItems / finishJob / NBT load; kind "adv"), plus a
+PER-KEY balance (`advKeyBalance{nonZeroKeys(must be 0)}`): pushed units are snapshotted from the KeyCounter[] BEFORE the call and
+booked on success in the calling context; a storeItems inside an insert is booked once. AdvancedAE CPU logics are held strongly
+by the ledger (a collected CPU never looks like a movement). Negative controls `testCraftKeyFault=lose|dupe|swap` (one unit lost /
+one duplicated / two keys swapped with an unchanged total) — §11.8.
+
+### 11.5 OWNERSHIP-VERIFY (plan 3.3)
+* Claims are requested only for positions no other grid of the addon has requested (own ledger `POS_OWNER`; Core counts claim
+  references per DOMAIN, so a release by one grid could otherwise decrement another grid's reference) and that the domain does not
+  already own without a record (unknown previous owner) — otherwise the grid stays B and retries after 200 ticks.
+* Promotion (barrier, `awaitAll`): only when EVERY claimed position is owned in the published snapshot, its chunk is loaded
+  (no forced load), and it holds the recorded block entity (identity) of the claimed type. Otherwise: no promotion, our claims are
+  released (only our own references), counted (`ownershipVerify{partial}`), retry after 200 ticks. An active (promoted) grid is
+  re-verified whenever the published epoch changes; a failure demotes it at that barrier.
+* Participants carry the block-entity identity per position (`GridOwnership.Participants.bes`).
+* Core 619 limitation (not changed): Core cannot tell which grid's claim it refused; the addon therefore keeps positions exclusive
+  per grid instead of sharing them (a shared position ⇒ that grid stays B). Core extension "K1"-style per-key claim results: not done.
+
+### 11.6 TRANSIT-ADOPT regression (plan 6.1; bus transit, model A flags only)
+Finding (code reading, STRONGLY INDICATED; not reproduced on a rig): `BusTransit.write` put the record id into the session set
+`CLAIMED`; a clean chunk unload seals a HELD_MAIN record into the NBT (`R_SEALED_NBT`, memory copy cleared); a reload in the SAME
+JVM ran `adoptLoaded`, found the id in `CLAIMED` and dropped the loaded copy as a duplicate — the only valid copy (loss).
+Fix: `TransitIds` states LIVE → SEALED → ADOPTED → LIVE …; adopt only from SEALED or from an id unknown in this session; LIVE /
+ADOPTED ⇒ drop (stale / second copy, no dupe). Unit test `TransitIdsTest` (same-JVM reload adopts once; double load drops; stale copy
+while the memory record lives drops; restart adopts; negative control with the 0.10.9 semantics loses the sealed copy). Kill switch
+`transitAdoptStates=false`. The full rig scenario of the plan (held records with two keys, unload / reload, new JVM, broken bus,
+replacement) is NOT done in this release.
+
+### 11.7 Island measurement (plan "MEASUREMENT"; no behaviour change)
+Base: rebuilt on a tmpfs copy of the island clone with the evidence script (`islanda build 5000 100 5000 96 mekanism:crusher
+south`, 3 000 000 stone, 5 orders on the AdvancedAE quantum computer, 3 136 co-processors), snapshot
+`/dev/shm/a1010/base-snapshot.tgz` (sha256 in `base-snapshot.sha256`). AE2 channel mode `infinite` for the runs (as in the
+2026-12-20 measurement; restored afterwards). IA-1 / IA-2 / IA-4 ran with the clone's `default` channel mode — only 5 of 96
+providers had a channel — and are used for correctness only.
+* Which providers the AdvancedAE CPU calls: `appeng.helpers.patternprovider.PatternProviderLogic` (AE2 cable provider) and
+  `net.pedroksl.advanced_ae.common.logic.AdvPatternProviderLogic` (AdvancedAE provider part), exactly half each. `isBusy` was never
+  true (it only reads `!sendList.isEmpty()`); every refusal comes from `pushPattern` (target full / not accepting).
+* Attempts vs successes (IA-3, model A, ~6.5 min of orders): 5.84 M `pushPattern` attempts, 43 104 successful (0.74 %);
+  model A off (IA-1-type counters, see IMEAS): same shape.
+* MAIN cost of the AdvancedAE CPU with model A OFF (IOFF10-1 JFR, 300 s): 50.9 % of MAIN samples in
+  `AdvCraftingCPULogic.executeCrafting`; inside it `pushPattern` 74.8 % (`findAdapter` 43.7 %: `BlockApiCache.find` 35.9 %,
+  `createWrapper` 32.5 %, `getCapability` 29.3 %, appmek `MekanismExternalStorageStrategy` 18.6 %), `extractAEPower` 19.8 % (of which
+  ~60 % is this addon's kernel energy wrapper, `Ae2Kernel.guardedUnchecked`), `adapterAcceptsAll` (SIMULATE inserts) 8.9 %,
+  `ICraftingMachine.of` 4.2 %. This matches the 2026-12-20 R1-OFF profile (40.2 % / findAdapter 45 %).
+* With model A ON the CPU runs on the worker and each `isBusy` / `pushPattern` is a synchronous MAIN call: 11.7 M MAIN hand-offs in
+  IA-3 (≈ 30 000 / s; per call ≈ 12.6 µs queue + 3.3 µs body + 7.0 µs reply). MAIN waits for the worker at the END barrier
+  (await 18.5 ms/tick) — see §11.8.
+
+### 11.8 Results
+
+Jars: dev5 = released code minus the AdvancedAE swap-fault fix (rig only) and minus the dev7 ledger fix; dev6 = minus the dev7 fix;
+dev7 = the released class files. The island runs used dev5 / dev6 (the dev7 change only removes per-submission ledger rewrites,
+same behaviour); the final island model A runs were not repeated with dev7.
+
+**Island clone** (`/root/island-clone/out/a1010-2026-12-20/<run>/`; Core 619, 4 CPUs 20-23, 300 s steady after 5 orders, then
+cancel-all and drain; conservation = network + machine slots after the drain, stock 3 000 000; JFR 300 s; "MAIN hand-offs" =
+synchronous MAIN calls of the AdvancedAE CPU wrapper; ledgers from the stop lines (model A) — model-A-off runs have no stop
+lines (bus transit off), their CPU ledger is read after the drain in `drain.txt`):
+
+| run | jar | flags | MAIN mspt mean / p50 / p95 / p99 | MAIN await | worker/tick | AdvCPU % MAIN (JFR) | pushes ok / attempts | MAIN hand-offs | stop ledgers transit / iface / craft / advKey | detector C / workerWrites | conservation (net+machines) | bad |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| IA-3 | nestworld-compat-ae2-0.10.10-dev5 | base instr modelA export | 30.63 / 30.68 / 54.42 / 314.39 | 18.48 | 40.55 | - | 43104 / 5845505 | 11691011 | 0 / 0 / 0 / 0 | 0 / 0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| IA-5 | nestworld-compat-ae2-0.10.10-dev6 | base instr modelA | 14.80 / 4.50 / 30.34 / 222.62 | 4.48 | 29.88 | - | 43050 / 5215553 | 10431106 | 0 / 0 / 0 / 0 | 0 / 0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| IA-2 | nestworld-compat-ae2-0.10.10-dev4 | base instr modelA | 12.32 / 4.20 / 29.03 / 187.86 | 2.68 | 23.85 | - | 1597 / 4371501 | 8743003 | 0 / 0 / 0 / 0 | 0 / 0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| IA-4 | nestworld-compat-ae2-0.10.10-dev5 | base instr modelA | 12.48 / 3.84 / 31.06 / 187.92 | 3.03 | 24.05 | - | 1597 / 4405909 | 8811818 | 0 / 0 / 0 / 0 | 0 / 0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| IA-1 | nestworld-compat-ae2-0.10.10-dev1 | base instr modelA | 5.56 / 5.20 / 7.71 / 9.41 | 0.00 | 0.00 | 31.9 | 1594 / 5119488 | 0 | 0 / 0 / 0 / 0 | 0 / 0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| IA-NC | nestworld-compat-ae2-0.10.10-dev5 | base instr modelA advoff | 8.65 / 7.59 / 13.77 / 19.11 | 0.00 | 0.00 | - | 42816 / 5107553 | 0 | 0 / 0 / 0 / 0 | 0 / 0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| IOFF10-1 | nestworld-compat-ae2-0.10.10-dev5 | base | 7.24 / 6.52 / 11.21 / 15.66 | 0.00 | 0.00 | 50.9 | - | 0 | - / - / - / - | - / - | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| IOFF10-2 | nestworld-compat-ae2-0.10.10-dev5 | base | 7.30 / 6.48 / 11.39 / 16.14 | 0.00 | 0.00 | 51.0 | - | 0 | - / - / - / - | - / - | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| IOFF09-1 | nestworld-compat-ae2-0.10.9 | base | 7.30 / 6.68 / 10.81 / 14.43 | 0.00 | 0.00 | 55.6 | - | 0 | - / - / - / - | - / - | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| IOFF09-2 | nestworld-compat-ae2-0.10.9 | base | 7.27 / 6.34 / 11.61 / 16.92 | 0.00 | 0.00 | 50.8 | - | 0 | - / - / - / - | - / - | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| IMEAS | nestworld-compat-ae2-0.10.10-dev5 | base instr census | 7.74 / 6.84 / 12.15 / 16.80 | 0.00 | 0.00 | 53.3 | 42912 / 4373825 | 0 | - / - / - / - | - / - | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+
+* IA-1 used dev1, whose coverage proof read the class in `postApply` (before MixinExtras' injection pass) and therefore refused
+  the grid: an unintended but valid fail-closed run (everything on MAIN). Fixed in dev2+ (handler presence in the loaded class).
+* IA-2 / IA-4 / IA-1 ran with the clone's default channel mode (5 of 96 providers active): correctness only.
+* Model A ON vs OFF on this base (IA-3 / IA-5 vs IOFF10-1/-2): MAIN mean 30.6 / 14.8 vs 7.2 / 7.3 ms, p99 314 / 223 vs 16 ms.
+  The CPU runs on the worker, but every one of ~5.5 M provider attempts per 6.5 min becomes a MAIN round trip (≈ 27 000 / s),
+  the worker phase grows to 30-40 ms/tick and MAIN waits for it at the END barrier (await 4.5-18.5 ms/tick). Crafting throughput
+  is unchanged (43 104 / 43 050 pushes vs 42 912 with model A off — machine-bound). STRONGLY INDICATED (2 + 2 runs, large
+  effect; host shared). **Model A must not be used on such a base** until the per-attempt cost is reduced (0.10.11 candidate:
+  cheaper same work in the push path; this release only measures it, §11.7).
+* 0.10.10 vs 0.10.9 with model A OFF (IOFF10-1/-2 vs IOFF09-1/-2): MAIN 7.24 / 7.30 vs 7.30 / 7.27 ms, AdvCPU share 50.9 / 51.0 %
+  vs 55.6 / 50.8 % — no difference (UNKNOWN below ~0.2 ms: 2 pairs). Expected: no 0.10.10 path is active with the worker off.
+* Negative control (b), AdvancedAE coverage off (IA-NC, `advCpuMainService=false`, model A flags): the 733-node grid (CLAIMABLE in
+  the coverage census) is refused — `verdict=MAIN: coverage inactive for …AdvCraftingBlockEntity`, `submitted=0 owned=0 claimReq=0`,
+  worker 0 ms; conservation exact. CONFIRMED.
+* Transformed-class check (IA-EXP, `-Dmixin.debug.export=true`, `IA-EXP/mixin-export/AdvCraftingCPULogic.javap.txt`): in the
+  transformed `AdvCraftingCPULogic`, `executeCrafting` has 0 direct `ICraftingProvider.isBusy / pushPattern` calls; each original
+  call exists once, inside the synthetic MixinExtras operation bridge; `nw$isBusy` and `nw$push` are each invoked once (from the rig
+  census wrapper's operation, which nests outside). CONFIRMED.
+* Ledger negative controls (NCK-lose / -dupe / -swap, model A off, 60 s): `advKeyBalance nonZeroKeys` = 1 (stone −1), 1 (stone +1),
+  2 (stone +1, cobblestone −1, net 0 — total unchanged, swap still detected); the clean runs read 0. CONFIRMED.
+
+**Cube Warper core-test** (`/root/cube-warper/ae2-rig/runs/<run>/`, CPUs 0-7, args base + modelA + instr + craft unless noted,
+300 s; NC runs 120 s):
+
+| run | jar | arm | MAIN mspt mean / p95 | worker ms/tick | grids owned-tracked | transit / iface / craft ledgers | detector C/O | leaf | Mek | tracer | jobs fin. | bad | main grid |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| A10-8S | 0.10.10-dev7 | base modelA instr craft | 5.52 / 8.32 | 8.24 | 4 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 450/443/0 | 0 | CLAIMABLE (A) |
+| A10-9S | 0.10.10-dev7 | base modelA instr craft | 5.22 / 7.45 | 9.78 | 4 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 429/421/0 | 0 | CLAIMABLE (A) |
+| A09-3S | 0.10.9 | base modelA instr craft | 5.23 / 7.92 | 9.80 | 6 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 426/418/0 | 0 | CLAIMABLE (A) |
+| A09-5S | 0.10.9 | base modelA instr craft | 5.14 / 7.08 | 8.61 | 6 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 409/403/0 | 0 | CLAIMABLE (A) |
+| A10-4S | 0.10.10-dev6 | base modelA instr craft | 8.10 / 10.97 | 11.32 | 4 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 426/419/0 | 0 | CLAIMABLE (A) |
+| A10-7S-JFR | 0.10.10-dev6 | base modelA instr craft | 8.61 / 13.50 | 11.85 | 4 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 246/238/0 | 0 | CLAIMABLE (A) |
+| A09-4S-JFR | 0.10.9 | base modelA instr craft | 6.24 / 10.55 | 10.35 | 6 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 199/193/0 | 0 | CLAIMABLE (A) |
+| A10-6S-NOALLOW | 0.10.10-dev6 | base modelA instr craft a1010-noallow | 7.77 / 10.91 | 10.91 | 6 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 422/415/0 | 0 | CLAIMABLE (A) |
+| A10-1 | 0.10.10-dev5 | base modelA instr craft | 8.78 / 12.81 | 13.34 | 4 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 427/419/0 | 0 | CLAIMABLE (A) |
+| A10-2 | 0.10.10-dev5 | base modelA instr craft | 9.10 / 12.87 | 11.81 | 4 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 451/445/0 | 0 | CLAIMABLE (A) |
+| A10-3 | 0.10.10-dev6 | base modelA instr craft | 8.72 / 12.92 | 11.80 | 4 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 428/421/0 | 0 | CLAIMABLE (A) |
+| A09-1 | 0.10.9 | base modelA instr craft | 6.12 / 9.08 | 10.12 | 6 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 410/403/0 | 0 | CLAIMABLE (A) |
+| A09-2 | 0.10.9 | base modelA instr craft | 6.19 / 9.12 | 10.82 | 6 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 408/401/0 | 0 | CLAIMABLE (A) |
+| OFF10 | 0.10.10-dev5 | base instr craft | 5.65 / 7.81 | 0.00 | 0 | 0 / 0(t2) / 0(t2)/0 | 0/0 | -/- | 0/0 | -1,-1 | 345/340/0 | 0 | B: uncovered class-2 ingress: 20 (e.g. ImportBusPart->therma |
+| DEG-NC | 0.10.10-dev5 | base modelA instr craft a1010-deg | 6.20 / 8.77 | 0.00 | 0 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | 0,0 | 218/210/0 | 0 | CLAIMABLE (A) |
+| OWN-NC | 0.10.10-dev5 | base modelA instr craft a1010-owndrop | 7.30 / 10.56 | 0.08 | 4 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 215/207/0 | 0 | CLAIMABLE (A) |
+| ALLOW-NC | 0.10.10-dev5 | base modelA instr craft a1010-allowrm | 7.76 / 11.34 | 0.14 | 3 | 0 / 0 / 0/0 | 0/0 | 0/0 | 0/0 | -1,-1 | 177/172/0 | 0 | CLAIMABLE (A) |
+
+("main grid" = the coverage census verdict; in DEG-NC / ALLOW-NC the grid was nevertheless refused by the gate — see below. Runs
+with suffix S ran alone on the host; the others overlapped island runs on CPUs 20-23, which are SMT siblings of cores 2-5 of this
+rig's CPU set — compare only within a block.)
+
+* Correctness: every model A run — all ledgers 0 at stop (transit / iface / craft), detector 0/0, leaf locks 0/0, Mekanism 0/0,
+  tracer −1 (= the snapshot, §5.3), no bad log line, no new crash report, main grid + hex CLAIMABLE and owned.
+* DEGRADED negative control (DEG-NC, `testManifestProblem`): startup `compatibility manifest NOT ELIGIBLE (1)`, kernel DEGRADED,
+  session self-pin of ae2; `workerGate global=CLOSED: compatibility manifest NOT ELIGIBLE`, all 7 grids MAIN, `submitted=0 owned=0`,
+  worker 0 ms/tick, tracer delta 0. CONFIRMED.
+* Ownership negative control (OWN-NC, `testOwnershipDrop`: one position never claimed): `promotions=0`, `partial=22`
+  (`hexahedron:the_void partial ownership: 23/24 verified (notOwned=1)`), owned jobs 0; all ledgers 0. CONFIRMED.
+* Allow-list negative control (ALLOW-NC, ControllerBlockEntity removed from the list): the 158-node main grid `verdict=MAIN: class
+  not on the audited allow-list: appeng.blockentity.networking.ControllerBlockEntity`, worker 0.14 ms/tick. CONFIRMED.
+* What became ineligible on this base: R3 (`AEStockBridgeBlockEntity`), R5 (`ChestBlockEntity` and the other uncovered hosts) —
+  were B on the worker in 0.10.9, now MAIN; R4 formation plane unchanged (deny). `ownedGrids` 6 → 4.
+* MAIN cost, model A: dev5/dev6 cost MAIN +2.5..3 ms/tick against 0.10.9 (A10-1/2/3 vs A09-1/2 concurrent;
+  A10-4S 8.10 vs A09-3S 5.23 solo; with the allow-list off still 7.77, A10-6S-NOALLOW). JFR (A10-7S-JFR): 22.5 % of MAIN samples in
+  `GridWorker.recordClaim` — the claim-ledger rewrite ran on every phase submission. Fixed in dev7 (= the released code, commit
+  dae1b5ea6): A10-8S / A10-9S 5.52 / 5.22 ms (p95 8.32 / 7.45, worker 8.24 / 9.78) vs 0.10.9 solo A09-3S / A09-5S 5.23 / 5.14 ms
+  (p95 7.92 / 7.08, worker 9.80 / 8.61) — no difference (CORRELATED, 2 + 2 solo runs; model A still gives no MAIN gain on this base, §5.5).
+* Model A off (OFF10 vs PIN-B0b of §10.4): MAIN 5.65 vs 5.63 ms, worker inert, all ledgers 0 — unchanged. CONFIRMED by construction
+  (gridworker mixins not loaded without `gridWorker`; the AdvancedAE config applies only its rig census without it).
+* Transient seen in every A10 run: `lostAdmission=1` / one demotion when CraftLoad forms the first AE2 CPU — the grid gains
+  `CraftingBlockEntity` before `CraftingCpuLogic` (with its MAIN-service mixin) is loaded, so it is refused for that check, its
+  claims are released and it is re-promoted later. Fail-closed by design; costs one B/MAIN interval.
+* `unknownOwnerRefusals` / `sharedPositionRefusals` = 1 in some runs: a released position still published as owned until the next
+  barrier (or held by the dying grid of a merge) ⇒ that grid stays B for 200 ticks. Conservative, not a correctness issue.
+
+### 11.9 Not done in 0.10.10 (and why)
+* Item 5 of the brief / plan "cheaper pushes": no target cache and no busy-skip. The owner's plan moved the busy-skip / attempt rule
+  to 0.10.11. The structural target cache was not implemented: on Forge 1.20.1 a cached capability result cannot be proven equal to
+  a fresh lookup — newly AVAILABLE capabilities have no invalidation event, capabilities attached by other mods
+  (`CapabilityDispatcher`: AE2 InitCapabilities, the Forgified Fabric transfer bridge on this pack) are arbitrary code, and
+  Mekanism's `CapabilityCache` has semi-disabled predicates evaluated per call; a per-target-class audit (Mekanism tiles) would be
+  needed. The measurement (§11.7) shows where the cost is: `findAdapter` (BlockApiCache + wrapper creation) ≈ 44 % and
+  `extractAEPower` ≈ 20 % (60 % of it this addon's kernel energy wrapper) of the AdvancedAE CPU's MAIN time.
+* Plan 3.2 remainder: per-device generations on queued entries (stale replies vs a replaced block) and invalidation on neighbour /
+  side / capability / crafting-card changes are not implemented; the participant set still also re-checks every 200 ticks and
+  Core's claimed-type check protects BE ticks. The topology generation covers add / remove / replace of grid nodes.
+* Plan 3.3: Core claim results per key ("K1") — Core work, not done; worked around by exclusive positions.
+* Plan 6.1: rig reproduction (held records with two keys, unload / reload, new JVM, broken bus, replacement) not done — finding is
+  from code reading; fix + unit test only.
+* Plan 3.1 "B only for a separately verified B profile": the flag exists (`allowModelB=false`), default true (0.10.9 B profile under
+  the new allow-list); a B-off rig run was not done.
+* Plan acceptance: "3 paired runs per mode for a speed claim" — only the model A on/off island difference (large) is claimed;
+  everything else is labelled.
+
+Jar: `/root/perf1b-rig/gate/nestworld-compat-ae2-0.10.10-all.jar` (sha256 next to it), clean build from the commit adding
+this section.
+
 ## 9. Open items
 1. Model A value on this pack is unmeasured on a real base; on the synthetic base it costs MAIN time (§5.5). Next step if
    wanted: a coverage census + pair series on a COPY of the owner's world (read-only copy, tmpfs).
@@ -470,4 +717,7 @@ section.
    base, value on a large real base unmeasured.
 8. CRAFT-INGRESS-GUARD (§10.2): the guard-off CME recurred 0 times in 4 runs (ledger defect 1/4) — a longer guard-off/on soak
    would strengthen the proof. Wireless / ae2wtlib craft paths call the same `CraftingService.submitJob` (covered).
+9. 0.10.10 (§11): model A on an AdvancedAE-CPU base costs MAIN 2-4× (every provider attempt is a MAIN round trip); the push-path
+   cost (findAdapter ≈ 44 %, kernel energy wrapper) is the 0.10.11 lever; busy-skip / attempt rules await the owner's decision.
+   Remaining 0.10.10 items: §11.9.
 7. extendedae_plus is NOT in the owner's pack (`_src/Cube Warper-version 1.15/mods`): not needed.
