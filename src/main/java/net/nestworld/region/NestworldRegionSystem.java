@@ -432,6 +432,7 @@ public class NestworldRegionSystem {
         if (System.getenv("NESTWORLD_AUTOPIN_TEST") != null || Boolean.getBoolean("nestworld.autoPinTest")
                 || Boolean.getBoolean("nestworld.menuDeferralTest")) {
             NestworldPlayerMenuDeferral.selfTest();   // PLAYER-TICK-MENU-SPLIT-001 marker logic self-test
+            MenuPinAffinity.selfTest();               // MENU-PIN-AFFINITY-001 conservative owner rules
         }
         if (System.getenv("NESTWORLD_LAYOUT_TEST") != null
                 || Boolean.getBoolean("nestworld.layoutTest")) {

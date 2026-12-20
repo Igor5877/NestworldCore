@@ -69,6 +69,10 @@ public final class PlayerInteractionDispatcher {
         if (!(level instanceof ServerLevel serverLevel)) {
             return Optional.empty();
         }
+        // MENU-PIN-AFFINITY-001: BlockState.use() may open/close a menu; a pinned block / block entity / open menu stays on MAIN.
+        if (MenuPinAffinity.keepInteractionOnMain("blockUse", player, serverLevel, pos, null, null)) {
+            return Optional.empty();
+        }
         WorldRegion owner = resolveByBlockPos(serverLevel, pos);
         if (owner == null) {
             return Optional.empty();

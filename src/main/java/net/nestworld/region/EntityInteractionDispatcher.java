@@ -67,6 +67,10 @@ public final class EntityInteractionDispatcher {
             return Optional.empty();
         }
         ServerLevel level = player.serverLevel();
+        // MENU-PIN-AFFINITY-001: entity interaction may open a menu; a pinned entity type / item / open menu stays on MAIN.
+        if (MenuPinAffinity.keepInteractionOnMain("entityInteract", player, null, null, player.getItemInHand(hand), target)) {
+            return Optional.empty();
+        }
         WorldRegion owner = resolveByTarget(level, target);
         if (owner == null) {
             return Optional.empty();

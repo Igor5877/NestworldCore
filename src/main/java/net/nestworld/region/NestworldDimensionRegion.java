@@ -1256,7 +1256,20 @@ public final class NestworldDimensionRegion {
         // keeps ticking exactly as before, unconditionally.
         Map<WorldRegion, List<Runnable>> playerTickBuckets = null;
         for (ServerPlayer player : List.copyOf(level.players())) {
-            if (player.isRemoved() || player.isPassenger()) continue;
+            if (player.isRemoved()) continue;
+            if (player.isPassenger()) {
+                // MENU-PIN-AFFINITY-001: a passenger is ticked by its vehicle, usually on the vehicle owner's region
+                // thread; a menu pinned to MAIN is ticked HERE instead (once per server tick, before the region
+                // round) and skipped at the call site in the passenger's tick. No-op for unpinned menus / flag off.
+                try {
+                    NestworldPlayerMenuDeferral.preRunPassengerOnMain(level, player);
+                } catch (Throwable t) {
+                    LOGGER.warn("[MENU-PIN-AFFINITY] menu tick of passenger {} on main failed: {}",
+                            player.getGameProfile().getName(), t.toString());
+                    pins.noteCallbackError(t);
+                }
+                continue;
+            }
             if (NestworldTuning.PLAYER_TICK_REGION_EXECUTION && PlayerTickExperiment.isEnabled(player.getUUID())) {
                 int cx = player.getBlockX() >> 4;
                 int cz = player.getBlockZ() >> 4;

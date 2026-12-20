@@ -96,6 +96,11 @@ public final class PlayerUseItemOnBlockDispatcher {
             return Optional.empty();
         }
         ServerLevel level = player.serverLevel();
+        // MENU-PIN-AFFINITY-001: a pinned item / clicked block / block entity / open menu stays on MAIN.
+        if (MenuPinAffinity.keepInteractionOnMain("useItemOnBlock", player, level, hit.getBlockPos(),
+                player.getItemInHand(hand), null)) {
+            return Optional.empty();
+        }
         // Routing hint only -- a pure read, never mutated, never treated as authoritative for
         // execution. The region re-derives this fresh (from current block state) at apply time.
         UseOnContext routingContext = new UseOnContext(player, hand, hit);
