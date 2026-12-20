@@ -126,7 +126,11 @@ public final class NestworldPlayerMenuDeferral {
         runPinnedUnitOnMain(player, owner);
     }
 
-    /** Call site, not a routed-self tick (or routed with the split flag off). True = skip the unit here. */
+    /**
+     * Call site, not a routed-self tick (or routed with the split flag off). True = the vanilla call must not run the
+     * unit: off MAIN with the flag on, a pinned menu is left to MAIN, an unpinned one is run here on the decided
+     * instance ({@link #runUnitOnDecidedMenu}). False = vanilla call runs it (MAIN, or kill switch off).
+     */
     private static boolean affinitySkip(ServerPlayer self) {
         if (self.server.isSameThread()) {
             // a passenger whose vehicle ticks on MAIN after MAIN already ran the unit this tick
@@ -154,11 +158,30 @@ public final class NestworldPlayerMenuDeferral {
             MenuPinAffinity.lastRegionSkipThread = thread;
             return true;
         }
-        if (menu != null) {
+        if (menu == null) return false;
+        {
             MenuPinAffinity.count(MenuPinAffinity.UNPINNED_OFF_MAIN, menu.getClass().getName());
             MenuPinAffinity.lastUnpinnedOffMainThread = thread;
+            // Run the unit HERE on the very instance the decision was made for: the vanilla call would re-read
+            // containerMenu, and MAIN may have just opened a pinned menu (openScreen → containerMenu = menu → Open
+            // event → addSlotListener → broadcastChanges on MAIN) — that menu must never be broadcast here.
+            runUnitOnDecidedMenu(self, menu);
         }
-        return false;
+        return true;
+    }
+
+    /**
+     * The vanilla menu unit ({@code ServerPlayer.nestworldTickContainerMenu}) applied to {@code menu}, the instance
+     * the off-main decision was made for. Identical to vanilla while {@code containerMenu} is unchanged; if MAIN replaced
+     * the menu meanwhile, the close part is skipped (it would close MAIN's new menu) — the replaced menu was already
+     * closed by the open path.
+     */
+    private static void runUnitOnDecidedMenu(ServerPlayer self, AbstractContainerMenu menu) {
+        menu.broadcastChanges();
+        if (!menu.stillValid(self) && self.containerMenu == menu) {
+            self.closeContainer();
+            self.containerMenu = self.inventoryMenu;
+        }
     }
 
     /** Routed Runnable, around {@code level.tickNonPassenger(player)}. */
@@ -181,7 +204,7 @@ public final class NestworldPlayerMenuDeferral {
         }
         lastRoutedTickThread = Thread.currentThread().getName();
         if (!ENABLED) {
-            if (affinitySkip(self)) return true;   // pinned menu: MAIN ran it (pre-run) or runs it next tick
+            if (affinitySkip(self)) return true;   // affinity on: pinned → MAIN; unpinned → ran here on the decided instance
             RAN_OFF_MAIN.increment();
             count(OFF_MAIN_BY_CLASS, self.containerMenu);
             lastOffMainThread = Thread.currentThread().getName();
