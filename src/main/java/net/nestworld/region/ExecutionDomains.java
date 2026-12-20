@@ -278,7 +278,9 @@ public final class ExecutionDomains implements DomainBackend {
 
     /** Lease holder: an already-FULL chunk from MAIN's published snapshot (no region-thread cache, no blocking). */
     public static LevelChunk leaseLoadedChunk(net.minecraft.server.level.ServerChunkCache cache, int x, int z) {
-        return cache.nestworldLoadedFull.get(net.minecraft.world.level.ChunkPos.asLong(x, z));
+        LevelChunk chunk = cache.nestworldLoadedFull.get(net.minecraft.world.level.ChunkPos.asLong(x, z));
+        // CHUNK-BE-SAVE-001: the per-tick snapshot can still hold a chunk unloaded since; never hand that out.
+        return chunk != null && chunk.nestworldIsLoaded() ? chunk : null;
     }
 
     private static void awaitLevel(ResourceKey<Level> key) {

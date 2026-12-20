@@ -52,6 +52,25 @@ public final class StopSave {
         }
     }
 
+    private static final AtomicLong DEAD_CHUNK_SAVES_REFUSED = new AtomicLong();
+
+    /**
+     * CHUNK-BE-SAVE-001: ChunkMap.save refused to serialise a LevelChunk that ServerLevel.unload had already cleared
+     * (main thread). Logged for the first 20 and then every 1000th, with the stack of the first one.
+     */
+    public static void onDeadChunkSaveRefused(net.minecraft.world.level.ChunkPos pos) {
+        long n = DEAD_CHUNK_SAVES_REFUSED.incrementAndGet();
+        if (n <= 20 || n % 1000 == 0) {
+            LOGGER.warn("[NestWorld/ChunkSave] CHUNK-BE-SAVE-001: refused to save already-unloaded chunk {} on {} "
+                    + "(a stale reference marked it unsaved after its unload; its unload save stays on disk) -- refused so far: {}",
+                    pos, Thread.currentThread().getName(), n, n == 1 ? new Throwable("stack of the first refusal") : null);
+        }
+    }
+
+    public static long deadChunkSavesRefused() {
+        return DEAD_CHUNK_SAVES_REFUSED.get();
+    }
+
     public static long chunksWritten() {
         return CHUNKS_WRITTEN.get();
     }
