@@ -22,9 +22,122 @@ public final class CraftLedger {
     private static final Map<Object, Boolean> CPUS = Collections.synchronizedMap(new WeakHashMap<>());
     private static final java.util.List<String> SAMPLES = new java.util.ArrayList<>();
 
-    public interface Inv { long nw$invSum(); }
+    public interface Inv {
+        long nw$invSum();
+        /** per-key contents (0.10.10 per-key balance; AdvancedAE CPU). */
+        default void nw$invKeys(java.util.Map<appeng.api.stacks.AEKey, Long> out) {}
+    }
 
     public static void seen(Object logic) { CPUS.put(logic, Boolean.TRUE); }
+
+    // ---------------------------------------------------------------- 0.10.10: per CPU kind + per-key balance (AdvancedAE CPU)
+    /** CPU logics of kind "adv" — STRONG references (rig only): a collected entry must never look like an item movement. */
+    private static final java.util.Set<Object> ADV = java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
+    static final java.util.Map<String, LongAdder[]> BY_KIND = new java.util.concurrent.ConcurrentHashMap<>();   // kind → {initial, intermediates, pushed, stored}
+    /** per key: Σ in − Σ out over the "adv" CPUs (in = submit / intermediate / load deltas, out = pushed / stored). */
+    private static final java.util.Map<appeng.api.stacks.AEKey, Long> KEY_FLOW = new java.util.HashMap<>();
+    private static final ThreadLocal<java.util.List<java.util.Map<appeng.api.stacks.AEKey, Long>>> KEY_STORED =
+            ThreadLocal.withInitial(java.util.ArrayList::new);
+    /** TEST-ONLY negative controls (rig): book one unit too few / one too many / swap two keys in the per-key flow once. */
+    static final String TEST_KEY_FAULT = RigTools.property("testCraftKeyFault", "");
+    private static volatile boolean faultDone;
+
+    private static LongAdder[] kind(String k) {
+        return BY_KIND.computeIfAbsent(k, x -> new LongAdder[] { new LongAdder(), new LongAdder(), new LongAdder(), new LongAdder() });
+    }
+
+    public static void seen(Object logic, String kind) { seen(logic); if ("adv".equals(kind)) ADV.add(logic); }
+    public static void submit(long d, String kind) { submit(d); kind(kind)[0].add(d); }
+    public static void intermediate(long d, String kind) { intermediate(d); kind(kind)[1].add(d); }
+    public static void stored(long d, String kind) { stored(d); kind(kind)[3].add(d); }
+
+    public static java.util.Map<appeng.api.stacks.AEKey, Long> keys(Object logic) {
+        java.util.Map<appeng.api.stacks.AEKey, Long> m = new java.util.HashMap<>();
+        ((Inv) logic).nw$invKeys(m);
+        return m;
+    }
+
+    private static void flow(appeng.api.stacks.AEKey k, long v) {
+        if (v == 0) return;
+        synchronized (KEY_FLOW) { KEY_FLOW.merge(k, v, Long::sum); }
+    }
+
+    /** in += (after − before) per key, sign +1. */
+    public static void keyDelta(java.util.Map<appeng.api.stacks.AEKey, Long> before, Object logic, int sign) {
+        var after = keys(logic);
+        java.util.Set<appeng.api.stacks.AEKey> all = new java.util.HashSet<>(before.keySet());
+        all.addAll(after.keySet());
+        for (var k : all) flow(k, sign * (after.getOrDefault(k, 0L) - before.getOrDefault(k, 0L)));
+    }
+
+    private static final ThreadLocal<int[]> INSERT_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
+
+    /** enter an insert: storeItems inside it are remembered until {@link #keyUnstoreSince}. */
+    public static long keyStoredMark() { INSERT_DEPTH.get()[0]++; return KEY_STORED.get().size(); }
+
+    /** storeItems: out += (before − after) per key; remembered so that an enclosing insert can book its own part. */
+    public static void keyStored(java.util.Map<appeng.api.stacks.AEKey, Long> before, Object logic) {
+        var after = keys(logic);
+        java.util.Map<appeng.api.stacks.AEKey, Long> d = new java.util.HashMap<>();
+        for (var e : before.entrySet()) {
+            long v = e.getValue() - after.getOrDefault(e.getKey(), 0L);
+            if (v != 0) { d.put(e.getKey(), v); flow(e.getKey(), -v); }
+        }
+        if (INSERT_DEPTH.get()[0] > 0) KEY_STORED.get().add(d);
+    }
+
+    /** an insert whose call ran storeItems inside: the stored part reduced the insert's delta — add it back to "in". */
+    public static void keyUnstoreSince(long mark) {
+        INSERT_DEPTH.get()[0]--;
+        var l = KEY_STORED.get();
+        while (l.size() > mark) {
+            for (var e : l.remove(l.size() - 1).entrySet()) flow(e.getKey(), e.getValue());
+        }
+    }
+
+    /** out += pushed units per key (snapshot taken before the call, booked on success in the calling context). */
+    public static void pushedKeys(java.util.Map<appeng.api.stacks.AEKey, Long> snap, String kind) {
+        long u = 0;
+        for (var e : snap.entrySet()) { flow(e.getKey(), -e.getValue()); u += e.getValue(); }
+        kind(kind)[2].add(u);
+        if (!TEST_KEY_FAULT.isEmpty() && !faultDone && snap.size() >= 1) {
+            var k = snap.keySet().iterator().next();
+            switch (TEST_KEY_FAULT) {
+                case "lose" -> { flow(k, -1); faultDone = true; }        // one unit booked out that never left: lost
+                case "dupe" -> { flow(k, +1); faultDone = true; }        // one unit appeared: duplicated
+                case "swap" -> {                   // same total, two keys exchanged (once a second key is in the flow)
+                    appeng.api.stacks.AEKey other = null;
+                    synchronized (KEY_FLOW) { for (var kk : KEY_FLOW.keySet()) if (!kk.equals(k)) { other = kk; break; } }
+                    if (other != null) { flow(k, +1); flow(other, -1); faultDone = true; }
+                }
+                default -> {}
+            }
+        }
+    }
+
+    /** Σ_key |flow − now| over the "adv" CPUs, the number of keys ≠ 0 and samples. */
+    public static String keyBalance() {
+        java.util.Map<appeng.api.stacks.AEKey, Long> now = new java.util.HashMap<>();
+        synchronized (ADV) { for (Object o : ADV) ((Inv) o).nw$invKeys(now); }
+        java.util.Map<appeng.api.stacks.AEKey, Long> diff = new java.util.HashMap<>();
+        synchronized (KEY_FLOW) { diff.putAll(KEY_FLOW); }
+        for (var e : now.entrySet()) diff.merge(e.getKey(), -e.getValue(), Long::sum);
+        long abs = 0, net = 0; int bad = 0; StringBuilder s = new StringBuilder();
+        for (var e : diff.entrySet()) {
+            if (e.getValue() == 0) continue;
+            bad++; abs += Math.abs(e.getValue()); net += e.getValue();
+            if (s.length() < 300) s.append(e.getKey()).append('=').append(e.getValue()).append(' ');
+        }
+        return "advKeyBalance{cpus=" + ADV.size() + " keys=" + diff.size() + " nonZeroKeys(must be 0)=" + bad + " absSum=" + abs + " net=" + net
+                + (TEST_KEY_FAULT.isEmpty() ? "" : " testFault=" + TEST_KEY_FAULT + " injected=" + faultDone) + " samples=[" + s.toString().trim() + "]}";
+    }
+
+    static String byKind() {
+        StringBuilder sb = new StringBuilder("byKind{");
+        BY_KIND.forEach((k, a) -> sb.append(k).append("{initial=").append(a[0].sum()).append(" intermediates=").append(a[1].sum())
+                .append(" pushed=").append(a[2].sum()).append(" stored=").append(a[3].sum()).append("} "));
+        return sb.append('}').toString();
+    }
     public static void pushedUnits(long u) { pushed.add(u); PUSHED_IN_CALL.get()[0] += u; }
     public static long pushMark() { return PUSHED_IN_CALL.get()[0]; }
     public static long pushSince(long mark) { return PUSHED_IN_CALL.get()[0] - mark; }
@@ -111,7 +224,7 @@ public final class CraftLedger {
                 + "} out{pushed=" + pushed.sum() + " storedBack=" + storedBack.sum() + "} cpuInvNow=" + now + " unattributedDelta=" + otherDelta.sum()
                 + " invariant(in-out-now)=" + (in - out - now + otherDelta.sum()) + " submits=" + submits.sum() + " execCalls=" + execCalls.sum()
                 + " execMismatch(must be 0)=" + execMismatch.sum() + " jobEnds=" + finishes.sum() + " notEmptyAtJobEnd=" + notEmptyAtEnd.sum()
-                + " samples=" + s + "}";
+                + " samples=" + s + "} " + byKind() + " " + keyBalance();
     }
 
     public static long invariant() {
