@@ -53,6 +53,12 @@ public abstract class CraftPathAdvCpuMixin {
     }
 
     @WrapOperation(method = "executeCrafting", remap = false, at = @At(value = "INVOKE", remap = false,
+            target = "Lappeng/crafting/execution/CraftingCpuHelper;calculatePatternPower([Lappeng/api/stacks/KeyCounter;)D"))
+    private double nw$cpPower(KeyCounter[] in, Operation<Double> op) {
+        return nw$cp.power(() -> op.call((Object) in));
+    }
+
+    @WrapOperation(method = "executeCrafting", remap = false, at = @At(value = "INVOKE", remap = false,
             target = "Lappeng/crafting/execution/CraftingCpuHelper;extractPatternInputs(Lappeng/api/crafting/IPatternDetails;Lappeng/crafting/inv/ICraftingInventory;Lnet/minecraft/world/level/Level;Lappeng/api/stacks/KeyCounter;Lappeng/api/stacks/KeyCounter;)[Lappeng/api/stacks/KeyCounter;"))
     private KeyCounter[] nw$cpExtract(IPatternDetails d, ICraftingInventory inv, Level level, KeyCounter outs, KeyCounter containers,
                                       Operation<KeyCounter[]> op) {

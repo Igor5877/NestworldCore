@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.LongAdder;
  *   <li><b>MAIN-BATCH</b> ({@code craftMainBatch}, default ON; model A only): on the AE2 worker, consecutive attempts of one
  *   task are run on MAIN as ONE synchronous call — the same provider calls in the same order, stopping at the first
  *   success, at the budget or at a provider class that is not audited. The worker reads the energy (SIMULATE, side-effect
- *   free) once BEFORE the batch — vanilla reads it before every push, and nothing but a successful push (always the last
+ *   free) and the pattern power (on the not yet pushed inputs) once BEFORE the batch — vanilla reads it before every push, and nothing but a successful push (always the last
  *   call of a batch) changes it — and AE2's loop is then replayed from the recorded answers (no second call).</li>
  * </ul>
  * Counters: {@code nwcompatae2 gridcensus craftpath}.
@@ -52,7 +52,7 @@ public final class CraftPath {
     static final LongAdder execCalls = new LongAdder(), busyAsked = new LongAdder(), busyTrue = new LongAdder(), busySkips = new LongAdder(),
             pushAsked = new LongAdder(), pushOk = new LongAdder(), pushFailed = new LongAdder(), budgetStops = new LongAdder(),
             batches = new LongAdder(), batchProviders = new LongAdder(), batchRefused = new LongAdder(), batchEnergyShort = new LongAdder(),
-            replayedBusy = new LongAdder(), replayedPush = new LongAdder(), replayedSim = new LongAdder(), unauditedInBatch = new LongAdder(),
+            replayedBusy = new LongAdder(), replayedPush = new LongAdder(), replayedSim = new LongAdder(), replayedPower = new LongAdder(), unauditedInBatch = new LongAdder(),
             jobs = new LongAdder(), firstOkJobs = new LongAdder(), firstOkNanos = new LongAdder(), modulateCalls = new LongAdder();
     static volatile long firstOkMaxNanos;
     static final DoubleAdder energyCharged = new DoubleAdder();
@@ -187,6 +187,22 @@ public final class CraftPath {
             return d;
         }
 
+        /**
+         * calculatePatternPower call site. A replayed provider was already pushed on MAIN, and a crafting machine (molecular
+         * assembler) may have drained the input KeyCounters: the power AE2 computes now must be the one of the inputs BEFORE
+         * the push (computed once before the batch, on the same container) — otherwise the MODULATE charge after a replayed
+         * success would be taken on the drained container (rig finding A11-1S/-2S, Cube Warper: energy per craft 0.11 vs 4.6).
+         */
+        public double power(java.util.function.Supplier<Double> op) {
+            ProviderIter it = iter;
+            Rec r = it != null ? it.current : null;
+            if (r != null && r.powerKnown) {
+                replayedPower.increment();
+                return r.power;
+            }
+            return op.get();
+        }
+
         /** pushPattern call site. */
         public boolean push(ICraftingProvider p, IPatternDetails details, KeyCounter[] in, java.util.function.Supplier<Boolean> op) {
             ProviderIter it = iter;
@@ -223,8 +239,8 @@ public final class CraftPath {
     /** One provider of a MAIN batch: the recorded answers AE2's loop replays. */
     static final class Rec {
         final ICraftingProvider provider;
-        boolean asked, busy, pushKnown, pushed, simKnown, energyShort;
-        double sim;
+        boolean asked, busy, pushKnown, pushed, simKnown, energyShort, powerKnown;
+        double sim, power;
         Throwable busyEx, pushEx;
         long units;
         Map<AEKey, Long> keys;
@@ -290,6 +306,8 @@ public final class CraftPath {
                 r.energyShort = true;
                 r.simKnown = true;
                 r.sim = sim;
+                r.powerKnown = true;
+                r.power = power;
                 replay.add(r);
                 batchEnergyShort.increment();
                 return true;
@@ -310,6 +328,8 @@ public final class CraftPath {
                         }
                         r.simKnown = true;
                         r.sim = sim;
+                        r.powerKnown = true;
+                        r.power = power;
                         r.asked = true;
                         try {
                             if (st.busyCached(p)) {
@@ -394,7 +414,7 @@ public final class CraftPath {
 
     public static String reset() {
         for (LongAdder a : new LongAdder[] { execCalls, busyAsked, busyTrue, busySkips, pushAsked, pushOk, pushFailed, budgetStops, batches,
-                batchProviders, batchRefused, batchEnergyShort, replayedBusy, replayedPush, replayedSim, unauditedInBatch, jobs, firstOkJobs,
+                batchProviders, batchRefused, batchEnergyShort, replayedBusy, replayedPush, replayedSim, replayedPower, unauditedInBatch, jobs, firstOkJobs,
                 firstOkNanos, modulateCalls }) a.reset();
         energyCharged.reset();
         firstOkMaxNanos = 0;
@@ -409,12 +429,12 @@ public final class CraftPath {
         long fo = firstOkJobs.sum();
         return String.format("craftPath{budget=%s attempts=%d busySkip=%s mainBatch=%s energyFast=%s secs=%.1f execCalls=%d "
                         + "busyAsked=%d busyTrue=%d busySkips=%d pushAsked=%d pushOk=%d pushFailed=%d attempts/s=%.1f ok/s=%.2f budgetStops=%d "
-                        + "batches=%d batchProviders=%d batchRefused=%d batchEnergyShort=%d unauditedInBatch=%d replayed{busy=%d push=%d sim=%d} "
+                        + "batches=%d batchProviders=%d batchRefused=%d batchEnergyShort=%d unauditedInBatch=%d replayed{busy=%d push=%d sim=%d power=%d} "
                         + "energy{charged=%.3f modulateCalls=%d perOk=%s} jobs=%d firstOk{jobs=%d meanMs=%s maxMs=%.1f} kernel{fastNested=%d singleResolves=%d}}",
                 BUDGET, BUDGET_ATTEMPTS, BUSY_SKIP, BATCH, net.nestworld.compat.ae2.kernel.Ae2Kernel.FAST, secs, execCalls.sum(),
                 busyAsked.sum(), busyTrue.sum(), busySkips.sum(), pushAsked.sum(), ok, pushFailed.sum(),
                 (busyAsked.sum() + pushAsked.sum()) / secs, ok / secs, budgetStops.sum(), batches.sum(), batchProviders.sum(), batchRefused.sum(),
-                batchEnergyShort.sum(), unauditedInBatch.sum(), replayedBusy.sum(), replayedPush.sum(), replayedSim.sum(), e, modulateCalls.sum(),
+                batchEnergyShort.sum(), unauditedInBatch.sum(), replayedBusy.sum(), replayedPush.sum(), replayedSim.sum(), replayedPower.sum(), e, modulateCalls.sum(),
                 ok > 0 ? String.format("%.6f", e / ok) : "-", jobs.sum(), fo, fo > 0 ? String.format("%.1f", firstOkNanos.sum() / 1e6 / fo) : "-",
                 firstOkMaxNanos / 1e6, Ae2Compat.KERNEL.metrics.fastNested.sum(), Specs.singleResolves());
     }
