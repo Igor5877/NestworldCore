@@ -381,8 +381,21 @@ public final class GridWorker {
             // ownership barrier: the domain is idle and no MAIN commit pass runs — flip commit-queue owners here only
             try {
                 long epoch = (long) EPOCH.invokeExact(h);
+                var srvB = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+                int tickB = srvB == null ? 0 : srvB.getTickCount();
                 for (var e : OWNED.entrySet()) {
                     Owned o = e.getValue();
+                    // 0.10.10 OWNERSHIP-VERIFY: an active grid is re-verified whenever the published epoch moved
+                    if (o.promoted && !o.demotePending && o.claimed != null && o.verifiedEpoch != epoch) {
+                        String v = verify(h, o.claimed);
+                        if (v == null) o.verifiedEpoch = epoch;
+                        else {
+                            ownershipReverifyFailed.increment();
+                            lastPartial = v;
+                            o.demotePending = true;
+                            o.demoteReason = "re-verify at epoch " + epoch + ": " + v;
+                        }
+                    }
                     if (o.promoted && (o.demotePending || o.claimed == null)) {
                         BusTransit.setWorkerOwned(e.getKey(), false);
                         o.promoted = false;
@@ -395,6 +408,21 @@ public final class GridWorker {
                         DEMOTION_REASONS.computeIfAbsent(why.length() > 160 ? why.substring(0, 160) : why, k -> new LongAdder()).increment();
                         o.demoteReason = null;
                     } else if (!o.promoted && !o.demotePending && o.claimed != null && epoch > o.requestedAtEpoch) {
+                        // 0.10.10 OWNERSHIP-VERIFY: promote only when EVERY claimed position is really ours (Core may refuse
+                        // claims: another domain, another type) — an epoch that moved proves nothing about our own claims
+                        String v = verify(h, o.claimed);
+                        if (v != null) {
+                            ownershipPartial.increment();
+                            lastPartial = v;
+                            WorkerAdmission.REASONS.computeIfAbsent("B: " + (v.length() > 120 ? v.substring(0, 120) : v), k -> new LongAdder()).increment();
+                            try { releaseAll(h, o.claimed); } catch (Throwable t) { Ae2Compat.LOG.error("[nestworld-compat-ae2] release after partial ownership failed", t); }
+                            o.claimed = null;
+                            o.requestedAtEpoch = Long.MAX_VALUE;
+                            o.retryAfterTick = tickB + GridOwnership.RECHECK_TICKS;
+                            continue;
+                        }
+                        ownershipVerified.increment();
+                        o.verifiedEpoch = epoch;
                         BusTransit.setWorkerOwned(e.getKey(), true);
                         o.promoted = true;
                         PROMOTED.add(e.getKey());
@@ -514,6 +542,86 @@ public final class GridWorker {
         long requestedAtEpoch = Long.MAX_VALUE;
         boolean promoted, demotePending;           // flipped only at the barrier in awaitAll()
         String demoteReason;                       // attribution (owner: every demotion explained)
+        long verifiedEpoch = Long.MIN_VALUE;       // 0.10.10: epoch at which every claimed position was last verified
+        int retryAfterTick = Integer.MIN_VALUE;    // 0.10.10: after a partial / refused claim set, no new claim before this tick
+    }
+
+    // ---------------------------------------------------------------- 0.10.10 OWNERSHIP-VERIFY (MAIN only)
+    /** (level, pos) → the grid whose claim request this addon sent: exclusivity, so a release never decrements another
+     *  grid's Core reference count (Core counts refs per domain, not per grid). */
+    private static final Map<ResourceKey<Level>, java.util.HashMap<Long, Grid>> POS_OWNER = new java.util.HashMap<>();
+    public static final LongAdder ownershipVerified = new LongAdder(), ownershipPartial = new LongAdder(), ownershipReverifyFailed = new LongAdder(),
+            sharedPositionRefusals = new LongAdder(), unknownOwnerRefusals = new LongAdder(), releaseNotApplied = new LongAdder(),
+            positionsVerified = new LongAdder();
+    static volatile String lastPartial = "-";
+    /** TEST-ONLY (rig): claim all positions but one (as if Core refused it): promotion must stay off (negative control). */
+    static final boolean TEST_OWNERSHIP_DROP = RigTools.flag("testOwnershipDrop");
+
+    /** null ⇒ every position of {@code p} is published as owned by the domain, loaded, and holds the recorded BE of the claimed type. */
+    private static String verify(Object h, GridOwnership.Participants p) {
+        int total = 0;
+        StringBuilder why = null;
+        var srv = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+        for (var e : p.positions().entrySet()) {
+            long[] pos = e.getValue();
+            String[] types = p.types().get(e.getKey());
+            net.minecraft.world.level.block.entity.BlockEntity[] bes = p.bes().get(e.getKey());
+            net.minecraft.server.level.ServerLevel lvl = srv == null ? null : srv.getLevel(e.getKey());
+            total += pos.length;
+            String v = AdmissionLogic.verifyOwnership(pos.length,
+                    i -> { try { return (boolean) OWNS.invokeExact(h, e.getKey(), pos[i]); } catch (Throwable t) { return false; } },
+                    i -> lvl != null && lvl.getChunkSource().getChunkNow(net.minecraft.core.BlockPos.getX(pos[i]) >> 4, net.minecraft.core.BlockPos.getZ(pos[i]) >> 4) != null,
+                    i -> {
+                        var ch = lvl.getChunkSource().getChunkNow(net.minecraft.core.BlockPos.getX(pos[i]) >> 4, net.minecraft.core.BlockPos.getZ(pos[i]) >> 4);
+                        var be = ch == null ? null : ch.getBlockEntity(net.minecraft.core.BlockPos.of(pos[i]), net.minecraft.world.level.chunk.LevelChunk.EntityCreationType.CHECK);
+                        if (be == null || be.isRemoved() || (bes != null && bes[i] != null && be != bes[i])) return false;
+                        var k = net.minecraft.world.level.block.entity.BlockEntityType.getKey(be.getType());
+                        return k != null && k.toString().equals(types[i]);
+                    });
+            if (v != null) { why = new StringBuilder(e.getKey().location() + " " + v); break; }
+        }
+        positionsVerified.add(total);
+        return why == null ? null : why.toString();
+    }
+
+    /** MAIN, before claiming: exclusive positions only; a position the domain already owns without our record ⇒ unknown owner. */
+    private static String claimable(Object h, Grid grid, GridOwnership.Participants p) throws Throwable {
+        for (var e : p.positions().entrySet()) {
+            var m = POS_OWNER.get(e.getKey());
+            for (long pos : e.getValue()) {
+                Grid other = m == null ? null : m.get(pos);
+                if (other != null && other != grid) { sharedPositionRefusals.increment(); return "position shared with another grid at " + net.minecraft.core.BlockPos.of(pos).toShortString(); }
+                if (other == null && (boolean) OWNS.invokeExact(h, e.getKey(), pos)) { unknownOwnerRefusals.increment(); return "domain already owns " + net.minecraft.core.BlockPos.of(pos).toShortString() + " without a record (unknown previous owner)"; }
+            }
+        }
+        return null;
+    }
+
+    private static void recordClaim(Grid grid, GridOwnership.Participants p, boolean claim) {
+        for (var e : p.positions().entrySet()) {
+            var m = POS_OWNER.computeIfAbsent(e.getKey(), k -> new java.util.HashMap<>());
+            for (long pos : e.getValue()) {
+                if (claim) m.put(pos, grid);
+                else m.remove(pos, grid);
+            }
+        }
+    }
+
+    /** MAIN: admission refused for a grid (WORKER-GATE): release its claims (applied at the next barrier, where it is demoted). */
+    private static void admissionLost(Grid grid, String why) {
+        Owned o = OWNED.get(grid);
+        if (o == null) return;
+        Object h = handle;
+        if (o.claimed != null && h != null && RELEASE != null) {
+            try { releaseAll(h, o.claimed); } catch (Throwable t) { Ae2Compat.LOG.error("[nestworld-compat-ae2] release on lost admission failed", t); }
+            o.claimed = null;
+            o.requestedAtEpoch = Long.MAX_VALUE;
+        }
+        if (o.promoted && !o.demotePending) {
+            o.demotePending = true;
+            o.demoteReason = "admission lost: " + why;
+            WorkerAdmission.lostAdmission.increment();
+        }
     }
     private static final Map<Grid, Owned> OWNED = new java.util.HashMap<>();
     /** Any-thread view of promoted (model A) grids — AE2-UNPIN-001 DeferredTickOps. */
@@ -552,19 +660,41 @@ public final class GridWorker {
             return false;
         }
         long epoch = (long) EPOCH.invokeExact(h);
-        if (o.claimed != null && o.claimed.sameAs(p)) o.claimed = p;   // recomputed, unchanged: keep the claim
+        if (o.claimed != null && o.claimed.sameAs(p)) {   // recomputed, unchanged: keep the claim (ledger follows the new object)
+            recordClaim(grid, o.claimed, false);
+            o.claimed = p;
+            recordClaim(grid, p, true);
+        }
         if (o.claimed != p) {
             if (o.claimed != null) releaseAll(h, o.claimed);
             if (o.promoted) {                              // new participant set: back to B until the next barrier settles
                 o.demotePending = true;
                 o.demoteReason = "participant set changed nodes=" + grid.size() + " positions " + (o.claimed == null ? -1 : o.claimed.size()) + "→" + p.size();
             }
+            o.claimed = null;
+            o.requestedAtEpoch = Long.MAX_VALUE;
+            if (tick < o.retryAfterTick) return false;      // 0.10.10: back-off after a partial / refused claim set
+            String nc = claimable(h, grid, p);              // 0.10.10: exclusive positions, no unknown previous owner
+            if (nc != null) {
+                o.retryAfterTick = tick + GridOwnership.RECHECK_TICKS;
+                WorkerAdmission.REASONS.computeIfAbsent("B: no claim: " + (nc.length() > 120 ? nc.substring(0, 120) : nc), k -> new LongAdder()).increment();
+                return false;
+            }
+            boolean dropOne = TEST_OWNERSHIP_DROP;
             for (var e : p.positions().entrySet()) {
                 CLAIMED_LEVELS_EVER.add(e.getKey());   // APPFLUX-COALESCE (before the claim can be published)
-                CLAIM.invokeExact(h, e.getKey(), e.getValue(), p.types().get(e.getKey()));
+                long[] pos = e.getValue();
+                String[] ty = p.types().get(e.getKey());
+                if (dropOne && pos.length > 1) {         // TEST-ONLY: one position never requested (as if Core refused it)
+                    dropOne = false;
+                    pos = java.util.Arrays.copyOfRange(pos, 1, pos.length);
+                    ty = java.util.Arrays.copyOfRange(ty, 1, ty.length);
+                }
+                CLAIM.invokeExact(h, e.getKey(), pos, ty);
                 claimRequests.increment();
             }
             o.claimed = p;
+            recordClaim(grid, p, true);
             o.requestedAtEpoch = epoch;
             return false;
         }
@@ -572,6 +702,9 @@ public final class GridWorker {
     }
 
     private static void releaseAll(Object h, GridOwnership.Participants p) throws Throwable {
+        Grid g = null;
+        for (var oe : OWNED.entrySet()) if (oe.getValue().claimed == p) { g = oe.getKey(); break; }
+        if (g != null) recordClaim(g, p, false);
         for (var e : p.positions().entrySet()) {
             RELEASE.invokeExact(h, e.getKey(), e.getValue());
             releaseRequests.increment();

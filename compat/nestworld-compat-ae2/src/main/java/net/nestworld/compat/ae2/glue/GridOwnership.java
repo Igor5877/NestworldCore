@@ -32,7 +32,8 @@ final class GridOwnership {
     static final int MAX_PARTICIPANTS = Integer.getInteger("nestworld.compatAe2.ownershipMax", 50_000);
     static final int RECHECK_TICKS = 200;
 
-    record Participants(Map<ResourceKey<Level>, long[]> positions, Map<ResourceKey<Level>, String[]> types, String refusal) {
+    record Participants(Map<ResourceKey<Level>, long[]> positions, Map<ResourceKey<Level>, String[]> types, String refusal,
+                        Map<ResourceKey<Level>, BlockEntity[]> bes) {   // bes: identity at compute time (0.10.10 promotion check)
         /** Same claimable content (positions + expected types), regardless of object identity / recompute. */
         int size() { int n = 0; for (long[] a : positions.values()) n += a.length; return n; }
 
@@ -115,6 +116,7 @@ final class GridOwnership {
     }
 
     private static Participants compute(Grid grid) {
+        OUT_BE.get().clear();
         Map<ResourceKey<Level>, Map<Long, String>> out = new HashMap<>();
         Set<Long> hostKeys = new HashSet<>();
         List<BlockEntity> hosts = new ArrayList<>();
@@ -264,6 +266,7 @@ final class GridOwnership {
         lastTransitCovered = transitCovered;
         Map<ResourceKey<Level>, long[]> pos = new HashMap<>();
         Map<ResourceKey<Level>, String[]> types = new HashMap<>();
+        Map<ResourceKey<Level>, BlockEntity[]> bes = new HashMap<>();
         for (var e : out.entrySet()) {
             var sorted = new java.util.TreeMap<>(e.getValue());
             e.getValue().clear();
@@ -271,11 +274,14 @@ final class GridOwnership {
             long[] p = new long[e.getValue().size()];
             String[] t = new String[p.length];
             int i = 0;
-            for (var pe : e.getValue().entrySet()) { p[i] = pe.getKey(); t[i] = pe.getValue(); i++; }
+            BlockEntity[] b = new BlockEntity[p.length];
+            Map<Long, BlockEntity> lb = OUT_BE.get().getOrDefault(e.getKey(), Map.of());
+            for (var pe : e.getValue().entrySet()) { p[i] = pe.getKey(); t[i] = pe.getValue(); b[i] = lb.get(pe.getKey()); i++; }
             pos.put(e.getKey(), p);
             types.put(e.getKey(), t);
+            bes.put(e.getKey(), b);
         }
-        return new Participants(pos, types, null);
+        return new Participants(pos, types, null, bes);
     }
 
     /** Coverage census (read-only diagnostics): every uncovered (host/part → neighbour type) pair of the last
@@ -354,12 +360,16 @@ final class GridOwnership {
     }
 
     private static Participants refuse(String why) {
-        return new Participants(Map.of(), Map.of(), why);
+        return new Participants(Map.of(), Map.of(), why, Map.of());
     }
+
+    /** BE identity per claimed position of the computation in progress (MAIN only; compute() is not reentrant). */
+    private static final ThreadLocal<Map<ResourceKey<Level>, Map<Long, BlockEntity>>> OUT_BE = ThreadLocal.withInitial(HashMap::new);
 
     private static boolean put(Map<ResourceKey<Level>, Map<Long, String>> out, BlockEntity be) {
         String t = typeOf(be);
         if (t == null) return false;
+        OUT_BE.get().computeIfAbsent(be.getLevel().dimension(), k -> new HashMap<>()).put(be.getBlockPos().asLong(), be);
         return out.computeIfAbsent(be.getLevel().dimension(), k -> new HashMap<>()).put(be.getBlockPos().asLong(), t) == null;
     }
 
