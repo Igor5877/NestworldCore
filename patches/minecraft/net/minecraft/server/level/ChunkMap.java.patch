@@ -880,6 +880,20 @@
     private boolean m_198874_(ChunkHolder p_198875_) {
        if (!p_198875_.m_140095_()) {
           return false;
+@@ -801,6 +_,13 @@
+       this.f_140138_.m_63796_(p_140259_.m_7697_());
+       if (!p_140259_.m_6344_()) {
+          return false;
++      } else if (p_140259_ instanceof LevelChunk nestworldDead && nestworldDead.nestworldIsUnloaded()) {
++         // NestWorld CHUNK-BE-SAVE-001: this LevelChunk was already unloaded (ServerLevel.unload cleared its block
++         // entities and its light was dropped) and then marked unsaved again through a stale reference. Its data on disk
++         // is the save its unload wrote; serialising it now would replace that with block_entities = [] and no light.
++         p_140259_.m_8092_(false);
++         net.nestworld.region.StopSave.onDeadChunkSaveRefused(p_140259_.m_7697_());
++         return false;
+       } else {
+          p_140259_.m_8092_(false);
+          ChunkPos chunkpos = p_140259_.m_7697_();
 @@ -819,8 +_,10 @@
  
              this.f_140133_.m_46473_().m_6174_("chunkSave");

@@ -124,6 +124,33 @@
           }
  
        });
+@@ -472,6 +_,26 @@
+       this.f_62775_ = p_62914_;
+    }
+ 
++   // NestWorld CHUNK-BE-SAVE-001: false once ChunkMap's unload of this chunk has begun (setLoaded(false)). Core caches
++   // that hand out LevelChunk references without going through the ChunkHolder (ServerChunkCache.nestworldLoadedFull,
++   // a region thread's chunk cache) must not return a chunk with loaded == false: vanilla would not reach it any more.
++   public boolean nestworldIsLoaded() {
++      return this.f_62775_;
++   }
++
++   // NestWorld CHUNK-BE-SAVE-001: set by ServerLevel.unload(LevelChunk) right before its block entities are cleared and its
++   // light is dropped. Such a chunk object is dead: serialising it would write block_entities = [] (and no light) over
++   // the real data, so ChunkMap.save refuses it.
++   private volatile boolean nestworldUnloaded;
++
++   public void nestworldMarkUnloaded() {
++      this.nestworldUnloaded = true;
++   }
++
++   public boolean nestworldIsUnloaded() {
++      return this.nestworldUnloaded;
++   }
++
+    public Level m_62953_() {
+       return this.f_62776_;
+    }
 @@ -564,6 +_,7 @@
     }
  

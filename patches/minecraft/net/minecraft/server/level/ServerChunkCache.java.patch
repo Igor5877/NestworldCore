@@ -1,6 +1,6 @@
 --- a/net/minecraft/server/level/ServerChunkCache.java
 +++ b/net/minecraft/server/level/ServerChunkCache.java
-@@ -63,6 +_,32 @@
+@@ -63,6 +_,34 @@
     private final long[] f_8337_ = new long[4];
     private final ChunkStatus[] f_8338_ = new ChunkStatus[4];
     private final ChunkAccess[] f_8339_ = new ChunkAccess[4];
@@ -11,6 +11,8 @@
 +   // measured. Reported via /nestworld chunkstats.
 +   public final java.util.concurrent.atomic.AtomicLong nestworldChunkLookups = new java.util.concurrent.atomic.AtomicLong();
 +   public final java.util.concurrent.atomic.AtomicLong nestworldFastPathHits = new java.util.concurrent.atomic.AtomicLong();
++   /** CHUNK-BE-SAVE-001: snapshot entries skipped because the chunk was already unloaded (nestworldIsLoaded() == false). */
++   public final java.util.concurrent.atomic.AtomicLong nestworldFastPathStaleSkips = new java.util.concurrent.atomic.AtomicLong();
 +   public final java.util.concurrent.atomic.AtomicLong nestworldBlockingCalls = new java.util.concurrent.atomic.AtomicLong();
 +   public final java.util.concurrent.atomic.AtomicLong nestworldWaitNanos = new java.util.concurrent.atomic.AtomicLong();
 +   public final java.util.concurrent.atomic.AtomicLong nestworldProxyCreations = new java.util.concurrent.atomic.AtomicLong();
@@ -92,7 +94,7 @@
           return CompletableFuture.supplyAsync(() -> {
              return this.m_7587_(p_8360_, p_8361_, p_8362_, p_8363_);
           }, this.f_8332_).join();
-@@ -117,6 +_,37 @@
+@@ -117,6 +_,43 @@
           profilerfiller.m_6174_("getChunk");
           long i = ChunkPos.m_45589_(p_8360_, p_8361_);
  
@@ -121,10 +123,16 @@
 +         nestworldChunkLookups.incrementAndGet();
 +         if (p_8362_ == ChunkStatus.f_62326_ && p_8363_) {
 +            LevelChunk nestworldFast = this.nestworldLoadedFull.get(i);
-+            if (nestworldFast != null) {
++            // CHUNK-BE-SAVE-001: the snapshot is refreshed once per region tick, so it still holds chunks unloaded since
++            // (later in the same tick, or during the stop sequence when no tick runs any more). Handing out such a dead
++            // chunk let a block-entity onChunkUnloaded callback (AE2 grid destroy -> detector setBlock) mark it unsaved,
++            // and ChunkMap then saved it with its block entities already cleared: block_entities = [] on disk. A dead
++            // chunk falls through to the vanilla path below, exactly as vanilla would treat an unloaded position.
++            if (nestworldFast != null && nestworldFast.nestworldIsLoaded()) {
 +               nestworldFastPathHits.incrementAndGet();
 +               return nestworldFast;
 +            }
++            if (nestworldFast != null) nestworldFastPathStaleSkips.incrementAndGet();
 +         }
 +
           for(int j = 0; j < 4; ++j) {
@@ -307,7 +315,7 @@
              Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure> either = chunkholder.m_140080_(ChunkStatus.f_62326_).getNow((Either<ChunkAccess, ChunkHolder.ChunkLoadingFailure>)null);
              if (either == null) {
                 return null;
-@@ -180,6 +_,94 @@
+@@ -180,6 +_,97 @@
        }
     }
  
@@ -320,13 +328,15 @@
 +      // RegionThread — the per-thread chunk cache exists only on region threads (was a ClassCastException per call).
 +      net.nestworld.region.RegionThread regionThread = Thread.currentThread() instanceof net.nestworld.region.RegionThread nestworldRt ? nestworldRt : null;
 +      long i = ChunkPos.m_45589_(p_x, p_z);
++      // CHUNK-BE-SAVE-001: every source below can still hold a chunk whose unload has begun since it was cached /
++      // published; such a chunk is never returned (see getChunk's fast path) -- the caller sees "not loaded".
 +      LevelChunk cached = regionThread != null ? regionThread.getCachedChunk(i) : null;
-+      if (cached != null) return cached;
++      if (cached != null && cached.nestworldIsLoaded()) return cached;
 +      // Reliable read of the main-published loaded-FULL snapshot: avoids missing an
 +      // already-loaded chunk (stale visibleChunkMap from off-main) and blocking on
 +      // getChunk, which caused a park/unpark herd on the main thread under load.
 +      LevelChunk pub = this.nestworldLoadedFull.get(i);
-+      if (pub != null) { if (regionThread != null) regionThread.cacheChunk(i, pub); return pub; }
++      if (pub != null && pub.nestworldIsLoaded()) { if (regionThread != null) regionThread.cacheChunk(i, pub); return pub; }
 +      ChunkHolder chunkholder = this.m_8364_(i);
 +      if (chunkholder == null) return null;
 +      LevelChunk result = null;
@@ -339,6 +349,7 @@
 +            if (chunkaccess instanceof LevelChunk) result = (LevelChunk)chunkaccess;
 +         }
 +      }
++      if (result != null && !result.nestworldIsLoaded()) result = null;   // CHUNK-BE-SAVE-001
 +      if (result != null && regionThread != null) regionThread.cacheChunk(i, result);
 +      return result;
 +   }
