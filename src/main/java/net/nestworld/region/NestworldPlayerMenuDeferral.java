@@ -9,7 +9,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.LongAdder;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -32,6 +34,13 @@ import org.apache.logging.log4j.Logger;
  * </ol>
  * Players not routed by the experiment never see a marker: {@link #skipInRoutedTick} and {@link #deferBroadcast}
  * return false after one ThreadLocal read, so their behaviour is unchanged.
+ *
+ * <p>MENU-PIN-AFFINITY-001 (docs/MENU-PIN-AFFINITY-001.md, flag {@code -Dnestworld.menuPinAffinity}, default true)
+ * extends this to every player tick that runs off the main thread, for menus pinned to MAIN ({@link MenuPinAffinity}):
+ * a passenger player is ticked by its vehicle (on the vehicle owner's region thread) — MAIN runs its pinned menu's unit
+ * in step 3b ({@link #preRunPassengerOnMain}) and the call site skips it ({@link #skipInRoutedTick}, which despite its
+ * name now decides for every player tick); with the split flag off, a routed player's pinned menu still goes to MAIN;
+ * any other {@code broadcastChanges()} of a pinned menu reached off the main thread is queued for MAIN.
  */
 public final class NestworldPlayerMenuDeferral {
     private static final Logger LOGGER = LogManager.getLogger("NestWorld/PlayerMenuDeferral");
@@ -63,14 +72,93 @@ public final class NestworldPlayerMenuDeferral {
         }
     }
 
-    /** MAIN, before the routed player's tick is bucketed: run the menu unit here (flag on only). */
+    /**
+     * MAIN, before the routed player's tick is bucketed: run the menu unit here. Flag on: every menu. Flag off:
+     * only a menu pinned to MAIN (MENU-PIN-AFFINITY-001); the routed call site then skips it by the tick stamp.
+     */
     public static void preRunOnMain(ServerPlayer player) {
-        if (!ENABLED) return;
+        mainThread = Thread.currentThread();
         AbstractContainerMenu menu = player.containerMenu;
+        if (!ENABLED) {
+            String owner = MenuPinAffinity.ENABLED ? MenuPinAffinity.pinnedOwner(menu, player) : null;
+            if (owner != null) runPinnedUnitOnMain(player, owner);
+            return;
+        }
         player.nestworldTickContainerMenu();
         PRE_RUN_ON_MAIN.increment();
         count(PRE_RUN_BY_CLASS, menu);
         lastPreRunThread = Thread.currentThread().getName();
+    }
+
+    // ---- MENU-PIN-AFFINITY-001 ------------------------------------------------------------------------------------
+
+    /** Server thread, captured on MAIN (step 3b); null before the first tick (then nothing is deferred). */
+    private static volatile Thread mainThread;
+    /** Player UUID → server tick in which MAIN ran that player's pinned menu unit (pre-run). */
+    private static final Map<java.util.UUID, Integer> MAIN_UNIT_TICK = new ConcurrentHashMap<>();
+
+    private static boolean ranOnMainThisTick(ServerPlayer p) {
+        Integer t = MAIN_UNIT_TICK.get(p.getUUID());
+        return t != null && t == p.server.getTickCount();
+    }
+
+    private static void runPinnedUnitOnMain(ServerPlayer player, String owner) {
+        player.nestworldTickContainerMenu();
+        MAIN_UNIT_TICK.put(player.getUUID(), player.server.getTickCount());
+        MenuPinAffinity.count(MenuPinAffinity.UNITS_ON_MAIN, owner);
+        MenuPinAffinity.lastMainUnitThread = Thread.currentThread().getName();
+    }
+
+    /**
+     * MAIN, step 3b, for a player that is a passenger (its tick is run by the root vehicle's tick — on the vehicle
+     * owner's region thread unless the vehicle is pinned): when its open menu is pinned to MAIN, MAIN runs the menu
+     * unit here, once per server tick, before the region round; the call site in the passenger's tick then skips it.
+     * Not run when vanilla would not tick the passenger this tick (removed, other level, vehicle not entity-ticking).
+     */
+    public static void preRunPassengerOnMain(ServerLevel level, ServerPlayer player) {
+        mainThread = Thread.currentThread();
+        if (!MenuPinAffinity.ENABLED) return;
+        if (player.isRemoved() || player.level() != level || !player.isPassenger()) return;
+        Entity root = player.getRootVehicle();
+        if (root == player || root.isRemoved() || !level.isPositionEntityTicking(root.blockPosition())) return;
+        String owner = MenuPinAffinity.pinnedOwner(player.containerMenu, player);
+        if (owner == null) return;
+        runPinnedUnitOnMain(player, owner);
+    }
+
+    /** Call site, not a routed-self tick (or routed with the split flag off). True = skip the unit here. */
+    private static boolean affinitySkip(ServerPlayer self) {
+        if (self.server.isSameThread()) {
+            // a passenger whose vehicle ticks on MAIN after MAIN already ran the unit this tick
+            if (MenuPinAffinity.ENABLED && self.isPassenger() && ranOnMainThisTick(self)) {
+                MenuPinAffinity.MAIN_DUPLICATE_SKIPS.increment();
+                return true;
+            }
+            return false;
+        }
+        AbstractContainerMenu menu = self.containerMenu;
+        String owner = MenuPinAffinity.pinnedOwner(menu, self);
+        String thread = Thread.currentThread().getName();
+        if (!MenuPinAffinity.ENABLED) {
+            if (owner != null) {
+                MenuPinAffinity.count(MenuPinAffinity.PINNED_OFF_MAIN, owner);
+                MenuPinAffinity.lastPinnedOffMainThread = thread;
+            } else if (menu != null) {
+                MenuPinAffinity.count(MenuPinAffinity.UNPINNED_OFF_MAIN, menu.getClass().getName());
+                MenuPinAffinity.lastUnpinnedOffMainThread = thread;
+            }
+            return false;
+        }
+        if (owner != null || ranOnMainThisTick(self)) {
+            MenuPinAffinity.count(MenuPinAffinity.REGION_SKIPS, owner != null ? owner : "(ran on MAIN this tick)");
+            MenuPinAffinity.lastRegionSkipThread = thread;
+            return true;
+        }
+        if (menu != null) {
+            MenuPinAffinity.count(MenuPinAffinity.UNPINNED_OFF_MAIN, menu.getClass().getName());
+            MenuPinAffinity.lastUnpinnedOffMainThread = thread;
+        }
+        return false;
     }
 
     /** Routed Runnable, around {@code level.tickNonPassenger(player)}. */
@@ -87,9 +175,13 @@ public final class NestworldPlayerMenuDeferral {
      * off it never skips but records that the menu was ticked on the routed (region) thread — negative control.
      */
     public static boolean skipInRoutedTick(ServerPlayer self) {
-        if (!isRoutedSelf(self)) return false;
+        if (!isRoutedSelf(self)) {
+            // MENU-PIN-AFFINITY-001: every other player tick (passengers on a region thread, vehicles on MAIN).
+            return affinitySkip(self);
+        }
         lastRoutedTickThread = Thread.currentThread().getName();
         if (!ENABLED) {
+            if (affinitySkip(self)) return true;   // pinned menu: MAIN ran it (pre-run) or runs it next tick
             RAN_OFF_MAIN.increment();
             count(OFF_MAIN_BY_CLASS, self.containerMenu);
             lastOffMainThread = Thread.currentThread().getName();
@@ -107,8 +199,14 @@ public final class NestworldPlayerMenuDeferral {
 
     /** AbstractContainerMenu.broadcastChanges() head: true = queued for MAIN (only on a routed-tick thread). */
     public static boolean deferBroadcast(AbstractContainerMenu menu) {
-        if (ROUTED.get() == null) return false;
+        if (ROUTED.get() == null) {
+            // MENU-PIN-AFFINITY-001: a pinned menu's broadcast reached on any thread other than MAIN → MAIN.
+            Thread main = mainThread;
+            if (main == null || Thread.currentThread() == main || !MenuPinAffinity.ENABLED) return false;
+            return deferPinned(menu);
+        }
         if (!ENABLED) {
+            if (MenuPinAffinity.ENABLED && deferPinned(menu)) return true;
             BROADCASTS_OFF_MAIN.increment();
             return false;
         }
@@ -118,8 +216,17 @@ public final class NestworldPlayerMenuDeferral {
         return true;
     }
 
+    private static boolean deferPinned(AbstractContainerMenu menu) {
+        String owner = MenuPinAffinity.pinnedOwner(menu, null);
+        if (owner == null) return false;
+        PENDING_BROADCASTS.add(menu);
+        MenuPinAffinity.count(MenuPinAffinity.DEFERRED_BROADCASTS, owner);
+        return true;
+    }
+
     /** MAIN, right after the player-tick round (every tick; a no-op when nothing is queued). */
     public static void drainOnMain() {
+        mainThread = Thread.currentThread();
         if (PENDING_BROADCASTS.isEmpty()) return;
         Set<AbstractContainerMenu> seen = Collections.newSetFromMap(new IdentityHashMap<>());
         for (AbstractContainerMenu m; (m = PENDING_BROADCASTS.poll()) != null; ) {

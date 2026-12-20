@@ -62,6 +62,10 @@ public final class PlayerUseItemDispatcher {
             return Optional.empty();
         }
         ServerLevel level = player.serverLevel();
+        // MENU-PIN-AFFINITY-001: item use may open a menu (e.g. a portable terminal); a pinned item / open menu stays on MAIN.
+        if (MenuPinAffinity.keepInteractionOnMain("useItem", player, null, null, player.getItemInHand(hand), null)) {
+            return Optional.empty();
+        }
         WorldRegion owner = resolveByPosition(level, player.getX(), player.getZ());
         if (owner == null) {
             return Optional.empty();

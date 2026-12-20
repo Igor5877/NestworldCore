@@ -551,6 +551,7 @@ public final class NestworldCommand {
                                                 com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "name")))))
                         .then(Commands.literal("list").executes(ctx -> playerTickExperimentList(ctx.getSource())))
                         .then(Commands.literal("status").executes(ctx -> playerTickExperimentStatus(ctx.getSource()))))
+                .then(Commands.literal("menuaffinity").executes(ctx -> menuAffinityStatus(ctx.getSource())))
                 .then(Commands.literal("playerattackexperiment")
                         .then(Commands.literal("add")
                                 .then(Commands.argument("name", com.mojang.brigadier.arguments.StringArgumentType.word())
@@ -1360,6 +1361,12 @@ public final class NestworldCommand {
                     NestworldChat.Health.WARNING)));
         }
         lines.addAll(NestworldChat.tickDurationRows(loc, TickDurationHistory.SERVER));
+        // MENU-PIN-AFFINITY-001: only shown once a pinned menu was routed (or with the kill switch off).
+        String menuAffinity = MenuPinAffinity.compactSummary();
+        if (menuAffinity != null) {
+            lines.add(NestworldChat.indent(1, NestworldChat.kv(
+                    NestworldChat.tr(loc, "Pinned menus", "Закріплені меню"), menuAffinity)));
+        }
         lines.add(NestworldChat.blank());
     }
 
@@ -1992,6 +1999,17 @@ public final class NestworldCommand {
         src.sendSuccess(() -> Component.literal("NW #31.3 player-tick experiment: masterFlag=" + masterFlag
                 + " size=" + net.nestworld.region.PlayerTickExperiment.size()), false);
         for (String line : net.nestworld.region.NestworldPlayerMenuDeferral.statusLines()) {
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        for (String line : net.nestworld.region.MenuPinAffinity.statusLines()) {
+            src.sendSuccess(() -> Component.literal(line), false);
+        }
+        return 1;
+    }
+
+    /** MENU-PIN-AFFINITY-001 counters: pinned menus ticked on MAIN / skipped on region threads, by owner namespace. */
+    private static int menuAffinityStatus(CommandSourceStack src) {
+        for (String line : net.nestworld.region.MenuPinAffinity.statusLines()) {
             src.sendSuccess(() -> Component.literal(line), false);
         }
         return 1;
