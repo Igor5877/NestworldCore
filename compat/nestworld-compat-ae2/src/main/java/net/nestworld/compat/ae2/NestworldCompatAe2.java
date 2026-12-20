@@ -54,6 +54,9 @@ public final class NestworldCompatAe2 {
             MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.entity.player.PlayerContainerEvent.Open e) ->
                     net.nestworld.compat.ae2.glue.DiagJournal.menuOpened(e.getEntity(), e.getContainer()));
         }
+        // 0.10.11 ENERGY-FAST: the server thread's kernel section is read from a field (ServerStartingEvent runs on it)
+        if (Ae2CompatMixinPlugin.isActive()) MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStartingEvent e) ->
+                Ae2Compat.KERNEL.bindHotThread());
         // AE2-MAINTHREAD-SELFPIN-001: the addon keeps AE2 pinned to MAIN for this run unless world/config pins already do
         if (Ae2CompatMixinPlugin.isActive()) {
             MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStartedEvent e) ->

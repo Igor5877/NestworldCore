@@ -24,6 +24,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.nestworld.compat.ae2.glue.Ae2Compat;
 import net.nestworld.compat.ae2.glue.NwEnergyService;
 import net.nestworld.compat.ae2.glue.Specs;
+import net.nestworld.compat.ae2.kernel.Ae2Kernel;
 import net.nestworld.compat.ae2.kernel.DomainLock;
 import net.nestworld.compat.ae2.kernel.DomainSpec;
 import net.nestworld.compat.ae2.kernel.NestedRefusal;
@@ -58,9 +59,29 @@ public abstract class EnergyServiceMixin implements NwEnergyService {
     @Unique private volatile double nw$pubStored;
     @Unique private volatile double nw$pubMaxStored;
 
+    @Unique private java.util.List<DomainLock> nw$self;
+
     @Override
     public DomainLock nw$lock() {
         return nw$lock;
+    }
+
+    @Override
+    public java.util.List<DomainLock> nw$selfLocks() {
+        java.util.List<DomainLock> l = nw$self;           // immutable, final fields: a racy first build is benign
+        if (l == null) nw$self = l = java.util.List.of(nw$lock);
+        return l;
+    }
+
+    /**
+     * 0.10.11 ENERGY-FAST nested entry: no overlay connection ⇒ this entry's member set is exactly {this lock}; if the
+     * thread's section already holds it, the kernel only adds a nesting level (Ae2Kernel#enterNestedHeld). null ⇒
+     * the general guarded path. A NestedRefusal from inside the body is still caught by the same wrapper below.
+     */
+    @Unique
+    private Object nw$fastEnter() {
+        if (!Ae2Kernel.FAST || !((EnergyService) (Object) this).getOverlayGridConnections().isEmpty()) return null;
+        return KERNEL.enterNestedHeld(nw$lock);
     }
 
     @Override
@@ -93,6 +114,14 @@ public abstract class EnergyServiceMixin implements NwEnergyService {
     @WrapMethod(method = "injectPower")
     private double nw$injectPower(double amt, Actionable mode, Operation<Double> op) {
         try {
+            Object fast = nw$fastEnter();
+            if (fast != null) {
+                try {
+                    return op.call(amt, mode);
+                } finally {
+                    KERNEL.exitNestedHeld(fast);
+                }
+            }
             return KERNEL.guardedUnchecked(nw$spec(), () -> op.call(amt, mode));
         } catch (NestedRefusal r) {
             return amt;                                   // nothing injected: full leftover
@@ -102,6 +131,14 @@ public abstract class EnergyServiceMixin implements NwEnergyService {
     @WrapMethod(method = "injectProviderPower")
     private double nw$injectProviderPower(double amt, Actionable mode, Operation<Double> op) {
         try {
+            Object fast = nw$fastEnter();
+            if (fast != null) {
+                try {
+                    return op.call(amt, mode);
+                } finally {
+                    KERNEL.exitNestedHeld(fast);
+                }
+            }
             return KERNEL.guardedUnchecked(nw$spec(), () -> op.call(amt, mode));
         } catch (NestedRefusal r) {
             return amt;
@@ -111,6 +148,14 @@ public abstract class EnergyServiceMixin implements NwEnergyService {
     @WrapMethod(method = "extractAEPower")
     private double nw$extractAEPower(double amt, Actionable mode, PowerMultiplier pm, Operation<Double> op) {
         try {
+            Object fast = nw$fastEnter();
+            if (fast != null) {
+                try {
+                    return op.call(amt, mode, pm);
+                } finally {
+                    KERNEL.exitNestedHeld(fast);
+                }
+            }
             return KERNEL.guardedUnchecked(nw$spec(), () -> op.call(amt, mode, pm));
         } catch (NestedRefusal r) {
             return 0.0;                                   // nothing extracted
@@ -120,6 +165,14 @@ public abstract class EnergyServiceMixin implements NwEnergyService {
     @WrapMethod(method = "extractProviderPower")
     private double nw$extractProviderPower(double amt, Actionable mode, Operation<Double> op) {
         try {
+            Object fast = nw$fastEnter();
+            if (fast != null) {
+                try {
+                    return op.call(amt, mode);
+                } finally {
+                    KERNEL.exitNestedHeld(fast);
+                }
+            }
             return KERNEL.guardedUnchecked(nw$spec(), () -> op.call(amt, mode));
         } catch (NestedRefusal r) {
             return 0.0;

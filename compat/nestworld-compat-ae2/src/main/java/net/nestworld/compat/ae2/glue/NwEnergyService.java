@@ -7,6 +7,9 @@ import net.nestworld.compat.ae2.kernel.DomainLock;
 public interface NwEnergyService {
     DomainLock nw$lock();
 
+    /** 0.10.11 ENERGY-FAST: {@code List.of(nw$lock())}, built once. */
+    java.util.List<DomainLock> nw$selfLocks();
+
     Grid nw$grid();
 
     /** M2 refusal value for E4 reads: the value published at the last completed read (001.1 §5). */

@@ -59,6 +59,13 @@ public final class Ae2Kernel {
     private final ReentrantLock g = new ReentrantLock();
     private final ConcurrentLinkedQueue<Admission> pending = new ConcurrentLinkedQueue<>();
     private final ThreadLocal<Section> sections = ThreadLocal.withInitial(Section::new);
+    /**
+     * 0.10.11 ENERGY-FAST (kill switch {@code -Dnestworld.compatAe2.energyFastPath=false}): the section of one bound
+     * hot thread (the server thread) is read from a field instead of the thread-local map; any other thread uses the
+     * thread-local as before. {@link Section#owner} is final, so a reader can only ever use its own section.
+     */
+    public static final boolean FAST = !"false".equals(System.getProperty("nestworld.compatAe2.energyFastPath"));
+    private volatile Section hot;
     private final Consumer<String> diagnostics;
     public final Metrics metrics = new Metrics();
     private volatile Hook hook;
@@ -69,6 +76,18 @@ public final class Ae2Kernel {
 
     public Mode mode() {
         return Mode.values()[mode.get()];
+    }
+
+    /** The current thread's section (ENERGY-FAST: the bound hot thread's section without a thread-local lookup). */
+    private Section section() {
+        Section h = hot;
+        if (h != null && h.owner == Thread.currentThread()) return h;
+        return sections.get();
+    }
+
+    /** ENERGY-FAST: binds the calling thread (the server thread) as the hot thread; no effect with the switch off. */
+    public void bindHotThread() {
+        if (FAST) hot = sections.get();
     }
 
     // ------------------------------------------------------------------ AE2-NETDIAG-001 (observation only)
@@ -107,12 +126,12 @@ public final class Ae2Kernel {
 
     /** True while the current thread is inside a guarded section (any depth). */
     public boolean inSection() {
-        return sections.get().depth > 0;
+        return section().depth > 0;
     }
 
     /** True while the current thread runs under the global lock G (DEGRADED entry or admission). */
     public boolean inDegradedSection() {
-        Section s = sections.get();
+        Section s = section();
         return s.depth > 0 && s.degraded;
     }
 
@@ -138,7 +157,7 @@ public final class Ae2Kernel {
     }
 
     private <T> T run(DomainSpec spec, Body<T> body, boolean refusable) throws Throwable {
-        Section s = sections.get();
+        Section s = section();
         if (s.depth > 0) {
             return nested(s, spec, body, refusable);
         }
@@ -161,13 +180,18 @@ public final class Ae2Kernel {
             exitOuter(s);
         }
         Throwable admissionEx = null;
-        for (Admission a : s.own) {
-            if (a.failure != null && admissionEx == null) admissionEx = a.failure;
+        if (!s.own.isEmpty()) {
+            for (Admission a : s.own) {
+                if (a.failure != null && admissionEx == null) admissionEx = a.failure;
+            }
+            s.own.clear();
         }
-        s.own.clear();
-        ArrayList<Object> queue = s.deferred;
-        s.deferred = new ArrayList<>();
-        Throwable callbackEx = deliver(queue);
+        Throwable callbackEx = null;
+        if (!FAST || !s.deferred.isEmpty()) {            // ENERGY-FAST: nothing deferred => nothing to swap or deliver
+            ArrayList<Object> queue = s.deferred;
+            s.deferred = new ArrayList<>();
+            callbackEx = deliver(queue);
+        }
         Throwable opFirst = opEx != null ? opEx : admissionEx;
         if (callbackEx != null) {
             if (opFirst != null) {
@@ -198,9 +222,29 @@ public final class Ae2Kernel {
         }
     }
 
+    /**
+     * ENERGY-FAST nested entry for a single-lock non-topology spec: when the current thread is already inside a section
+     * that holds {@code lock} (or runs DEGRADED), {@link #guarded} would acquire nothing, validate a set equal to the one it
+     * resolved and only add one nesting level — this does exactly that without the spec. Returns the section token
+     * (pass it to {@link #exitNestedHeld}) or {@code null} when the general path is required. The caller guarantees the
+     * spec's member set is exactly {@code {lock}}.
+     */
+    public Object enterNestedHeld(DomainLock lock) {
+        if (!FAST) return null;
+        Section s = section();
+        if (s.depth <= 0 || !(s.degraded || lock.isHeldByCurrentThread())) return null;
+        s.depth++;
+        metrics.fastNested.increment();
+        return s;
+    }
+
+    public void exitNestedHeld(Object token) {
+        ((Section) token).depth--;
+    }
+
     /** True while the current thread is inside a topology section (T0 entry, any depth, any mode). */
     public boolean inTopologySection() {
-        Section s = sections.get();
+        Section s = section();
         return s.depth > 0 && s.topology > 0;
     }
 
@@ -226,7 +270,7 @@ public final class Ae2Kernel {
      * else is an unaudited path.
      */
     public <T> T suspended(DomainSpec resumeSpec, Body<T> device) throws Throwable {
-        Section s = sections.get();
+        Section s = section();
         if (s.depth != 1 || !s.entered || s.redirect != null) {
             throw unaudited("T2 suspension requested from depth " + s.depth + (s.redirect != null ? " inside an admission" : ""));
         }
@@ -290,7 +334,7 @@ public final class Ae2Kernel {
      * {@code false} when it is not, in which case the caller runs the notification inline.
      */
     public boolean defer(Runnable notification) {
-        Section s = sections.get();
+        Section s = section();
         if (s.depth == 0) return false;
         (s.redirect != null ? s.redirect : s.deferred).add(notification);
         metrics.deferred.increment();
@@ -322,7 +366,7 @@ public final class Ae2Kernel {
      * the mode moves to QUIESCING, and the current outermost call returns only after it ran under G.
      */
     public void admitUnknown(Runnable continuation, String diagnostic) {
-        Section s = sections.get();
+        Section s = section();
         if (s.depth == 0) throw new IllegalStateException("admitUnknown outside a guarded section");
         diagnostics.accept(diagnostic);
         metrics.unknownDetected.increment();
@@ -402,6 +446,7 @@ public final class Ae2Kernel {
     }
 
     private static boolean hasUndone(List<Admission> own) {
+        if (own.isEmpty()) return false;
         for (Admission a : own) if (!a.done) return true;
         return false;
     }
@@ -586,6 +631,7 @@ public final class Ae2Kernel {
     // ------------------------------------------------------------------ state
 
     static final class Section {
+        final Thread owner = Thread.currentThread();       // ThreadLocal initial value: created on its own thread
         int depth;
         int topology;                                       // open frames whose spec is topology
         boolean entered;                                    // this thread currently holds an outer entry
@@ -626,5 +672,6 @@ public final class Ae2Kernel {
         public final LongAdder unauditedPaths = new LongAdder();
         public final LongAdder suspensions = new LongAdder();
         public final LongAdder resumes = new LongAdder();
+        public final LongAdder fastNested = new LongAdder();
     }
 }

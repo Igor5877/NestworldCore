@@ -13,6 +13,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
+import net.nestworld.compat.ae2.kernel.Ae2Kernel;
 import net.nestworld.compat.ae2.kernel.DomainLock;
 import net.nestworld.compat.ae2.kernel.DomainSpec;
 
@@ -87,6 +88,7 @@ public final class Specs {
 
     /** E1–E11: the overlay domain of {@code service}. */
     public static DomainSpec energy(EnergyService service) {
+        if (Ae2Kernel.FAST) return new EnergySpec(service);
         return new MemberSpec() {
             public boolean topology() {
                 return false;
@@ -96,6 +98,55 @@ public final class Specs {
                 return overlay(service, newSet());
             }
         };
+    }
+
+    /**
+     * 0.10.11 ENERGY-FAST (kill switch {@code -Dnestworld.compatAe2.energyFastPath=false}): the same member set as
+     * {@code overlay(service)} without building it when the service has no overlay connection — then the overlay is
+     * exactly {@code {service}} (the walk adds the start and only follows connections). With a connection the general
+     * walk runs unchanged. {@code validate} compares the set recomputed under the locks with the resolved one exactly
+     * like {@link MemberSpec#validate}: single resolved + still no connection ⇒ equal; otherwise the full recompute.
+     */
+    static final class EnergySpec extends MemberSpec {
+        private final EnergyService service;
+        private boolean single;
+
+        EnergySpec(EnergyService service) {
+            this.service = service;
+        }
+
+        public boolean topology() {
+            return false;
+        }
+
+        Set<EnergyService> members() {
+            return overlay(service, newSet());
+        }
+
+        @Override
+        public List<DomainLock> resolve() {
+            if (service.getOverlayGridConnections().isEmpty()) {
+                single = true;
+                SINGLE_RESOLVES.increment();
+                return ((NwEnergyService) service).nw$selfLocks();
+            }
+            single = false;
+            return super.resolve();
+        }
+
+        @Override
+        public boolean validate() {
+            if (!single) return super.validate();
+            if (service.getOverlayGridConnections().isEmpty()) return true;
+            Set<EnergyService> now = members();            // a connection appeared: exact comparison with {service}
+            return now.size() == 1 && now.contains(service);
+        }
+    }
+
+    static final java.util.concurrent.atomic.LongAdder SINGLE_RESOLVES = new java.util.concurrent.atomic.LongAdder();
+
+    public static long singleResolves() {
+        return SINGLE_RESOLVES.sum();
     }
 
     /** T1 / T2 / phase wrappers: the single per-grid lock (the grid's EnergyService). */
