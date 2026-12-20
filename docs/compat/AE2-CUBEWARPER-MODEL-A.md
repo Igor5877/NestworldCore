@@ -703,6 +703,254 @@ rig's CPU set — compare only within a block.)
 Jar: `/root/perf1b-rig/gate/nestworld-compat-ae2-0.10.10-all.jar` (sha256 next to it), clean build from the commit adding
 this section.
 
+## 12. 0.10.11 — cheaper crafting-CPU path: energy wrapper, attempt budget, busy re-query, MAIN batching (2026-12-20)
+
+Scope (owner brief 2026-12-20; owner decision 2026-12-20: timing, order of INDEPENDENT actions, batch size and distribution
+of work across ticks may change if the final result is identical; dependent actions keep their order; added latency must be
+measured). No Core change; no new dependency between addons; AdvancedAE-specific code only in this addon and only for the
+audited `AdvCraftingCPULogic` bytes (§11.3). Item 5 of the brief (target-lookup cache) is NOT built (§11.9 still holds).
+Evidence: `/root/island-clone/out/a1011-2026-12-20/<run>/` (island clone, CPUs 20-23) and `/root/cube-warper/ae2-rig/runs/<run>/`
+(Cube Warper core-test, CPUs 0-7). Never overlapping (20-23 are SMT siblings of 2-5).
+
+| flag (`-Dnestworld.compatAe2.…`) | default | item | what |
+|---|---|---|---|
+| `energyFastPath` | ON | 1 | §12.1 kernel / energy-spec fast path; `=false` ⇒ 0.10.10 code paths |
+| `craftPath` | ON | 2-4 | master switch of the new mixin config `nestworld_compat_ae2_craftpath.mixins.json`; `=false` ⇒ nothing applied (0.10.10 classes) |
+| `craftBusySkip` | ON | 3 | §12.2; `=false` ⇒ the provider send-list mixins are not applied and the CPU never skips a question |
+| `craftBudget` / `craftBudgetAttempts` | ON / 16 | 2 | §12.3 failed provider attempts per CPU, per task, per tick |
+| `craftMainBatch` | ON | 4 | §12.4 (acts only on the AE2 worker, i.e. model A / B) |
+| counters | — | — | `nwcompatae2 gridcensus craftpath` (`… craftpath reset`): attempts, successes, budget stops, batches, replays, energy per success, first success per job, kernel fast paths |
+
+### 12.1 ENERGY-FAST (item 1)
+Where the cost was (IOFF10-1 JFR, §11.7): 99.6 % of `EnergyService.extractAEPower` samples were in the addon's guard; inside it
+`Specs.overlay` (the energy-overlay walk: a new IdentityHashMap set, an ArrayDeque and a `List.copyOf` per service) ran FOUR times
+per call — `resolve` + `validate` of the outer `extractAEPower` entry and again of the nested `extractProviderPower` entry —
+plus two thread-local lookups and a new deferred-queue list per outer exit.
+Change (same work, same result):
+* `Specs.EnergySpec`: when the service has no overlay connection (`getOverlayGridConnections().isEmpty()`), the overlay is exactly
+  `{service}` (the walk adds the start and only follows connections) — `resolve` returns a prebuilt `List.of(lock)` and
+  `validate` re-checks "still no connection" under the lock; if a connection appeared, `validate` computes the full set and
+  compares it with `{service}` exactly as before. With a connection the old walk runs unchanged.
+* Nested fast path (`Ae2Kernel.enterNestedHeld`): an E1-E4 energy entry whose member set is `{its own lock}` and whose thread's
+  section already holds that lock (or runs DEGRADED) only adds one nesting level — exactly what the general nested entry
+  does in that case (it acquires nothing, its validate is trivially equal). A `NestedRefusal` from inside the body is
+  still caught by the same wrapper, M1 deferral goes to the same section queue (unit test `FastNestedTest`).
+* The server thread's kernel section is read from a field bound at `ServerStartingEvent` (owner thread checked on every
+  read; any other thread keeps the thread-local); an outer exit with nothing deferred no longer swaps / allocates the queue.
+
+### 12.2 BUSY-SKIP (item 3)
+`AdvPatternProviderLogic.isBusy()` and AE2's `PatternProviderLogic.isBusy()` are both `!sendList.isEmpty()`. The send list
+(a `final ArrayList`) is replaced in the constructor by `VersionedSendList` (an `ArrayList` subclass with unchanged behaviour
+that exposes `modCount`): emptiness can only change through a structural modification, which always increments `modCount`.
+A provider that answered busy is not asked again by the SAME CPU in the SAME tick while (same list object, same version);
+the version is read only on MAIN — directly in pinned mode, inside the MAIN batch call in model A — never on the worker.
+Nothing else is cached (no free slots, counts, insert permission or SIMULATE results). Cleared every tick and on a new job.
+
+### 12.3 CRAFT-BUDGET (item 2; owner decision 2026-12-20)
+Finding (code): AE2's provider list per pattern is ALREADY a shared round-robin cursor
+(`NetworkCraftingProviders.CraftingProviderList`: `Iterators.limit(cycleIterator, size)` over one cycle iterator that lives
+across calls and ticks). The CPU loop (`executeCrafting`, byte-identical in AE2's `CraftingCpuLogic` and AdvancedAE's
+`AdvCraftingCPULogic`) visits, per task, every provider once per pass; a success makes `tickCraftingLogic` start another full
+pass; failed attempts cost nothing in `usedOps`. On the island order ~99 % of attempts fail (target full).
+Rule: per CPU, per task (pattern) and per tick at most N = 16 failed attempts (busy answer or `pushPattern` false).
+* Where it stops: the provider iterator's `hasNext()` answers false once the task's budget is used — i.e. between two
+  completed attempts; AE2's own code then returns the extracted inputs (`reinjectPatternInputs`, unchanged) and goes on with
+  the next task. No live iterator is kept: the next tick calls `getProviders` again and AE2's own cursor continues exactly
+  after the last provider asked (the cursor is by provider identity / position in AE2's list).
+* Successes are never charged and never limited (`usedOps` still counts only pushes); every task of every job (CPU) has its
+  own budget every tick, so no task, job or grid can consume another's budget (no shared pool ⇒ no starvation between jobs or
+  grids); task order is AE2's map order, unchanged; energy simulate / extract, `waitingFor`, `markDirty`, progress unchanged.
+* Re-check bound: a provider that refused is asked again after at most ceil(P / N) ticks of that task (P = providers of the
+  pattern; island: 96 / 16 = 6 ticks = 0.3 s). There is no provider-side availability signal on Forge 1.20.1 (§11.9), so
+  "wake on change" exists only on the CPU side: new inputs for a task are tried in the same tick as before (every task is
+  visited every pass).
+* Applies identically to AE2's own crafting CPU (Cube Warper rig) and to the AdvancedAE CPU (island).
+
+### 12.4 MAIN-BATCH (item 4; model A only)
+On the worker each attempt was TWO synchronous MAIN round trips (`isBusy`, `pushPattern`, §11.7). Now the provider loop's
+iterator asks MAIN once per run of consecutive attempts of one task: MAIN runs `isBusy` / `pushPattern` for the providers in
+AE2's cursor order and stops at the first success, at the task's remaining budget, or before a provider class that is not
+audited (only AE2 `PatternProviderLogic` and AdvancedAE `AdvPatternProviderLogic`: `isBusy` is a pure read, a refused
+`pushPattern` moves no items and no energy). The worker then replays AE2's unchanged loop from the recorded answers
+(the outermost wrappers — priority 1500, checked in the transformed class — return them without a second call).
+Energy: vanilla simulates the pattern power before each push; the batch simulates once on the worker BEFORE the MAIN call
+(SIMULATE has no side effect; a refused `pushPattern` moves no items and touches no AE2 energy — it can only update the provider's own round-robin index / target caches, in the same order as the per-call path; only a successful push, always the last call of a batch, is followed by the MODULATE extract
+on the worker exactly as before). The pattern power AE2 computes in the replay is also the one computed before the batch,
+on the not yet pushed inputs: a crafting machine (molecular assembler) drains the input KeyCounters during the push, so
+recomputing it after the MAIN call would charge the MODULATE extract on an emptied container (found on the Cube Warper rig,
+§12.6, fixed before release). If the simulate is short, nothing is asked and AE2's loop breaks at its energy check as it
+would at its first non-busy provider. An exception of a provider is recorded and rethrown at the same call in the replay.
+A refused MAIN call (kernel section / no grid / no service) asks nothing; the providers already taken from the cursor are
+then asked through the 0.10.10 per-call path. With the rig census on, the push census / per-key ledger snapshot is taken on
+MAIN before the real push and booked in the replay (calling context), as the census wrapper does.
+
+### 12.5 Results — island clone (`/root/island-clone/out/a1011-2026-12-20/<run>/`)
+Base: rebuilt with the 0.10.10 evidence procedure (§11.7: `islanda build 5000 100 5000 96 mekanism:crusher south`, 3 000 000
+stone, quantum computer 3 136 co-processors, 733 nodes; chunks forceloaded in the tmpfs copy), snapshot `/dev/shm/a1011/base-snapshot.tgz`
+(sha256 in `base-snapshot.sha256`), restored before every run; AE2 channels `infinite` during the series (restored afterwards);
+Core 619, CPUs 20-23, -Xmx4G. Big order = the five jobs of §11.7 (4.2 M crusher operations, ~11 h of machine time: it cannot
+finish in a run) — 60 s after the last submit the counters are reset and 300 s are measured (JFR 300 s); "% done" at the end of
+the window is 1.02-1.03 % in every arm. Small order (same five jobs ÷ 100, 42 000 operations) is run to completion.
+Arms: `alloff` = 0.10.11 with every new switch off (incl. `energyFastPath=false`); `only1` = item 1; `only13` = items 1+3;
+`base` = 0.10.11 defaults (1+2+3, +4 under model A); `nobatch` = model A with `craftMainBatch=false`. Model A runs use
+`base instr modelA` exactly like IA-3/IA-5; model-A-off perf runs use `base` only (as IOFF10; ledgers of those runs are the
+post-drain CPU ledger), correctness with `instr` in I11c-1 / NCK11-*. Order alternated per round
+(R1: O10 c a b off; R2: off b a c O10; R3: a O10 off c b; R4: O10 off c off O10). Push asks/s = real `pushPattern` calls
+(0.10.10 model A: wrapped `isBusy` calls/s = attempts). Jar "0.10.11" in these tables = dev2 = the released classes minus the
+pattern-power replay fix of §12.6 (which only acts in model A with crafting machines; release-code re-check in §12.6).
+
+| run | jar | arm | MAIN mean / p50 / p95 / p99 ms | MAIN await | worker ms/tick | AdvCPU % MAIN (JFR) | extractAEPower % of AdvCPU | MAIN round trips/s | push asks/s | pushes ok/s | items/s | energy/ok | budget stops | batches | ledgers transit/iface/craft/execMis/keys | detector C/W | conservation | bad |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| O10-1 | 0.10.10 | base | 6.29 / 5.65 / 9.54 / 12.95 | 0.00 | 0.00 | 54.3 | 20.0 | - | - | - | 96.3 | - | - | - | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O10-2 | 0.10.10 | base | 6.81 / 6.37 / 9.71 / 13.54 | 0.00 | 0.00 | 49.1 | 18.4 | - | - | - | 96.0 | - | - | - | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O10-3 | 0.10.10 | base | 7.82 / 6.95 / 11.49 / 20.33 | 0.00 | 0.00 | 45.9 | 18.7 | - | - | - | 96.0 | - | - | - | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O10-4 | 0.10.10 | base | 8.14 / 7.48 / 10.73 / 14.92 | 0.00 | 0.00 | 51.6 | 19.1 | - | - | - | 96.0 | - | - | - | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O10-5 | 0.10.10 | base | 7.59 / 7.01 / 10.31 / 13.65 | 0.00 | 0.00 | 49.8 | 17.3 | - | - | - | 96.0 | - | - | - | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11off-1 | 0.10.11 | alloff | 13.84 / 12.95 / 20.20 / 24.93 | 0.00 | 0.00 | 57.2 | 19.8 | - | 13632 | 95.94 | 95.7 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11off-2 | 0.10.11 | alloff | 13.17 / 12.16 / 19.45 / 26.67 | 0.00 | 0.00 | 55.2 | 20.3 | - | 11714 | 95.96 | 96.0 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11off-3 | 0.10.11 | alloff | 7.84 / 7.00 / 11.07 / 16.18 | 0.00 | 0.00 | 45.7 | 18.9 | - | 11710 | 95.89 | 95.7 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11off-4 | 0.10.11 | alloff | 7.10 / 6.45 / 9.82 / 13.47 | 0.00 | 0.00 | 47.0 | 18.8 | - | 11616 | 96.00 | 96.0 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11off-5 | 0.10.11 | alloff | 6.41 / 5.61 / 9.55 / 13.94 | 0.00 | 0.00 | 56.3 | 18.5 | - | 13634 | 95.90 | 96.0 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11a-1 | 0.10.11 | only1 | 6.50 / 5.90 / 9.80 / 12.74 | 0.00 | 0.00 | 55.9 | 7.2 | - | 13634 | 96.05 | 96.0 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11a-2 | 0.10.11 | only1 | 5.77 / 5.10 / 8.55 / 13.69 | 0.00 | 0.00 | 48.1 | 7.3 | - | 11710 | 95.98 | 96.0 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11a-3 | 0.10.11 | only1 | 8.42 / 7.46 / 12.87 / 18.69 | 0.00 | 0.00 | 46.2 | 6.5 | - | 13632 | 96.15 | 95.7 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11b-1 | 0.10.11 | only13 | 10.59 / 10.78 / 18.80 / 23.15 | 0.00 | 0.00 | 54.3 | 5.7 | - | 13632 | 95.91 | 96.0 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11b-2 | 0.10.11 | only13 | 13.02 / 12.13 / 19.07 / 24.02 | 0.00 | 0.00 | 52.2 | 6.0 | - | 11712 | 96.00 | 96.0 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11b-3 | 0.10.11 | only13 | 7.04 / 6.38 / 9.71 / 14.25 | 0.00 | 0.00 | 40.4 | 6.9 | - | 11713 | 96.24 | 96.0 | 1.000000 | 0 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11c-1 | 0.10.11 | base | 2.47 / 2.16 / 3.87 / 6.77 | 0.00 | 0.00 | 20.1 | 5.2 | - | 2016 | 96.14 | 96.0 | 1.000000 | 36972 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11c-2 | 0.10.11 | base | 4.13 / 3.68 / 6.89 / 8.97 | 0.00 | 0.00 | 17.2 | 7.0 | - | 2016 | 96.00 | 96.0 | 1.000000 | 36911 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11c-3 | 0.10.11 | base | 5.53 / 4.81 / 9.10 / 17.16 | 0.00 | 0.00 | 16.9 | 3.5 | - | 2336 | 95.90 | 95.7 | 1.000000 | 43195 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| O11c-4 | 0.10.11 | base | 4.91 / 4.34 / 7.81 / 12.31 | 0.00 | 0.00 | 19.0 | 4.0 | - | 2656 | 96.00 | 96.0 | 1.000000 | 49105 | 0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| A10-1 | 0.10.10 | instr modelA | 48.47 / 44.56 / 65.60 / 312.35 | 37.88 | 50.75 | 69.0 | - | 30158 | A:15079 | - | 92.0 | - | - | - | 0/0/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| A10-2 | 0.10.10 | instr modelA | 12.63 / 4.37 / 27.73 / 192.00 | 3.07 | 26.33 | 63.3 | - | 23697 | A:11849 | - | 95.7 | - | - | - | 0/0/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| A10-3 | 0.10.10 | instr modelA | 14.65 / 4.61 / 33.94 / 225.54 | 5.19 | 31.45 | 62.9 | - | 27185 | A:13592 | - | 95.7 | - | - | - | 0/0/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| A11-1 | 0.10.11 | instr modelA | 5.20 / 4.38 / 9.30 / 14.62 | 0.01 | 3.16 | 39.7 | - | 272 | 2903 | 95.85 | 96.0 | 1.000000 | 55352 | 83426 | 0/0/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| A11-2 | 0.10.11 | instr modelA | 3.14 / 2.77 / 4.83 / 9.77 | 0.00 | 1.59 | 41.6 | - | 236 | 2340 | 96.14 | 96.0 | 1.000000 | 46096 | 72419 | 0/0/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| A11-3 | 0.10.11 | instr modelA | 3.57 / 2.99 / 6.47 / 16.97 | 0.00 | 1.63 | 38.6 | - | 215 | 2016 | 95.85 | 95.7 | 1.000000 | 36778 | 66153 | 0/0/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| A11nb-1 | 0.10.11 | instr modelA nobatch | 5.59 / 4.36 / 7.59 / 47.23 | 0.01 | 6.73 | 26.8 | - | 5296 | 2656 | 95.90 | 95.7 | 1.000000 | 49567 | 0 | 0/0/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| A11nb-2 | 0.10.11 | instr modelA nobatch | 5.20 / 3.83 / 7.08 / 51.80 | 0.01 | 6.52 | 26.2 | - | 5601 | 2800 | 96.23 | 96.0 | 1.000000 | 52868 | 0 | 0/0/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+
+| run | jar | arm | order completed in | MAIN mean / p50 / p95 / p99 ms (whole run) | pushes ok/s | energy/ok | first success per job mean / max ms | ledgers transit/iface/craft/execMis/keys | detector C/W | conservation | bad |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| C10-1 | 0.10.10 | base | 380.3 s | 7.62 / 5.86 / 10.43 / 40.68 | - | - | - | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| C10-2 | 0.10.10 | base | 385.1 s | 7.56 / 5.98 / 10.33 / 32.18 | - | - | - | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| C11off-1 | 0.10.11 | alloff | 382.8 s | 6.85 / 5.34 / 9.22 / 35.03 | 109.51 | 1.000000 | 13121.0 / 64548.6 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| C11off-2 | 0.10.11 | alloff | 382.6 s | 7.18 / 5.53 / 10.37 / 33.90 | 109.59 | 1.000000 | 13916.9 / 68857.4 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| C11a-1 | 0.10.11 | only1 | 382.9 s | 5.32 / 4.01 / 7.21 / 27.20 | 109.49 | 1.000000 | 11623.7 / 57700.0 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| C11c-1 | 0.10.11 | base | 380.4 s | 6.21 / 4.45 / 9.15 / 35.40 | 110.21 | 1.000000 | 13983.2 / 68302.3 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| C11c-2 | 0.10.11 | base | 385.1 s | 6.12 / 4.40 / 7.99 / 36.94 | 108.85 | 1.000000 | 18572.8 / 68602.5 | -/-/0/0/0 | -/- | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| CA10-1 | 0.10.10 | instr modelA | 382.0 s | 9.30 / 3.99 / 23.95 / 130.33 | - | - | - | 0/0/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| CA11-1 | 0.10.11 | instr modelA | 384.2 s | 5.85 / 4.21 / 10.21 / 31.30 | 109.14 | 1.000000 | 5795.0 / 27354.5 | 0/0/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| I11c-1 | 0.10.11 | instr | - (300 s steady, big order) | 4.64 / 4.20 / 7.03 / 10.55 | 95.91 | 1.000000 | - | -/-/0/0/0 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| NCK11-lose | 0.10.11 | instr keylose | - (300 s steady, big order) | 5.02 / 4.52 / 7.71 / 10.86 | 95.61 | 1.000000 | - | -/-/0/0/1 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| NCK11-dupe | 0.10.11 | instr keydupe | - (300 s steady, big order) | 3.66 / 3.17 / 6.28 / 10.01 | 97.20 | 1.000000 | - | -/-/0/0/1 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+| NCK11-swap | 0.10.11 | instr keyswap | - (300 s steady, big order) | 4.66 / 4.23 / 7.16 / 9.93 | 95.60 | 1.000000 | - | -/-/0/0/2 | 0/0 | 3000000 | CME=0 tickfail=0 jobfailed=0 |
+
+
+* **Throughput / result: unchanged.** Pushes 95.6-96.2 /s and items 95.7-96.3 /s in every arm (A10-1: 92.0 — MAIN at 48 ms
+  could not hold 20 TPS); energy charged per completed push exactly 1.000000 AE in every 0.10.11 arm incl. `alloff` (the
+  arm with 0.10.10 behaviour; pattern power is deterministic); conservation exactly 3 000 000 after every drain; all ledgers
+  0, detector 0/0, CME / tick failures / job failures 0, no new crash report, memory.events unchanged. CONFIRMED.
+* **Small order to completion: identical.** 380.3 / 385.1 s (0.10.10) vs 380.4 / 385.1 s (0.10.11 defaults), 382.8 / 382.6
+  (all off), 382.9 (item 1), model A 382.0 (0.10.10) vs 384.2 s (0.10.11). Network after completion stone 2 983 000,
+  cobblestone 3 000, gravel 3 000, sand 11 000. CONFIRMED (no unfinished order, no slower completion).
+* **Added latency — time to first success per job** (from the job's first CPU tick; machines are already full of job 1's
+  stone when jobs 2-5 arrive, which dominates): all off 13.1 / 13.9 s mean (max 64.5 / 68.9 s); defaults 14.0 / 18.6 s
+  (max 68.3 / 68.6 s); model A defaults 5.8 s (max 27.4 s). CORRELATED: +0.1 … +4.7 s mean for the later jobs, maximum
+  unchanged; completion time unchanged (above) — the budget moves when a job starts, not how long the order takes
+  (release-code re-check CA11d3-1: 21.8 s mean, see §12.6).
+* **Item 2+3 (+1), model A OFF (the owner's configuration): MAIN per round** 6.29 → 2.47, 6.81 → 4.13, 7.82 → 5.53,
+  (8.14 / 7.59) → 4.91 ms mean; p99 12.95-20.33 → 6.77-17.16 ms; the AdvancedAE CPU's share of MAIN samples 46-54 % → 17-20 %;
+  push asks 11 600-13 600 /s → 2 000-2 650 /s for the same 96 pushes /s. This is cheaper work per unit (fewer refused asks for
+  the same pushes), not peak smoothing. STRONGLY INDICATED (4 alternated pairs, large effect, host shared — absolute ms vary
+  ±30 % between rounds).
+* **Item 1 alone:** JFR: `extractAEPower` 17.3-20.3 % of the AdvancedAE CPU's samples in 0.10.10 / all off (7 runs) → 6.5-7.3 %
+  with only item 1 (3 runs) and 3.5-7.0 % with all items. CONFIRMED (profile). MAIN mean with item 1 only 6.50 / 5.77 / 8.42
+  vs 0.10.10 6.29 / 6.81 / 7.82 in the same rounds — the expected ~0.6 ms is below this host's round-to-round noise: UNKNOWN.
+* **Item 3:** `isBusy` was never true on this base (busyTrue = 0 in every run, as in §11.7), so it skips nothing here
+  (busySkips = 0). No measurable effect expected or seen (`only13` vs `only1`: UNKNOWN; see the note on R1/R2 below).
+* **Model A (item 4 + 2 + 1 + 3):** MAIN 48.47 / 12.63 / 14.65 → 5.20 / 3.14 / 3.57 ms mean, p99 312 / 192 / 226 → 15 / 10 / 17 ms,
+  MAIN await 3-38 → 0.0 ms/tick, worker 26-51 → 1.6-3.2 ms/tick, MAIN round trips 23 700-30 200 /s → 215-272 /s (one batch
+  per run of attempts; 0 refused, 0 unaudited providers in a batch). Kill switch `craftMainBatch=false` (A11nb-1/-2, budget
+  still on): 5 300-5 600 round trips/s, MAIN 5.59 / 5.20 ms, p99 47 / 52 ms, worker 6.5-6.7 ms/tick. STRONGLY INDICATED (3 + 3
+  alternated runs + 2 kill-switch runs). With 0.10.11 model A on this base no longer costs MAIN more than model A off
+  (3.1-5.2 vs 2.5-5.5 ms), it does not save MAIN either — the remaining AdvancedAE cost (target lookup) is on MAIN in both.
+* **Kill switches restore the old numbers:** `alloff` vs 0.10.10 in the same round: 7.84 vs 7.82 (R3), 7.10 / 6.41 vs 8.14 / 7.59
+  (R4), push asks and energy share as in 0.10.10; model A `nobatch` restores the per-call round trips (above). R1/R2 note: the
+  `alloff` and `only13` runs of rounds 1-2 measured 10.6-13.8 ms; their region threads (Mekanism ticks, untouched by this
+  addon) used twice the CPU too and the same arms measured 6.4-7.8 ms in R3/R4 — host interference during those windows,
+  CORRELATED; the R4 verification pairs were added for this.
+* **Ledger negative controls (0.10.11 defaults, model A off, 60 s):** `testCraftKeyFault=lose / dupe / swap` ⇒ `advKeyBalance
+  nonZeroKeys` = 1 (stone −1) / 1 (stone +1) / 2 (stone +1, cobblestone −1, net 0); the clean run I11c-1 reads 0 and its
+  write detector 0/0. CONFIRMED — the per-key ledger still detects loss, duplication and swap with the new path.
+* Transformed class (SMOKE1/SMOKE2 mixin export): in `AdvCraftingCPULogic.executeCrafting` the `isBusy` / `pushPattern` call
+  sites invoke the craft-path wrappers first (outermost), whose operations reach the rig census and the MAIN-service wrappers.
+  CONFIRMED.
+
+### 12.6 Results — Cube Warper core-test (`/root/cube-warper/ae2-rig/runs/<run>/`, CPUs 0-7, solo, 300 s, AE2's own CPUs, CraftLoad 8x64)
+
+| run | jar | args | MAIN mean/p95 | worker ms/tick | ownedGrids | transit/iface/craft/execMis | detector C/O | leaf | jobs fin. | craftPath attempts/s ok/s batches | count delta | bad |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| A10-8S | 0.10.10-dev7 | base modelA instr craft | 5.52 / 8.32 | 8.24 | 4 | 0/0/0/0 | 0/0 | 0 | 450/443/0 | - | -1 | 0 |
+| A10-9S | 0.10.10-dev7 | base modelA instr craft | 5.22 / 7.45 | 9.78 | 4 | 0/0/0/0 | 0/0 | 0 | 429/421/0 | - | -1 | 0 |
+| OFF10 | 0.10.10-dev5 | base instr craft | 5.65 / 7.81 | 0.00 | 0 | -/-/-/- | -/- | - | 345/340/0 | - | -1 | 0 |
+| A10-10S | 0.10.10 | base modelA instr craft | 7.13 / 9.69 | 10.47 | 4 | 0/0/0/0 | 0/0 | 0 | 457/450/0 | - | -1 | 0 |
+| A11-1S | 0.10.11-dev2 | base modelA instr craft | 6.30 / 9.14 | 9.01 | 4 | 0/0/0/0 | 0/0 | 0 | 428/420/0 | - | -1 | 0 |
+| A11-2S | 0.10.11-dev2 | base modelA instr craft | 6.52 / 9.75 | 9.49 | 4 | 0/0/0/0 | 0/0 | 0 | 448/442/0 | - | -1 | 0 |
+| OFF11 | 0.10.11-dev2 | base instr craft | 5.87 / 8.27 | 0.00 | 0 | -/-/-/- | -/- | - | 457/449/0 | - | -1 | 0 |
+| A11off-S | 0.10.11-dev2 | base modelA instr craft a1011-alloff | 7.17 / 9.71 | 11.16 | 4 | 0/0/0/0 | 0/0 | 0 | 435/430/0 | - | -1 | 0 |
+| A11nb-S | 0.10.11-dev2 | base modelA instr craft a1011-nobatch | 7.30 / 10.82 | 11.73 | 4 | 0/0/0/0 | 0/0 | 0 | 425/418/0 | - | -1 | 0 |
+| A11d3-1S | 0.10.11-dev3 | base modelA instr craft | 7.05 / 9.94 | 9.93 | 4 | 0/0/0/0 | 0/0 | 0 | 458/451/0 | - | -1 | 0 |
+| A11d3-2S | 0.10.11-dev3 | base modelA instr craft | 6.26 / 9.35 | 10.18 | 4 | 0/0/0/0 | 0/0 | 0 | 449/442/0 | - | -1 | 0 |
+| OFF11d3 | 0.10.11-dev3 | base instr craft | 5.80 / 8.11 | 0.00 | 0 | -/-/-/- | -/- | - | 427/420/0 | - | -1 | 0 |
+
+Energy charged per completed push (`gridcensus craftpath`, same CraftLoad): model A off 4.56 / 4.61 (OFF11 / OFF11d3); model A
+with every new switch off 4.58 (A11off-S); model A without MAIN-BATCH 4.63 (A11nb-S); model A with dev2 (MAIN-BATCH without
+the pattern-power replay) **0.114 / 0.105** (A11-1S / A11-2S); model A with the release code **4.59 / 4.60** (A11d3-1S / -2S).
+* **Finding and fix (CONFIRMED, negative control = dev2):** AE2's provider pushes into molecular assemblers here
+  (`ICraftingMachine.pushPattern` takes and drains the input KeyCounters); with MAIN-BATCH the push already happened on MAIN
+  when AE2's loop computes `calculatePatternPower(container)` for the MODULATE extract, so dev2 charged ~2.4 % of the energy
+  for crafts through assemblers (no item effect: all ledgers 0, count delta −1 = the snapshot). The island did not show it
+  (providers push into external inventories, the KeyCounters are not drained; 1.000000 AE in every run). Fix: the
+  `calculatePatternPower` call site is replayed with the power computed before the batch (`replayed{power}` > 0 in A11d3).
+  The released jar contains the fix; the island model A results of §12.5 were taken with dev2 (energy exact there, see
+  above) and re-checked with the release code in A11d3-1 / CA11d3-1 / O11cd3-1 (below).
+* Correctness on this rig: every run ledgers transit / iface / craft 0, execMismatch 0, detector 0/0, leaf locks 0, count delta
+  −1 (= the snapshot, §5.3), no bad log line, no new crash report, main grid + hex owned (`ownedGrids` 4), jobs finished
+  420-451 per 300 s in every arm (0.10.10: 421-450). The budget never acted here (`budgetStops=0`: AE2's CPU on this base
+  rarely meets a full target).
+* MAIN: 0.10.11 model A 6.30 / 6.52 (dev2), 7.05 / 6.26 ms (release) vs 0.10.10 model A 7.13 ms in the same session
+  (A10-10S) and 5.52 / 5.22 ms in the 0.10.10 session (A10-8S/9S, other host load); model A off 5.87 / 5.80 vs OFF10 5.65 ms.
+  No regression against the same-session reference (CORRELATED, 1 reference run); the absolute level moved with the host.
+
+**Release-code re-check on the island** (base rebuilt with the same procedure, snapshot sha256 in `base-snapshot2.sha256`;
+same order): A11d3-1 (model A, big order) MAIN 5.16 / 4.70 / 8.26 / 12.19 ms, worker 1.53 ms/tick, 216 MAIN round trips/s,
+66 096 batches, `replayed{power}` 616 896, energy 1.000000 AE / push, 96.0 pushes/s, all ledgers 0, detector 0/0,
+conservation 3 000 000; O11cd3-1 (model A off) MAIN 5.07 / 4.58 / 7.44 / 10.60 ms, AdvCPU 17.0 % of MAIN, 1.000000 AE / push;
+CA11d3-1 (model A, small order) completed in 383.3 s, first success per job 21.8 s mean / 62.9 s max, all ledgers 0,
+conservation 3 000 000. Consistent with the dev2 results (CORRELATED, 1 run each).
+* Time to first success over all completion runs with the budget: 14.0 / 18.6 / 21.8 s mean (max 62.9-68.6 s) vs 13.1 / 13.9 s
+  (max 64.5 / 68.9 s) without — the later jobs of the order may start up to ~8 s later on average; the first job and the
+  completion time are unchanged. CORRELATED (3 + 2 runs).
+
+### 12.7 Not done / limits (0.10.11)
+* Item 5 (target-lookup cache): not built (§11.9 unchanged). The remaining AdvancedAE CPU cost on MAIN is now mostly that
+  lookup (`BlockApiCache.find` 33-44 % of the CPU's samples).
+* Item 2 is per CPU, per task and per tick; there is no additional per-grid cap (each job's budget is independent, so a hot
+  grid cannot take another grid's budget, but a grid with many jobs gets proportionally more attempts). No provider-side
+  wake signal exists on Forge 1.20.1: a freed target is found within ceil(P / N) ticks.
+* Item 3 has no effect on either base (`isBusy` never true); it is verified only by construction (version read on MAIN,
+  identical list object, structural count) and counters (busySkips 0).
+* Item 4 batches consecutive attempts of ONE task; attempts of different tasks / CPUs are still separate MAIN calls (order
+  across tasks is AE2's and depends on results). Providers that are not AE2's / AdvancedAE's pattern provider logic are never
+  batched (asked per call as in 0.10.10).
+* Item 1: the MAIN-time effect alone is below this host's noise (UNKNOWN); only the profile share is shown.
+* "Time to complete" of the big order (~11 h of machine time) was not run; the order ÷ 100 was run to completion instead.
+* Island model A pairs: 3 + 3 (dev2) + 2 kill-switch runs; release-code re-check 1 + 1 + 1 runs.
+
+Jar: `/root/perf1b-rig/gate/nestworld-compat-ae2-0.10.11-all.jar` (sha256 next to it), clean build from the commit adding
+this section.
+
 ## 9. Open items
 1. Model A value on this pack is unmeasured on a real base; on the synthetic base it costs MAIN time (§5.5). Next step if
    wanted: a coverage census + pair series on a COPY of the owner's world (read-only copy, tmpfs).
@@ -720,4 +968,7 @@ this section.
 9. 0.10.10 (§11): model A on an AdvancedAE-CPU base costs MAIN 2-4× (every provider attempt is a MAIN round trip); the push-path
    cost (findAdapter ≈ 44 %, kernel energy wrapper) is the 0.10.11 lever; busy-skip / attempt rules await the owner's decision.
    Remaining 0.10.10 items: §11.9.
+10. 0.10.11 (§12): the AdvancedAE CPU's refused attempts no longer dominate MAIN (island, model A off: MAIN 6.3-8.1 → 2.5-5.5 ms,
+   same throughput; model A: 12.6-48.5 → 3.1-5.2 ms, round trips 24-30 k/s → 0.2 k/s). Remaining MAIN cost of crafting = target
+   lookup (item 5, not built). Model A on such a base now costs about the same as model A off — still no MAIN gain.
 7. extendedae_plus is NOT in the owner's pack (`_src/Cube Warper-version 1.15/mods`): not needed.
