@@ -660,7 +660,7 @@ public final class GridWorker {
             return false;
         }
         long epoch = (long) EPOCH.invokeExact(h);
-        if (o.claimed != null && o.claimed.sameAs(p)) {   // recomputed, unchanged: keep the claim (ledger follows the new object)
+        if (o.claimed != null && o.claimed != p && o.claimed.sameAs(p)) {   // recomputed, unchanged: keep the claim (ledger follows the new object)
             recordClaim(grid, o.claimed, false);
             o.claimed = p;
             recordClaim(grid, p, true);
