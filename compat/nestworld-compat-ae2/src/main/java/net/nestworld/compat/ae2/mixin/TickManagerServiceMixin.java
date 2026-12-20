@@ -60,6 +60,11 @@ public abstract class TickManagerServiceMixin implements NwTickManager {
         return nw$suspTt;
     }
 
+    @Override
+    public boolean nw$hasLevelQueue(Level level) {
+        return upcomingTicks.get(level) != null;
+    }
+
     @Unique
     private <T> T nw$strict(Operation<T> op, Object... args) {
         return KERNEL.guardedStrictUnchecked(Specs.grid(nw$grid), () -> op.call(args));

@@ -34,8 +34,15 @@ public abstract class NetworkStorageGridMixin implements NwGridBound {
      *  phase changes them could yield a null key (soak SOAK-A: KeyCounter.add NPE in the same class of read). */
     @WrapMethod(method = "getAvailableStacks")
     private void nw$list(appeng.api.stacks.KeyCounter out, Operation<Void> op) {
-        if (!GridWorker.MAIN_READ_SNAPSHOT) { op.call(out); return; }
-        GridWorker.ingress(nw$grid, () -> { op.call(out); return 0L; });
+        // TERMINAL-SNAPSHOT: a terminal broadcast may copy the listing the worker published (no wait for P(G))
+        long[] menu = net.nestworld.compat.ae2.glue.TerminalSnapshot.takeMenu();
+        try {
+            if (menu != null && net.nestworld.compat.ae2.glue.TerminalSnapshot.serve(nw$grid, out, menu)) return;
+            if (!GridWorker.MAIN_READ_SNAPSHOT) { op.call(out); return; }
+            GridWorker.ingress(nw$grid, () -> { op.call(out); return 0L; });
+        } finally {
+            net.nestworld.compat.ae2.glue.TerminalSnapshot.restoreMenu(menu);
+        }
     }
 
     @WrapMethod(method = "extract")

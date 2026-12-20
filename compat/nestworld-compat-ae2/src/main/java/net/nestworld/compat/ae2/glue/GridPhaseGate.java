@@ -114,9 +114,13 @@ public final class GridPhaseGate {
                 PHASE_OWNER.put(g, Thread.currentThread());
                 LAST_ACQUIRE.get()[0] = System.nanoTime();
                 n.nw$lastPhase(Thread.currentThread().getName(), System.currentTimeMillis());   // AE2-NETDIAG-001 observation
-                OwnedBlockCallbacks.drain(g, true);      // AE2-UNPIN-001 BLOCK-CB-QUEUE: before any device tick
-                DeferredTickOps.drain(g);
-                P2PLane.drain(g);                       // CHEM-P2P-LANE deferred tunnel tax
+                // APPFLUX-COALESCE: inside a combined END job, a distribution-only phase (nothing queued) skips the empty
+                // drains; any other phase first flushes the recorded distribution calls (DistBatch)
+                if (!DistBatch.atPhaseStart(g)) {
+                    OwnedBlockCallbacks.drain(g, true);      // AE2-UNPIN-001 BLOCK-CB-QUEUE: before any device tick
+                    DeferredTickOps.drain(g);
+                    P2PLane.drain(g);                       // CHEM-P2P-LANE deferred tunnel tax
+                }
             }
             WriteDetector.phaseStart(g);
             PinnedEntryCensus.mainPhase(true);

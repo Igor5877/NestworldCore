@@ -19,4 +19,20 @@ public interface NwGrid {
     long nw$lastPhaseMillis();
 
     void nw$lastPhase(String thread, long millis);
+
+    /** AE2's level-end service providers of this grid, in call order (APPFLUX-COALESCE quiet check). */
+    Object[] nw$levelEndServices();
+
+    /** AE2's level-start service providers of this grid (APPFLUX-COALESCE quiet check of held START phases). */
+    Object[] nw$levelStartServices();
+
+    /** TERMINAL-SNAPSHOT: the listing published by the worker at the end of the grid's tick (null: none). */
+    Object nw$listSnapshot();
+
+    void nw$listSnapshot(Object snapshot);
+
+    /** TERMINAL-SNAPSHOT: server tick of the last open-terminal listing of this grid (demand for a snapshot). */
+    int nw$listDemandTick();
+
+    void nw$listDemandTick(int tick);
 }

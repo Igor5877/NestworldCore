@@ -179,7 +179,26 @@ public final class GridWorker {
     }
 
     public static boolean submit(Grid grid, Runnable body0) {
-        if (!ENABLED || SUBMIT == null || !Ae2Compat.onMainThread() || !GridWorkerEligibility.eligible(grid)) return false;
+        return submit(grid, null, body0);
+    }
+
+    /** MAIN: a grid's END phase for {@code level}; owned phases may be held and handed over together (APPFLUX-COALESCE). */
+    public static boolean submitLevelEnd(Grid grid, Level level, Runnable body0) {
+        return submit(grid, level, false, body0);
+    }
+
+    /** MAIN, overlapStart: a grid's level START phase; owned ones are held like END phases (APPFLUX-COALESCE). */
+    public static boolean submitLevelStart(Grid grid, Level level, Runnable body0) {
+        return submit(grid, level, true, body0);
+    }
+
+    private static boolean submit(Grid grid, Level endLevel, Runnable body0) {
+        return submit(grid, endLevel, false, body0);
+    }
+
+    private static boolean submit(Grid grid, Level endLevel, boolean start, Runnable body0) {
+        if (!ENABLED || SUBMIT == null || !Ae2Compat.onMainThread()) return false;
+        if (!GridWorkerEligibility.eligible(grid)) return false;
         Object h = handle();
         if (h == null) return false;
         Set<ResourceKey<Level>> levels = levelsOf(grid);
@@ -190,14 +209,27 @@ public final class GridWorker {
             synchronized (ph) { ph[0]++; ph[1]++; }
             try { body0.run(); } finally { synchronized (ph) { ph[1]--; } pc.decrementAndGet(); }
         };
-        return submitCounted(h, grid, levels, body, pc);
+        return submitCounted(h, grid, levels, body, pc, endLevel, start);
     }
 
     private static boolean submitCounted(Object h, Grid grid, Set<ResourceKey<Level>> levels, Runnable body,
-                                         java.util.concurrent.atomic.AtomicInteger pc) {
+                                         java.util.concurrent.atomic.AtomicInteger pc, Level endLevel, boolean start) {
         try {
             if (OWNERSHIP && SUBMIT_OWNED != null && ownedNow(h, grid)) {
                 pc.incrementAndGet();                 // counted BEFORE the worker can run (and decrement) it
+                if (endLevel != null && DistBatch.ON) {
+                    // APPFLUX-COALESCE: held; handed to the domain together with the phases submitted right after it
+                    HELD_LEVELS.add(endLevel);
+                    HELD_START.add(start);
+                    HELD_BODIES.add(body);
+                    HELD_TOUCHED.addAll(levels);
+                    heldPhases.increment();
+                    submittedOwned.increment();
+                    // a phase of a level the grid has nodes in may tick devices: hand it over now (worker overlap as before)
+                    if (!start && levels.contains(endLevel.dimension())) flushHeld();
+                    return true;
+                }
+                flushHeld();
                 if ((boolean) SUBMIT_OWNED.invokeExact(h, levels, body)) {
                     submittedOwned.increment();
                     return true;
@@ -207,7 +239,8 @@ public final class GridWorker {
             // AE2-UNPIN-001 inlineUnownedGrids: AFTER ownedNow (which drives claims/promotion) — a grid that is not owned and
             // shares no claimed host runs inline on MAIN without awaitAll (fixed 2026-11-30: the check ran before ownedNow,
             // so no grid was ever claimed and the worker stayed idle)
-            if (INLINE_UNOWNED && inlineConcurrently(grid)) return false;
+            if (INLINE_UNOWNED && inlineConcurrently(grid)) return false;   // runs on MAIN, as concurrent with owned jobs as before
+            flushHeld();                              // APPFLUX-COALESCE: a domain job never overtakes a held phase
             pc.incrementAndGet();
             if ((boolean) SUBMIT.invokeExact(h, levels, body)) {
                 submitted.increment();
@@ -219,6 +252,51 @@ public final class GridWorker {
         }
         inline.increment();
         return false;
+    }
+
+    // ---------------------------------------------------------------- APPFLUX-COALESCE (DistBatch), MAIN only
+
+    private static final java.util.ArrayList<Level> HELD_LEVELS = new java.util.ArrayList<>();
+    private static final java.util.ArrayList<Runnable> HELD_BODIES = new java.util.ArrayList<>();
+    private static final java.util.ArrayList<Boolean> HELD_START = new java.util.ArrayList<>();
+    private static final Set<ResourceKey<Level>> HELD_TOUCHED = new HashSet<>();
+    /** Every level a claim was ever requested for: Core may divert owned BE ticks there (a domain submission). */
+    private static final Set<ResourceKey<Level>> CLAIMED_LEVELS_EVER = new HashSet<>();
+    public static final LongAdder heldPhases = new LongAdder(), heldFlushes = new LongAdder(), heldInline = new LongAdder();
+
+    /**
+     * MAIN: hand the held owned END phases to the domain as ONE job running them in the original order. Called before
+     * anything else is submitted, before every await, before a level with claimed positions ticks (Core submits its
+     * diverted owned BE ticks and may await the domain there), at server tick start/end and before save / stop.
+     */
+    public static void flushHeld() {
+        if (HELD_BODIES.isEmpty() || !Ae2Compat.onMainThread()) return;
+        java.util.List<Level> lv = java.util.List.copyOf(HELD_LEVELS);
+        java.util.List<Runnable> bodies = java.util.List.copyOf(HELD_BODIES);
+        java.util.List<Boolean> starts = java.util.List.copyOf(HELD_START);
+        HELD_START.clear();
+        Set<ResourceKey<Level>> touched = Set.copyOf(HELD_TOUCHED);
+        HELD_LEVELS.clear();
+        HELD_BODIES.clear();
+        HELD_TOUCHED.clear();
+        heldFlushes.increment();
+        Runnable combined = () -> DistBatch.runCombined(lv, starts, bodies);
+        Object h = handle;
+        try {
+            if (h != null && SUBMIT_OWNED != null && (boolean) SUBMIT_OWNED.invokeExact(h, touched, combined)) return;
+        } catch (Throwable t) {
+            Ae2Compat.LOG.error("[nestworld-compat-ae2] combined END job submit failed — inline", t);
+        }
+        // domain gone (stop): what the callers did for a refused phase — wait for the domain, run inline on MAIN
+        heldInline.increment();
+        awaitAllNoFlush();
+        for (Runnable b : bodies) b.run();
+    }
+
+    /** MAIN, before {@code level} ticks: a level with claimed positions may get Core-submitted owned BE ticks. */
+    public static void beforeLevelTick(Level level) {
+        if (level == null || !Ae2Compat.onMainThread() || HELD_BODIES.isEmpty()) return;
+        if (CLAIMED_LEVELS_EVER.contains(level.dimension())) flushHeld();
     }
 
     /**
@@ -253,6 +331,11 @@ public final class GridWorker {
     }
 
     public static void awaitAll() {
+        flushHeld();                                  // APPFLUX-COALESCE: "every submitted phase finished" includes held ones
+        awaitAllNoFlush();
+    }
+
+    private static void awaitAllNoFlush() {
         Object h = handle;
         if (h == null || AWAIT == null || !Ae2Compat.onMainThread()) return;
         awaits.increment();
@@ -360,6 +443,38 @@ public final class GridWorker {
     /** Kill switch / negative control of MAIN-READ-SNAPSHOT: {@code -Dnestworld.compatAe2.mainReadSnapshot=false}. */
     public static final boolean MAIN_READ_SNAPSHOT = !"false".equals(System.getProperty("nestworld.compatAe2.mainReadSnapshot"));
 
+    /**
+     * AE2-CUBEWARPER-PERF-001 CRAFT-INGRESS-GUARD (correctness; default ON with the worker, kill switch
+     * {@code -Dnestworld.compatAe2.craftIngressGuard=false}): a crafting-state mutation from a thread that is not running
+     * the grid's phase (player craft confirm / cancel, requesters serviced on MAIN, rig CraftLoad) is serialised with the
+     * worker's phase by P(G). Unlike {@link #ingress} it never answers "nothing" for a missed lock: the call always runs —
+     * holding another grid's P (cross-grid rule: never block) or inside a kernel section it runs as before, unguarded,
+     * counted. Result and exceptions are the original call's.
+     */
+    public static final boolean CRAFT_GUARD = ENABLED && !"false".equals(System.getProperty("nestworld.compatAe2.craftIngressGuard"));
+    public static final LongAdder craftGuarded = new LongAdder(), craftGuardDirect = new LongAdder(), craftGuardUnguarded = new LongAdder();
+
+    public static <T> T craftGuard(Grid g, java.util.function.Supplier<T> call) {
+        if (!CRAFT_GUARD || g == null || handle == null) return call.get();
+        ReentrantLock p = ((NwGrid) g).nw$p();
+        if (p.isHeldByCurrentThread() || MainService.delegatedFor(g)) { craftGuardDirect.increment(); return call.get(); }
+        if (PLocks.holdsAny() || Ae2Compat.KERNEL.inSection()) { craftGuardUnguarded.increment(); return call.get(); }
+        MainService.lockOnMain(g, p);           // MAIN services parked-worker calls while waiting; other threads block
+        PLocks.acquired();
+        try {
+            craftGuarded.increment();
+            return call.get();
+        } finally {
+            PLocks.released();
+            p.unlock();
+        }
+    }
+
+    static String craftGuardStatus() {
+        return "craftIngressGuard{on=" + CRAFT_GUARD + " guarded=" + craftGuarded.sum() + " direct(owner)=" + craftGuardDirect.sum()
+                + " unguarded(cross-grid/kernel)=" + craftGuardUnguarded.sum() + "}";
+    }
+
     public static <T> T ingressCall(Grid g, java.util.function.Supplier<T> call) {
         Object[] out = new Object[1];
         ingress(g, () -> { out[0] = call.get(); return 0L; });
@@ -419,6 +534,7 @@ public final class GridWorker {
                 o.demoteReason = "participant set changed nodes=" + grid.size() + " positions " + (o.claimed == null ? -1 : o.claimed.size()) + "→" + p.size();
             }
             for (var e : p.positions().entrySet()) {
+                CLAIMED_LEVELS_EVER.add(e.getKey());   // APPFLUX-COALESCE (before the claim can be published)
                 CLAIM.invokeExact(h, e.getKey(), e.getValue(), p.types().get(e.getKey()));
                 claimRequests.increment();
             }
@@ -478,7 +594,7 @@ public final class GridWorker {
                 + releaseRequests.sum() + " ownedGrids=" + OWNED.size() + " promotions=" + promotions.sum() + " demotions=" + demotions.sum()
                 + " demotionRequests=" + demotionRequests.sum() + " inline="
                 + inline.sum() + " awaits=" + awaits.sum() + " ingressLocked=" + ingressLocked.sum() + " ingressContended="
-                + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + " " + IfaceFlowCensus.status() + "\n" + OwnedBlockCallbacks.status() + "\n" + BusTransit.ledger() + "\n" + (IfaceLedger.ON ? IfaceLedger.status() + "\n" : "") + (ENABLED ? LeafLocks.status() + "\n" : "") + (WriteDetector.ON ? WriteDetector.status() + "\n" : "") + (MekInterplay.ON || LockWaits.ON ? MekInterplay.status() + "\n" : "") + (PinnedEntryCensus.ON || SophLedger.ON ? PinnedEntryCensus.status() + " " + SophLedger.status() + "\n" : "") + (IfaceLedger.ON ? CraftLedger.status() + " " + CraftLoad.status() + "\n" : "") + P2PLane.status() + "\n" + CraftCalcOffMain.status() + "\n" + awaitSites() + "\n" + DeferredTickOps.status() + " transitCrafting{planned=" + BusTransit.C.craftingPlanned.sum() + " requests=" + BusTransit.craftRequests.sum() + " accepted=" + BusTransit.craftRequestsAccepted.sum() + "} inlineUnowned=" + inlineUnowned.sum() + " " + ChestGuard.waitsByClass() + " localDelegated=" + ChestGuard.localDelegated.sum() + " localServiced=" + ChestGuard.localServiced.sum() + " localLocked=" + ChestGuard.localLocked.sum() + " localScoped=" + ChestGuard.localScoped.sum() + " batchLocks=" + ChestGuard.batches.sum() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
+                + ingressContended.sum() + " mainHops=" + mainHops.sum() + " overlapStart=" + OVERLAP_START + " startSubmitted=" + startSubmitted.sum() + " endBarriers=" + endBarriers.sum() + "\n" + DistBatch.status() + " heldFlushes=" + heldFlushes.sum() + " heldInline=" + heldInline.sum() + "\n" + TerminalSnapshot.status() + " " + craftGuardStatus() + "\n" + core + "\n" + coreDomains() + "\n" + GridWorkerEligibility.status() + "\n" + GridOwnership.status() + "\n" + HostEscape.status() + "\n" + MainService.status() + "\n" + AsyncMainDevices.status() + "\n" + CraftCalcCensus.summary() + "\n" + CraftCalcDedupe.status() + " " + IfaceFlowCensus.status() + "\n" + OwnedBlockCallbacks.status() + "\n" + BusTransit.ledger() + "\n" + (IfaceLedger.ON ? IfaceLedger.status() + "\n" : "") + (ENABLED ? LeafLocks.status() + "\n" : "") + (WriteDetector.ON ? WriteDetector.status() + "\n" : "") + (MekInterplay.ON || LockWaits.ON ? MekInterplay.status() + "\n" : "") + (PinnedEntryCensus.ON || SophLedger.ON ? PinnedEntryCensus.status() + " " + SophLedger.status() + "\n" : "") + (IfaceLedger.ON ? CraftLedger.status() + " " + CraftLoad.status() + "\n" : "") + P2PLane.status() + "\n" + CraftCalcOffMain.status() + "\n" + awaitSites() + "\n" + DeferredTickOps.status() + " transitCrafting{planned=" + BusTransit.C.craftingPlanned.sum() + " requests=" + BusTransit.craftRequests.sum() + " accepted=" + BusTransit.craftRequestsAccepted.sum() + "} inlineUnowned=" + inlineUnowned.sum() + " " + ChestGuard.waitsByClass() + " localDelegated=" + ChestGuard.localDelegated.sum() + " localServiced=" + ChestGuard.localServiced.sum() + " localLocked=" + ChestGuard.localLocked.sum() + " localScoped=" + ChestGuard.localScoped.sum() + " batchLocks=" + ChestGuard.batches.sum() + "\n" + ChestGuard.status() + "\n" + PLocks.status() + "\n" + GridPhaseGate.yieldStatus()
                 + "\ndemotion reasons: " + DEMOTION_REASONS.entrySet().stream().map(e -> e.getValue().sum() + "× " + e.getKey()).toList();
     }
 

@@ -338,15 +338,136 @@ behaviour, same jar.
 foreign`: upgradeAttempts 0, l1NestedBlocking 0); additionally `nwcompatae2 upstreamfixes` (`applied=true`) and no
 `tick-skipped-*` crash report; at stop `CONSERVATION at stop … invariant(in-out-held)=0`, `LEAF-LOCKS at stop … inlineUnderLock 0`.
 
+## 10. 0.10.9 — AppliedFlux round trips, crafting-ingress guard, open terminals (AE2-CUBEWARPER-PERF-001, 2026-12-19/20)
+
+Everything here acts only with `-Dnestworld.compatAe2.gridWorker=true` (gridworker mixin config). Pinned mode / model A off:
+no code path changes (PIN-B0, PIN-B0b). Evidence: `/root/cube-warper/ae2-rig/runs/<run>/`, Core 47.4.619, CPUs 0-7
+(`run-af.sh` / `gate-af.sh`; the §5 runs used 16-23 — compare within this section), args base + modelA + instr + craft,
+world restored from the snapshot per run. Host load differed between days: compare runs of the same block.
+
+| flag | default | what |
+|---|---|---|
+| `appFluxCoalesce` | ON with gridWorker + gridOwnership (`=false` kills it) | §10.1 |
+| `craftIngressGuard` | ON with gridWorker (`=false` kills it) — correctness fix, also for 0.10.8 model A | §10.2 |
+| `terminalSnapshot` | **OFF** (opt-in `=true`, needs gridWorker + gridOwnership) — no measurable gain here | §10.3 |
+
+### 10.1 APPFLUX-COALESCE — same AppliedFlux calls, same order, fewer MAIN hand-offs (§6.1, §9 item 2)
+* MAIN (`GridWorker.submitLevelEnd / submitLevelStart / flushHeld`): owned level START/END phases are held and handed to the
+  domain as ONE job running them in the original FIFO order. Handed over before any real domain submission, in `awaitAll`,
+  before a level with claimed positions ticks (`ServerLevel.tick` / `Level.tickBlockEntities` HEAD — Core submits diverted
+  owned BE ticks and awaits the domain for chunk unloads there), at server tick start/end, before `saveAllChunks` /
+  `stopServer` (before Core's `awaitAllDomains`), and right after an END phase of a level the grid has nodes in.
+* Worker (`glue/DistBatch`): inside such a job the AppliedFlux `onLevelEndTick` at the tail of an END phase is recorded
+  instead of hopping; the worker keeps that grid's P(G). A later sub-phase is checked at its outer start (P(G) held): with
+  nothing queued for the grid (block callbacks, DeferredTickOps, tunnel tax, bus-transit records), no TickManager queue for
+  the level and no other level service, it skips its (empty) drains; otherwise the recorded calls are flushed first. A
+  flush = one MAIN call (`MainService.callBatch`) running them in order, MAIN acting for every grid whose P the parked
+  worker holds (`HeldSet` delegation).
+* Equivalence (STRONGLY INDICATED, by construction): from a recorded call to its flush the worker does nothing else on any
+  grid and holds P of the grids concerned — each grid's operation sequence is unchanged; only the hand-over time moves
+  (a slightly later worker, T1). Deliberately NOT done: batching across queued bus-transit records (would reorder transit
+  commits against FE moves; cell bytes / AE power interact). On this base (busy bus loops) that caps the gain: 38–51
+  hand-offs per tick instead of ~100.
+* Residual risk (not observed): an AE2 topology change triggered from inside a distribution on a grid retained in the same
+  batch hits the existing nested-barrier refusal (fail-closed) for more grids than before.
+
+### 10.2 CRAFT-INGRESS-GUARD — finding and fix (correctness)
+**Finding (CONFIRMED by stack + bytecode).** With batching on, 120 s runs with the craft load showed
+`ExecutionDomain 'ae2': job failed — ConcurrentModificationException at HashMap$ValueIterator ← Collection.removeIf ←
+CraftingService.onServerEndTick(:148)` (= `craftingLinks.values().removeIf`) on NestWorld-Domain-ae2 (FX-TERM3, FX-TSOFF1),
+and the crafting-CPU ledger ≠ 0 at stop: FX-TERM −290, FX-TERM3 −195, FX-TSOFF1 −68 (FX-TERM2, FX-TSOFF2, FX-BOTHOFF,
+FX-NOTERM: 0). Not caused by the terminal snapshot (FX-TSOFF1 had it off). Cause: `CraftingService.submitJob` and the other
+crafting writes had NO P(G) guard in model A (only `beginCraftingCalculation` had one, §5.2); the rig CraftLoad submits on
+MAIN at `ServerTickEvent END` — the event in which AE2 hands the grid's server END phase to the worker — and a player's craft
+confirm takes the same path. Before 0.10.9 the worker was usually still parked in MAIN round trips at that moment, so the
+race rarely opened (never seen in §5); with batching it does. Every non-zero stop value came with a high `storedBack`
+(119–406 vs 16–24 in clean runs).
+
+**Audit — MAIN-side entries that write CraftingService / crafting-CPU state outside the grid's phase (AE2 15.4.12):**
+
+| entry | reached from (outside the phase) | writes | 0.10.9 |
+|---|---|---|---|
+| `CraftingService.submitJob` | craft confirm (terminal menus, MAIN), requesters serviced on MAIN, rig CraftLoad | `craftingLinks`, CPU job / inventory | guarded |
+| `CraftingService.addLink` | `ExecutingCraftingJob` (inside submitJob / CPU NBT load) | `craftingLinks` | guarded |
+| `CraftingService.insertIntoCpus` | `CraftingServiceStorage` (a network-storage mount: already inside guarded NetworkStorage insert) | CPU inventories | guarded (owner pass-through) |
+| `CraftingCPUCluster.cancelJob` | `CraftingCPUMenu` cancel (player), `CraftingBlockEntity` removal | CPU logic, links, stores items back | guarded |
+| `CraftingCPUCluster.submitJob` | `CraftingService.submitJob` | CPU job | guarded |
+| `CraftingCPUCluster.insert` | direct inserts into a CPU | CPU inventory | guarded |
+| `CraftingLink.cancel` | requesters (interfaces, export buses, merequester, …) cancelling their job | link nexus flags read by the phase | guarded (grid of the CPU / requester node; unresolvable ⇒ as before) |
+| `CraftingService.addNode / removeNode`, `CraftingCPUCluster.destroy / breakCluster / updateStatus` | topology / cluster formation | CPU set | already serialised by `GridPhaseGate.topology` (P(G)) and the teardown coordinator |
+| `CraftingService.refreshNodeCraftingProvider` | pattern changes | providers | already wrapped (`CraftingServiceMixin`) |
+| `CraftingService.beginCraftingCalculation` | craft request | (reads cached inventory) | already guarded (MAIN-READ-SNAPSHOT, §5.2) |
+| `CraftingCPUCluster` config (selection mode, name) | CPU menu | single field writes | not guarded (no structure; read once per CPU choice) |
+
+**Fix:** `gridworker/mixin/CraftIngressGuardMixin`, `CraftCpuIngressGuardMixin`, `CraftLinkIngressGuardMixin` →
+`GridWorker.craftGuard`: the owner (P(G) held, or MAIN acting for the parked worker) passes straight through; any other
+thread takes P(G) (MAIN services parked-worker calls while it waits). It never skips: a caller already holding another
+grid's P (cross-grid rule) or inside a kernel section runs the call as before, unguarded, counted
+(`unguarded(cross-grid/kernel)`, 0 in every run). Result and exceptions are the original call's.
+
+**Proof (120 s, batching on, terminal snapshot off, probe 3 menus):**
+
+| run | guard | craft ledger at stop | storedBack | job failed | crafting writes guarded / owner pass-through |
+|---|---|---|---|---|---|
+| CG-ON1..4 | on | 0, 0, 0, 0 | 16–22 | 0 | ~245 / ~11 600 per run |
+| CG-OFF1..4 (negative control) | off | 0, 0, 0, **−257** | 18–22, **339** | 0 | — |
+| before the fix (FX-TERM/TERM2/TERM3/TSOFF1/TSOFF2, dev5) | absent | −290, 0, −195, −68, 0 | 406, 18, 217, 119, 20 | 0,0,1,1,0 | — |
+
+Guard on: 6/6 runs clean (CG-ON1..4 + GA-1/2 below); without it: 4 of 9 runs ≠ 0 (2 with the CME). The CME itself did not
+recur in the 4 guard-off runs (rare race); the ledger defect did (CG-OFF4). Label: STRONGLY INDICATED (small run counts;
+consistent with the code).
+
+### 10.3 TERMINAL-SNAPSHOT — opt-in, OFF by default (`-Dnestworld.compatAe2.terminalSnapshot=true`)
+While a terminal of the grid was listed within 3 ticks, the worker publishes `NetworkStorage.getAvailableStacks` at the end of
+the grid's server END phase; an `MEStorageMenu.broadcastChanges` listing copies it instead of taking P(G), only if it was
+computed after the SAME menu's previous broadcast started (first broadcast / stale: live as before). Bound: what stock shows
+at broadcast i is shown by broadcast i+1 (≤ 1 tick); display only. **No measurable gain on this base:** 3 open terminals,
+99.9 % of broadcasts served from the snapshot, 28 µs per broadcast vs 30–32 µs without (~10 µs/tick for 3 terminals), MAIN
+mspt TM-ON 5.18 / 5.07 vs TM-NC 5.00 / 4.97 — within noise. Why: with batching the worker's phases are short and the network
+listing here is tiny. Value on a large real base: HYPOTHESIS, unmeasured. Therefore off by default; the code stays. dev4 bug
+(fixed): the "never listed" demand value overflowed, so every worker-run grid published each tick (~6 µs/tick worker;
+FX-NOTERM after the fix: `published=0`). Rig probe: `testTerminalProbe=N` (fake-player `MEStorageMenu`s, broadcast each tick
+at overworld START).
+
+### 10.4 Performance results (300 s)
+
+| run | jar / flags | MAIN mspt mean / p95 | worker ms/tick | hand-offs / tick | ledgers (transit / iface / craft), detector, leaf, Mek | tracer | bad |
+|---|---|---|---|---|---|---|---|
+| AF-BEFORE | 0.10.8 | 5.26 / 9.07 | 13.09 | ~100 | 0/0/0, 0/0, 0/0, 0/0 | −1,−1 | 0 |
+| AF-BEFORE2 | 0.10.8 | 5.40 / 9.60 | 13.05 | ~100 | 0/0/0, 0/0, 0/0, 0/0 | −1,−1 | 0 |
+| AF-AFTER | dev4 | 5.05 / 7.09 | 9.56 | 47.6 | 0/0/0, 0/0, 0/0, 0/0 | −1,−1 | 0 |
+| AF-AFTER2 | dev4 | 4.90 / 6.54 | 8.48 | 37.8 | 0/0/0, 0/0, 0/0, 0/0 | −1,−1 | 0 |
+| AF-NC | dev4, appFluxCoalesce=false | 5.15 / 9.25 | 13.64 | off | 0/0/0, 0/0, 0/0, 0/0 | −1,−1 | 0 |
+| TM-ON / TM-ON2 | dev4 + term, snapshot on | 5.18 / 6.92, 5.07 / 6.81 | 9.85, 9.74 | 49.9, 49.5 | all 0 | −1,−1 | 0 |
+| TM-NC / TM-NC2 | dev4 + term, snapshot off | 5.00 / 6.77, 4.97 / 7.16 | 8.55, 9.66 | 38.2, 51.4 | all 0 | −1,−1 | 0 |
+| PIN-B0 | dev4, model A off | 4.90 / 6.70 | — | inert | all 0 | −1,−1 | 0 |
+| GA-1 / GA-2 (day 2) | 0.10.9 final code (batching + guard, snapshot off) | 6.13 / 8.43, 6.00 / 8.29 | 9.69, 10.26 | ~48 | all 0 | −1,−1 | 0 |
+| PIN-B0b (day 2) | same code, model A off | 5.63 / 7.89 | — | inert | all 0 | −1,−1 | 0 |
+
+Every run: startup ELIGIBLE, clean stop, no new crash report (newest still 12-09), `callFailures` / `refused` /
+`kernelRefused` / `nestedLockRefused` / `refusedOps` 0.
+* **AppliedFlux batching: worker time −27..−35 % (13.1 → 8.5–9.7 ms/tick), old cost returns with the kill switch (AF-NC
+  13.64)** — CONFIRMED. MAIN mean −0.2..−0.5 ms, p95 −2..−3 ms — CORRELATED. With the guard (GA-1/2) the worker stays at
+  9.7–10.3 ms/tick; MAIN 6.0–6.1 vs PIN-B0b 5.63 on the same (busier) day.
+* PIN-B0 / PIN-B0b (model A off): all ledgers 0, both features report `on=false`; code paths with the flags off are unchanged
+  by construction (gridworker mixin config not loaded; `flushHeld` returns on an empty list).
+* Crafting jobs finished per run vary between runs as in §5.4 (AF 402–435, TM 346–404); not attributed.
+
+Jar: `/root/perf1b-rig/gate/nestworld-compat-ae2-0.10.9-all.jar` (sha256 next to it), clean build from the commit adding this
+section.
+
 ## 9. Open items
 1. Model A value on this pack is unmeasured on a real base; on the synthetic base it costs MAIN time (§5.5). Next step if
    wanted: a coverage census + pair series on a COPY of the owner's world (read-only copy, tmpfs).
-2. F1 round-trip cost in model A (AppliedFlux per-level distribution): a behaviour-preserving cheaper path is not proven
-   (§6.1) — documented cost.
+2. F1 round-trip cost in model A (AppliedFlux per-level distribution): 0.10.9 APPFLUX-COALESCE batches the calls (§10);
+   batching across queued bus-transit records is not done (not provably equivalent).
 3. Model A per-level overhead with ~90 levels (182 owned jobs per tick per grid): candidate optimisation = skip per-level
    phases for levels where the grid has no node and no service uses the level (needs an AE2 service audit).
 4. Write-detector negative control not reproducible with this pack's blocks (§5.1).
 5. Sophisticated ledger still without a working negative control (plan §18, unchanged; this pack has no Sophisticated
    Storage, only backpacks).
-6. MAIN-READ-SNAPSHOT cost for open terminals (§5.2): publish a per-phase listing snapshot instead of waiting for P(G).
+6. MAIN-READ-SNAPSHOT cost for open terminals (§5.2): 0.10.9 TERMINAL-SNAPSHOT (§10.3), opt-in; no measurable gain on this
+   base, value on a large real base unmeasured.
+8. CRAFT-INGRESS-GUARD (§10.2): the guard-off CME recurred 0 times in 4 runs (ledger defect 1/4) — a longer guard-off/on soak
+   would strengthen the proof. Wireless / ae2wtlib craft paths call the same `CraftingService.submitJob` (covered).
 7. extendedae_plus is NOT in the owner's pack (`_src/Cube Warper-version 1.15/mods`): not needed.

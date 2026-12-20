@@ -54,6 +54,13 @@ public final class P2PLane {
         return true;
     }
 
+    /** APPFLUX-COALESCE quiet check: would {@link #drain} apply a tax for this grid now? */
+    static boolean hasFor(Grid g) {
+        if (PENDING_AE.isEmpty()) return false;
+        DoubleAdder a = PENDING_AE.get(g);
+        return a != null && a.sum() > 0;
+    }
+
     /** P(G) holder at the outer phase start (any grid): apply the deferred tunnel tax. */
     public static void drain(Grid g) {
         if (PENDING_AE.isEmpty()) return;

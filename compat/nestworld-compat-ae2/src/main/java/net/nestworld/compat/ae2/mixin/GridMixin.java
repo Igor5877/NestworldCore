@@ -35,6 +35,39 @@ public abstract class GridMixin implements NwGrid {
     @Unique private final GridStaging nw$staging = new GridStaging();
     @Unique private volatile String nw$lastPhaseThread;
     @Unique private volatile long nw$lastPhaseMillis;
+    @Unique private volatile Object nw$listSnap;
+    @Unique private volatile int nw$listDemand = Integer.MIN_VALUE;
+    @org.spongepowered.asm.mixin.Shadow @org.spongepowered.asm.mixin.Final private appeng.me.helpers.GridServiceContainer services;
+
+    @Override
+    public Object[] nw$levelEndServices() {
+        return services.levelEndtickServices();
+    }
+
+    @Override
+    public Object[] nw$levelStartServices() {
+        return services.levelStartTickServices();
+    }
+
+    @Override
+    public Object nw$listSnapshot() {
+        return nw$listSnap;
+    }
+
+    @Override
+    public void nw$listSnapshot(Object snapshot) {
+        nw$listSnap = snapshot;
+    }
+
+    @Override
+    public int nw$listDemandTick() {
+        return nw$listDemand;
+    }
+
+    @Override
+    public void nw$listDemandTick(int tick) {
+        nw$listDemand = tick;
+    }
 
     @Override
     public String nw$lastPhaseThread() {
@@ -92,7 +125,7 @@ public abstract class GridMixin implements NwGrid {
     private void nw$serverStart(Operation<Void> op) {
         Grid self = (Grid) (Object) this;
         net.nestworld.compat.ae2.glue.AsyncMainDevices.drainOnMain();   // AE2-UNPIN-001: MAIN service point
-        if (nw$startOnWorker(self, () -> op.call())) return;
+        if (nw$startOnWorker(self, null, () -> op.call())) return;
         if (!net.nestworld.compat.ae2.glue.GridWorker.inlineConcurrently(self))
             net.nestworld.compat.ae2.glue.GridWorker.awaitAll();   // AE2-GRID-DOMAIN-001: previous tick's phases first
         GridPhaseGate.phase(self, false, () -> op.call());
@@ -102,13 +135,13 @@ public abstract class GridMixin implements NwGrid {
     private void nw$levelStart(Level level, Operation<Void> op) {
         Grid self = (Grid) (Object) this;
         net.nestworld.compat.ae2.glue.AsyncMainDevices.drainOnMain();   // AE2-UNPIN-001: MAIN service point
-        if (nw$startOnWorker(self, () -> op.call(level))) return;
+        if (nw$startOnWorker(self, level, () -> op.call(level))) return;
         if (!net.nestworld.compat.ae2.glue.GridWorker.inlineConcurrently(self)) net.nestworld.compat.ae2.glue.GridWorker.awaitAll();
         GridPhaseGate.phase(self, false, () -> op.call(level));
     }
 
     /** MVP-001 overlapStart: the unchanged START phase on the domain (FIFO), MAIN does not wait. false ⇒ inline as before. */
-    private static boolean nw$startOnWorker(Grid self, Runnable call) {
+    private static boolean nw$startOnWorker(Grid self, Level level, Runnable call) {
         if (!net.nestworld.compat.ae2.glue.GridWorker.OVERLAP_START) return false;
         Runnable body = () -> {
             net.nestworld.compat.ae2.glue.MainService.enter(self);
@@ -118,7 +151,9 @@ public abstract class GridMixin implements NwGrid {
                 net.nestworld.compat.ae2.glue.MainService.exit();
             }
         };
-        if (!net.nestworld.compat.ae2.glue.GridWorker.submit(self, body)) return false;
+        // APPFLUX-COALESCE: a level START phase may be held with the END phases around it (same FIFO order)
+        if (!(level != null ? net.nestworld.compat.ae2.glue.GridWorker.submitLevelStart(self, level, body)
+                : net.nestworld.compat.ae2.glue.GridWorker.submit(self, body))) return false;
         net.nestworld.compat.ae2.glue.GridWorker.startSubmitted.increment();
         return true;
     }
@@ -133,7 +168,9 @@ public abstract class GridMixin implements NwGrid {
             if (worker) net.nestworld.compat.ae2.glue.MainService.enter(self);
             try {
                 GridPhaseGate.phase(self, false, () -> {
-                    if (worker) net.nestworld.compat.ae2.glue.BusTransit.drainOwnedGrid(self, level.getServer().getTickCount());
+                    // APPFLUX-COALESCE: a distribution-only phase found nothing queued at its start (DistBatch.atPhaseStart)
+                    if (worker && !net.nestworld.compat.ae2.glue.DistBatch.quietPhase(self))
+                        net.nestworld.compat.ae2.glue.BusTransit.drainOwnedGrid(self, level.getServer().getTickCount());
                     return op.call(level);
                 });
             } finally {
@@ -142,8 +179,9 @@ public abstract class GridMixin implements NwGrid {
             if (t0 != 0) GridCensus.record(self, false, System.nanoTime() - t0);
         };
         net.nestworld.compat.ae2.glue.GridWorker.endOfTickBarrier();   // MVP-001 overlapStart: one barrier per tick
-        // AE2-GRID-DOMAIN-001 G1: eligible grid ⇒ the unchanged phase runs on the Core "ae2" domain (FIFO)
-        if (!net.nestworld.compat.ae2.glue.GridWorker.submit(self, body)) {
+        // AE2-GRID-DOMAIN-001 G1: eligible grid ⇒ the unchanged phase runs on the Core "ae2" domain (FIFO);
+        // APPFLUX-COALESCE: consecutive owned END phases may be handed over as one job (same order)
+        if (!net.nestworld.compat.ae2.glue.GridWorker.submitLevelEnd(self, level, body)) {
             if (!net.nestworld.compat.ae2.glue.GridWorker.inlineConcurrently(self))
                 net.nestworld.compat.ae2.glue.GridWorker.awaitAll();   // AE2 never ticks two grids at once (shared hosts)
             body.run();
@@ -164,7 +202,10 @@ public abstract class GridMixin implements NwGrid {
                         var srv = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
                         if (srv != null) net.nestworld.compat.ae2.glue.BusTransit.drainOwnedGrid(self, srv.getTickCount());
                     }
-                    return op.call();
+                    Object r = op.call();
+                    // TERMINAL-SNAPSHOT: the grid's last phase of the tick publishes the listing an open terminal reads
+                    if (worker) net.nestworld.compat.ae2.glue.TerminalSnapshot.publish(self);
+                    return r;
                 });
             } finally {
                 if (worker) net.nestworld.compat.ae2.glue.MainService.exit();

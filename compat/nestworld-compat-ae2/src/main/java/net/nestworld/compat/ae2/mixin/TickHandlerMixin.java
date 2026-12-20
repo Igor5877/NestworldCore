@@ -83,11 +83,13 @@ public abstract class TickHandlerMixin {
     @Inject(method = "onServerTickStart", at = @At("HEAD"))
     private void nw$mainStart(CallbackInfo ci) {
         Ae2Compat.assertMain("TickHandler.onServerTickStart");
+        net.nestworld.compat.ae2.glue.GridWorker.flushHeld();   // APPFLUX-COALESCE: no held phase crosses a tick
     }
 
     @Inject(method = "onServerTickEnd", at = @At("HEAD"))
     private void nw$mainEnd(CallbackInfo ci) {
         Ae2Compat.assertMain("TickHandler.onServerTickEnd");
+        net.nestworld.compat.ae2.glue.GridWorker.flushHeld();   // APPFLUX-COALESCE: before the grids' server END phases
     }
 
     @Inject(method = "onServerLevelTickStart", at = @At("HEAD"))

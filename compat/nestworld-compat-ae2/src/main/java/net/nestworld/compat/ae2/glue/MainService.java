@@ -88,7 +88,46 @@ public final class MainService {
     /** MAIN: is MAIN currently running a serviced call on behalf of grid {@code g}'s parked worker? */
     public static boolean delegatedFor(Grid g) {
         if (DELEGATION == null || g == null) return false;
-        try { return (Object) DELEGATION.invokeExact() == g; } catch (Throwable t) { return false; }
+        try {
+            Object d = (Object) DELEGATION.invokeExact();
+            return d == g || (d instanceof HeldSet hs && hs.grids.contains(g));
+        } catch (Throwable t) { return false; }
+    }
+
+    /** APPFLUX-COALESCE: delegation token of a batched call — every grid whose P(G) the parked worker holds. */
+    static final class HeldSet {
+        final java.util.List<Grid> grids;
+        HeldSet(java.util.List<Grid> grids) { this.grids = grids; }
+    }
+
+    static final LongAdder batchCalls = new LongAdder(), batchOps = new LongAdder();
+
+    /**
+     * APPFLUX-COALESCE (worker, outside any kernel section): run {@code ops} on MAIN in order in ONE synchronous call. MAIN acts
+     * for every grid in {@code held} (the parked worker holds their P(G)), exactly as {@link #call} does for the one grid of
+     * a phase; each op gets the per-operation wrappers {@link #call} gives its single body. Not a worker thread: runs
+     * the ops directly.
+     */
+    static void callBatch(String key, java.util.List<Grid> held, java.util.List<Runnable> ops) {
+        java.util.function.Function<Runnable, Runnable> wrap = op -> {
+            Runnable r0 = IfaceLedger.ON ? () -> { Object ctx = IfaceLedger.suspend(); try { op.run(); } finally { IfaceLedger.resume(ctx); } } : op;
+            return LeafLocks.ON ? () -> { LeafLocks.beginServiced(); try { r0.run(); } finally { LeafLocks.endServiced(); } } : r0;
+        };
+        if (!GridWorker.isWorkerThread() || CALL == null) { for (Runnable op : ops) op.run(); return; }
+        if (Ae2Compat.KERNEL.inSection()) { kernelRefused.increment(); throw new Refused("kernel section held"); }
+        Supplier<Object> body = () -> { for (Runnable op : ops) wrap.apply(op).run(); return null; };
+        batchCalls.increment();
+        batchOps.add(ops.size());
+        workerParked = true; parkedKey = key;
+        try {
+            Object unused = (Object) CALL.invokeExact(key, (Object) new HeldSet(java.util.List.copyOf(held)), (Supplier<?>) body);
+        } catch (RuntimeException | Error e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new IllegalStateException(t);
+        } finally {
+            workerParked = false;
+        }
     }
 
     /** MAIN: run pending synchronous worker calls (used while MAIN waits for a lock the worker may hold). */
@@ -130,7 +169,7 @@ public final class MainService {
     static String status() {
         return "mainService{available=" + available() + " kernelRefused(must be 0)=" + kernelRefused.sum() + " noGridRefused="
                 + noGridRefused.sum() + " delegatedIngress=" + delegatedIngress.sum() + " mainLockServiced=" + mainLockServiced.sum()
-                + " nestedLockRefused(must be 0)=" + nestedLockRefused.sum() + " devices=" + MainServiced.devices.sum()
+                + " nestedLockRefused(must be 0)=" + nestedLockRefused.sum() + " batchCalls=" + batchCalls.sum() + " batchOps=" + batchOps.sum() + " devices=" + MainServiced.devices.sum()
                 + " crafting=" + MainServiced.crafting.sum() + " refusedOps=" + MainServiced.refused.sum()
                 + " stickyMainBuses=" + MainServiced.stickyAdded.sum() + "}";
     }

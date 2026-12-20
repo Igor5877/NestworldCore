@@ -38,6 +38,11 @@ public final class NestworldCompatAe2 {
             if (e.phase == TickEvent.Phase.START && !e.level.isClientSide && e.level.getServer() != null)
                 net.nestworld.compat.ae2.glue.ReadRaceProbe.levelTick(e.level.getServer());
         });
+        if (net.nestworld.compat.ae2.glue.TerminalProbe.on()) MinecraftForge.EVENT_BUS.addListener((TickEvent.LevelTickEvent e) -> {
+            if (e.phase == TickEvent.Phase.START && !e.level.isClientSide && e.level.getServer() != null
+                    && e.level.dimension() == net.minecraft.world.level.Level.OVERWORLD)
+                net.nestworld.compat.ae2.glue.TerminalProbe.tick(e.level.getServer());   // TEST-ONLY (flag testTerminalProbe)
+        });
         if (net.nestworld.compat.ae2.glue.LockWaits.STALL) MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStartedEvent e) ->
                 net.nestworld.compat.ae2.glue.LockWaits.startStallWatch(e.getServer()));   // rig only (flag stallDump)
         // AE2-NETDIAG-001: read-only diagnostics (report section, journal events); both Core bindings are optional
@@ -470,7 +475,8 @@ public final class NestworldCompatAe2 {
                                                     com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "amount"))))))))));
             root = root.then(fx).then(qx).then(ix).then(lx).then(gx).then(px).then(tx);
         }
-        root = root.then(Commands.literal("readprobe").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.ReadRaceProbe.status())));
+        root = root.then(Commands.literal("readprobe").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.ReadRaceProbe.status()
+                + "\n" + net.nestworld.compat.ae2.glue.TerminalProbe.status())));
         root = root.then(Commands.literal("upstreamfixes").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.UpstreamFixes.status())));
         if (net.nestworld.compat.ae2.glue.RigTools.MASTER) {
             // AE2-CUBEWARPER-MODEL-A-001 TEST-ONLY rig base builder (rigTools only)

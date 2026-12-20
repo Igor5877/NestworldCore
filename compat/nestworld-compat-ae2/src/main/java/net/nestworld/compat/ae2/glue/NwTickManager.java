@@ -11,4 +11,7 @@ public interface NwTickManager {
 
     /** The identity token of the tick in progress during a T2 suspension, else {@code null}. */
     TickTracker nw$suspendedTt();
+
+    /** APPFLUX-COALESCE: does {@code tickLevelQueue(level)} have a queue to tick (non-null ⇒ it may tick devices)? */
+    boolean nw$hasLevelQueue(net.minecraft.world.level.Level level);
 }

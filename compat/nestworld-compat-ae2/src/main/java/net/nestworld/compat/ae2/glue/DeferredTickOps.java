@@ -38,6 +38,13 @@ public final class DeferredTickOps {
     private static final java.util.concurrent.ConcurrentHashMap<IGridNode, Integer> LAST_INTENT = new java.util.concurrent.ConcurrentHashMap<>();
     static final LongAdder coalesced = new LongAdder();
 
+    /** APPFLUX-COALESCE quiet check: is an op for {@code grid} queued (would {@link #drain} apply anything)? */
+    static boolean hasFor(Grid grid) {
+        if (QUEUE.isEmpty()) return false;
+        for (Op op : QUEUE) if (op.grid == grid) return true;
+        return false;
+    }
+
     /** Grid owner holding P(G) of {@code grid}: apply its queued ops in FIFO order. */
     public static void drain(Grid grid) {
         if (QUEUE.isEmpty()) return;

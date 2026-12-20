@@ -1199,6 +1199,13 @@ public final class BusTransit {
         C.ownedDrains.increment();
     }
 
+    /** APPFLUX-COALESCE quiet check (worker, P(G) held): would {@link #drainOwnedGrid} do anything for this grid now? */
+    static boolean hasOwnedWork(Grid grid) {
+        if (!FLAG || stopping || grid == null) return false;
+        GridState gs = gridState(grid);
+        return gs.workerOwned && (!gs.inbox.isEmpty() || !gs.pending.isEmpty());
+    }
+
     static boolean commitPassRunning() {
         return commitPassRunning;
     }
