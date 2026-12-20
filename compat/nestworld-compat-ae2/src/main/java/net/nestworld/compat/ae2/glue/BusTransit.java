@@ -105,7 +105,7 @@ public final class BusTransit {
     private static final SecureRandom IDS = new SecureRandom();
 
     /** Session set of transfer ids that have (had) an NBT copy and are owned live or terminal (B6 dedup); bounded by persisted records. */
-    static final Set<Long> CLAIMED = ConcurrentHashMap.newKeySet();
+    static final TransitIds CLAIMED = new TransitIds(TransitIds.STATES);   // 0.10.10 TRANSIT-ADOPT (was a Set<Long>)
 
     // ---------------------------------------------------------------- counters (global)
     public static final class Counters {
@@ -797,7 +797,7 @@ public final class BusTransit {
         long id;
         do {
             id = IDS.nextLong() & Long.MAX_VALUE;
-        } while (id == 0 || CLAIMED.contains(id));
+        } while (id == 0 || CLAIMED.known(id));
         return id;
     }
 
@@ -1768,6 +1768,7 @@ public final class BusTransit {
                     r.orphan = true;
                     r.phase = DONE;
                     r.result = R_SEALED_NBT;
+                    CLAIMED.sealed(r.id);   // 0.10.10 TRANSIT-ADOPT: the NBT copy is now the only valid one
                     publishNow = true;
                 } else {
                     if ((unloading || stopping) && r.savedSeq == bs.saveSeq && r.dirtySinceSave) C.sealDirtyInconsistent.increment();
@@ -1810,7 +1811,7 @@ public final class BusTransit {
                 list.add(t);
                 r.savedSeq = bs.saveSeq;
                 r.dirtySinceSave = false;
-                CLAIMED.add(r.id);        // an NBT copy exists from now on: a later load of it must dedup
+                CLAIMED.written(r.id);    // an NBT copy exists from now on: a later load of it must dedup while the memory record lives
                 C.persisted.increment();
             }
         }
@@ -1832,7 +1833,7 @@ public final class BusTransit {
     static void adoptLoaded(IOBusPart bus, BusState bs, ServerLevel level, CompoundTag t, int tick) {
         long id = t.getLong("id");
         C.loaded.increment();
-        if (!CLAIMED.add(id)) {
+        if (!CLAIMED.adopt(id)) {
             C.dedupDropped.increment();
             return;
         }
@@ -1903,7 +1904,7 @@ public final class BusTransit {
                 + "\nrecovery orphaned=" + c.orphaned.sum() + " toNetwork=" + c.recoveredNetwork.sum() + " toNeighbour="
                 + c.recoveredNeighbour.sum() + " drop=" + c.recoveredDrop.sum() + " sealedToNbt=" + c.sealedToNbt.sum()
                 + " sealedHeld=" + c.sealedHeld.sum() + " persisted=" + c.persisted.sum() + " loaded=" + c.loaded.sum()
-                + " loadedHeld=" + c.loadedHeld.sum() + " dedupDropped=" + c.dedupDropped.sum() + " sealDirtyInconsistent="
+                + " loadedHeld=" + c.loadedHeld.sum() + " dedupDropped=" + c.dedupDropped.sum() + " " + CLAIMED.status() + " sealDirtyInconsistent="
                 + c.sealDirtyInconsistent.sum() + " savedInflight=" + c.savedInflight.sum() + " voidedNegative="
                 + c.voidedNegative.sum() + " voidedHeld=" + c.voidedHeld.sum()
                 + "\nledger import fromSource=" + c.impFromSource.sum() + " toNetwork=" + c.impToNetwork.sum() + " backToSource="
