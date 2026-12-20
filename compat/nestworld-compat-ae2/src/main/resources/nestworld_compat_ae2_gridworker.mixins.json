@@ -11,6 +11,7 @@
     "CraftIngressGuardMixin",
     "CraftCpuIngressGuardMixin",
     "CraftLinkIngressGuardMixin",
+    "CraftListenerIngressGuardMixin",
     "LeafLevelMixin",
     "LeafServerLevelMixin",
     "GrowthAcceleratorMainHopMixin",

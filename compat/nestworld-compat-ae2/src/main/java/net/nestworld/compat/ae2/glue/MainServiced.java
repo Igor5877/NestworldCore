@@ -83,7 +83,12 @@ public final class MainServiced {
             "com.glodblock.github.extendedae.common.tileentities.TileExMolecularAssembler",
             // AE2 inscriber (15.4.10-15.4.12) — its grid tick pushes results to neighbours (pushOutResult →
             // InternalInventory.wrapExternal); same class as ExtendedAE's TileExInscriber / the AE2 charger above
-            "appeng.blockentity.misc.InscriberBlockEntity");
+            "appeng.blockentity.misc.InscriberBlockEntity",
+            // 0.10.10 ADVCPU audit, second path: AdvancedAE block pattern providers (AdvPatternProviderLogicHost; their
+            // AdvPatternProviderLogic$Ticker → doWork → sendStacksOut delivers leftovers into ALL active sides) — device tick on
+            // MAIN like the AdvancedAE provider parts below; the host is not claimed, its BE tick and neighbours stay as today
+            "net.pedroksl.advanced_ae.common.entities.AdvPatternProviderEntity",
+            "net.pedroksl.advanced_ae.common.entities.SmallAdvPatternProviderEntity");
     static final Set<String> PARTS = Set.of(
             "appeng.parts.crafting.PatternProviderPart",
             "com.glodblock.github.extendedae.common.parts.PartExPatternProvider",

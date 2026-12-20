@@ -27,6 +27,7 @@ mixin {
     config 'nestworld_compat_ae2_cost.mixins.json'
     config 'nestworld_compat_ae2_diag.mixins.json'
     config 'nestworld_compat_ae2_fixes.mixins.json'
+    config 'nestworld_compat_ae2_advancedae.mixins.json'
 }
 repositories {
     mavenCentral()
@@ -65,7 +66,7 @@ test {
 }
 tasks.named('jar', Jar).configure {
     archiveBaseName = 'nestworld-compat-ae2'
-    manifest.attributes('MixinConfigs': 'nestworld_compat_ae2.mixins.json,nestworld_compat_ae2_appliedenh.mixins.json,nestworld_compat_ae2_ingress.mixins.json,nestworld_compat_ae2_gridworker.mixins.json,nestworld_compat_ae2_cost.mixins.json,nestworld_compat_ae2_diag.mixins.json,nestworld_compat_ae2_fixes.mixins.json')
+    manifest.attributes('MixinConfigs': 'nestworld_compat_ae2.mixins.json,nestworld_compat_ae2_appliedenh.mixins.json,nestworld_compat_ae2_ingress.mixins.json,nestworld_compat_ae2_gridworker.mixins.json,nestworld_compat_ae2_cost.mixins.json,nestworld_compat_ae2_diag.mixins.json,nestworld_compat_ae2_fixes.mixins.json,nestworld_compat_ae2_advancedae.mixins.json')
     finalizedBy 'reobfJar'
 }
 tasks.named('jarJar').configure { archiveBaseName = 'nestworld-compat-ae2' }
