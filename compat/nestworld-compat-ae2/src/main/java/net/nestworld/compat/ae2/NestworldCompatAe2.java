@@ -161,6 +161,8 @@ public final class NestworldCompatAe2 {
                                 net.nestworld.compat.ae2.glue.GridWorker.status())))
                         .then(Commands.literal("allowlist").executes(c -> say(c.getSource(),
                                 net.nestworld.compat.ae2.glue.GridWorker.allowlistCensus())))
+                        .then(Commands.literal("craftpath").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.CraftPath.status()))
+                                .then(Commands.literal("reset").executes(c -> say(c.getSource(), net.nestworld.compat.ae2.glue.CraftPath.reset()))))
                         .then(Commands.literal("advcpu").executes(c -> say(c.getSource(),
                                 net.nestworld.compat.ae2.glue.AdvCpu.status() + "\n" + net.nestworld.compat.ae2.glue.CraftLedger.status())))
                         .then(Commands.literal("blockcbfx").executes(c -> say(c.getSource(),
