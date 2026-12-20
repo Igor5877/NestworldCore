@@ -43,7 +43,10 @@ public final class CostMixinPlugin implements IMixinConfigPlugin {
     @Override public void acceptTargets(Set<String> myTargets, Set<String> otherTargets) {}
     @Override public List<String> getMixins() { return null; }
     @Override public void preApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {}
-    @Override public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {}
+    @Override public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+        // 0.10.11 CRAFT-PATH: a replayed push books the rig push census itself when that census is in the chain
+        if (mixinClassName.endsWith(".CraftPushCensusMixin")) MixinProof.applied(targetClassName, mixinClassName, targetClass);
+    }
 
     /**
      * Our extractExternal wrapper must be INSIDE appliedenhancements' extractFromIndexedSlots (when that mod is present),
