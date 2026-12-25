@@ -14,7 +14,7 @@ plugins {
     id 'net.minecraftforge.gradle' version '[6.0,6.2)'
 }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
-version = '0.6.0'
+version = '0.7.0'
 group = 'net.nestworld.inspector'
 
 // repo layout: ../nestworld-inspector-sdk ; handoff archive layout: the SDK is the parent directory

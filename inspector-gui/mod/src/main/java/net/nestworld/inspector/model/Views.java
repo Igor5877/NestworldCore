@@ -28,11 +28,49 @@ public final class Views {
     // ------------------------------------------------------------------ overview
 
     public record Kpi(float tickMs, float serialMs, float waitMs, float parallelMs, float fraction) {}
-    public record Heap(int usedMb, int committedMb, int maxMb, int afterGcMb, long gcCount, long oldGcCount, long gcPauseMsTotal) {}
+    /** Optional v1 fields. No estimate from the client's own JVM or from RSS minus heap. */
+    public record Heap(int usedMb, int committedMb, int maxMb, int afterGcMb, long gcCount, long oldGcCount,
+                       long gcPauseMsTotal, boolean afterGcHeapOnly, long afterGcAgeMs, int nonHeapUsedMb,
+                       int rssMb, int containerUsedMb, int containerLimitMb, int containerInactiveFileMb,
+                       int legacyPoolSumMb) {
+        static Heap of(CompoundTag h) {
+            boolean fixed = h.contains("afterGcHeapOnly", Tag.TAG_BYTE) && h.getByte("afterGcHeapOnly") == 1;
+            int after = size(h, "afterGcMb");
+            int limit = size(h, "containerLimitMb");
+            int max = size(h, "maxMb");
+            return new Heap(size(h, "usedMb"), size(h, "committedMb"), max > 0 ? max : -1,
+                    fixed ? after : -1, counter(h, "gcCount"), counter(h, "oldGcCount"), counter(h, "gcPauseMsTotal"),
+                    fixed, fixed && after >= 0 ? counter(h, "afterGcAgeMs") : -1, size(h, "nonHeapUsedMb"),
+                    size(h, "rssMb"), size(h, "containerUsedMb"), limit > 0 ? limit : -1,
+                    size(h, "containerInactiveFileMb"), fixed ? -1 : after);
+        }
+
+        private static long counter(CompoundTag h, String key) {
+            if (!h.contains(key, Tag.TAG_ANY_NUMERIC) || !Double.isFinite(h.getDouble(key))) return -1;
+            return Math.max(-1, h.getLong(key));
+        }
+
+        private static int size(CompoundTag h, String key) {
+            long n = counter(h, key);
+            return n > Integer.MAX_VALUE ? -1 : (int) n;
+        }
+
+        public float fraction() {
+            return usedMb >= 0 && maxMb > 0 ? (float) usedMb / maxMb : Float.NaN;
+        }
+
+        /** The Core subtracts bytes before rounding to MiB. Display only an estimate from the two rounded fields. */
+        public int workingSetEstimateMb() {
+            if (containerUsedMb < 0 || containerInactiveFileMb < 0 || containerInactiveFileMb > containerUsedMb)
+                return -1;
+            return containerUsedMb - containerInactiveFileMb;
+        }
+    }
     public record Player(String name, String dim, int x, int y, int z, int region) {}
     public record Dim(String id, float ms, int players, int chunks, boolean managed, int regions, int freeRunning,
                       Map<String, Float> phases) {}
     public record Alert(String id, String key, List<String> args, String text, long since, boolean event) {
+        public boolean legacyGrowth() { return "heapGrowth".equals(key); }
         static Alert of(CompoundTag c) {
             List<String> a = new ArrayList<>();
             ListTag l = c.getList("args", Tag.TAG_STRING);
@@ -50,9 +88,7 @@ public final class Views {
             kpi = new Kpi(f(k, "tickMs"), f(k, "serialMs"), f(k, "waitMs"), f(k, "parallelMs"), f(k, "fraction"));
         }
         CompoundTag h = t.getCompound("heap");
-        Heap heap = new Heap(h.getInt("usedMb"), h.getInt("committedMb"), h.getInt("maxMb"),
-                h.contains("afterGcMb") ? h.getInt("afterGcMb") : -1, h.getLong("gcCount"), h.getLong("oldGcCount"),
-                h.getLong("gcPauseMsTotal"));
+        Heap heap = Heap.of(h);
         List<Player> players = new ArrayList<>();
         for (CompoundTag p : list(t, "players")) {
             int[] pos = p.getIntArray("pos");

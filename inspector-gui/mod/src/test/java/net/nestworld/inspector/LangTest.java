@@ -48,7 +48,7 @@ class LangTest {
             used.add("nestworld_inspector.overlay." + o);
             used.add("nestworld_inspector.hud.legend." + o);
         }
-        for (String a : new String[] {"lowTps", "dimSlow", "heapGrowth", "fullGc", "autoPin", "counter", "event"}) {
+        for (String a : new String[] {"lowTps", "dimSlow", "heapGrowth", "heapTrend", "containerPressure", "fullGc", "autoPin", "counter", "event"}) {
             used.add("nestworld_inspector.alert." + a);   // keys the Core sends (InspectorAlerts)
         }
         for (byte r = 0; r <= 10; r++) used.add("nestworld_inspector.reason." + net.nestworld.inspector.model.Views.reasonKey(r));

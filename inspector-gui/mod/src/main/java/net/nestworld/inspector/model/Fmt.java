@@ -15,6 +15,12 @@ public final class Fmt {
         return mb >= 10240 ? String.format(Locale.ROOT, "%.1f GB", mb / 1024.0) : mb + " MB";
     }
 
+    /** Core sends binary mebibytes. Never mix different units within one fraction. */
+    public static String memory(long mib, long limit) {
+        if (mib < 0) return "—";
+        return mib + (limit > 0 ? " / " + limit : "") + " MiB";
+    }
+
     public static String duration(long seconds) {
         if (seconds < 120) return seconds + "s";
         if (seconds < 7200) return (seconds / 60) + "m";

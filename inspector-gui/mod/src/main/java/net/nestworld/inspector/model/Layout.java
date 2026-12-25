@@ -53,4 +53,29 @@ public final class Layout {
     public static int clampScroll(int scroll, int rows, int visibleRows) {
         return Math.max(0, Math.min(scroll, Math.max(0, rows - visibleRows)));
     }
+
+    public record Dashboard(List<Rect> cards, Rect plot, Rect side) {}
+
+    public static Dashboard dashboard(Rect area) {
+        int gap = 5;
+        int cardH = area.h() >= 235 ? 54 : area.h() >= 160 ? 44 : 30;
+        int y = area.y()+20;
+        var cards = columns(new Rect(area.x(),y,area.w(),cardH),4,gap);
+        y += cardH + gap;
+        int h = Math.max(1,area.bottom()-y);
+        int right = Math.min(area.w()/2,Math.max(176,area.w()/3));
+        return new Dashboard(cards,new Rect(area.x(),y,area.w()-right-gap,h),
+                new Rect(area.right()-right,y,right,h));
+    }
+    public record Window(Rect frame, Rect rail, Rect body, Rect status, int step) {}
+    public static Window window(int width,int height) {
+        int w=Math.min(940,width-(width>=620?width/12:6));
+        int h=Math.min(550,height-(height>=360?height/12:6));
+        int x=(width-w)/2, y=(height-h)/2;
+        int nav=w>=560?124:w>=465?102:26;
+        int bh=h-57;
+        return new Window(new Rect(x,y,w,h), new Rect(x+5,y+26,nav,bh),
+                new Rect(x+nav+16,y+31,w-nav-26,bh-10),
+                new Rect(x+5,y+h-26,w-10,21), Math.min(23,(bh-6)/9));
+    }
 }

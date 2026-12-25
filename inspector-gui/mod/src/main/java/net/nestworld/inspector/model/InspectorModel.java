@@ -31,7 +31,7 @@ public final class InspectorModel {
     /** Sends one C2S frame (type + NBT body); false when it could not be sent. */
     public interface Sender { boolean send(String type, CompoundTag body); }
 
-    public static final String CLIENT_VERSION = "0.2.2";
+    public static final String CLIENT_VERSION = "0.7.0";
     public static final long HELLO_TIMEOUT_MS = 10_000;
     public static final long AUTO_RETRY_MS = 30_000;
     public static final int AUTO_RETRIES = 3;
@@ -115,6 +115,7 @@ public final class InspectorModel {
         canWrite = false;
         core = "";
         writes.clear();
+        caps.clear(); settings=null; zeroSince=-1; waitingSince=-1; watch=false; activeSample=null;
         pending.clear();
         subscribed.clear();
         overview = null;
@@ -157,6 +158,9 @@ public final class InspectorModel {
                 if (body.contains("needChange")) needChange = body.getInt("needChange");
                 canWrite = body.getBoolean("canWrite");
                 if (body.contains("core")) core = body.getString("core");
+                caps.clear();
+                caps.addAll(strings(body,"capabilities"));
+                writes.clear();
                 if (body.contains("writes")) {
                     writes.clear();
                     ListTag w = body.getList("writes", Tag.TAG_STRING);
@@ -188,7 +192,21 @@ public final class InspectorModel {
                     state = State.WAITING;
                 }
             }
-            case "data" -> onData(body.getString("what"), body.getCompound("d"), nowMs);
+            case "data" -> {
+                if ("settings.list".equals(what) && what.equals(body.getString("what")) && supports(what))
+                    settings=body.getCompound("d").copy();
+                else onData(body.getString("what"), body.getCompound("d"), nowMs);
+            }
+            case "settingsResult" -> {
+                if (what==null || !what.startsWith("settings.")) return;
+                lastResultOk=body.getBoolean("ok");
+                CompoundTag row=body.getList("results",Tag.TAG_COMPOUND).getCompound(0);
+                lastResult=what+" "+row.getString("key")+" · "+(lastResultOk ?
+                        "OK "+row.getString("effective")+(row.contains("pending")?" → "+row.getString("pending"):"")
+                        : body.getString("error")+" "+body.getString("detail")+" "+row.getString("detail"));
+                lastErrorMs=0;
+                if (!"settings.validate".equals(what) || "conflict".equals(body.getString("error"))) listSettings();
+            }
             case "alert" -> {
                 if (newAlerts.size() < 16) newAlerts.add(Views.Alert.of(body));
             }
@@ -210,7 +228,14 @@ public final class InspectorModel {
             lastErrorMs = nowMs;
         }
         switch (what) {
-            case "overview" -> { overview = Views.overview(d); overviewAtMs = nowMs; }
+            case "overview" -> { Views.Overview next=Views.overview(d);
+                if (overview==null || next.time()==0 || overview.time()!=next.time()) {
+                    if (next.tps()==0) {
+                        if (zeroSince<0) zeroSince=nowMs;
+                    } else {zeroSince=-1; if(next.tps()>0)activeSample=next;}
+                    overview = next;
+                    overviewAtMs = nowMs;
+                } }
             case "regions" -> { regions = Views.regions(d); regionsAtMs = nowMs; }
             case "history" -> {
                 Views.History h = Views.history(d);
@@ -253,6 +278,7 @@ public final class InspectorModel {
             int rid = nextRid++;
             b.putInt("rid", rid);
             if (sender.send("sub", b)) {
+                if ("overview".equals(t)) {waitingSince=System.currentTimeMillis();zeroSince=-1;}
                 subscribed.add(t);
                 pending.put(rid, "sub " + t);
             }
@@ -298,6 +324,75 @@ public final class InspectorModel {
     }
 
     // ------------------------------------------------------------------ getters
+
+    private final Set<String> caps = new HashSet<>();
+    public boolean watch;
+    private long zeroSince=-1;
+    private long waitingSince=-1;
+    private Views.Overview activeSample;
+    public Views.Overview lastActive() {return activeSample;}
+    public long silence(long now){
+        if (waitingSince>=0 && (overview==null || overviewAtMs<waitingSince)) return now-waitingSince;
+        return overview==null ? 0 : overviewAgeMs(now);
+    }
+    public boolean interrupted(long now) {
+        return state==State.READY && (silence(now)>3500 || zeroAge(now)>=3000);
+    }
+    public long zeroAge(long now) {return zeroSince<0 ? 0 : now-zeroSince;}
+    private CompoundTag settings;
+    public CompoundTag settings() { return settings; }
+    public boolean supports(String key) { return state==State.READY && protocol>=2 && caps.contains(key); }
+    public boolean may(String key) { return supports(key) && canWrite && op>=needChange && writes.contains(key); }
+
+    public static List<String> strings(CompoundTag t,String key) {
+        var values=t.getList(key,Tag.TAG_STRING);
+        List<String> out=new ArrayList<>();
+        for (int i=0;i<values.size();i++) out.add(values.getString(i));
+        return out;
+    }
+
+    private boolean sendV2(String type,CompoundTag request) {
+        if (!supports(type)) return false;
+        int rid=nextRid++;
+        request.putInt("rid",rid);
+        if (!type.equals("settings.list")) request.putString("requestId",java.util.UUID.randomUUID().toString());
+        if (!sender.send(type,request)) return false;
+        pending.put(rid,type);
+        return true;
+    }
+    public boolean listSettings() { return sendV2("settings.list",new CompoundTag()); }
+
+    public void localError(String message) {
+        lastError=message;lastErrorMs=System.currentTimeMillis();
+    }
+
+    public boolean change(String action, CompoundTag item, String value, String scope, long revision) {
+        if (settings==null || settings.getLong("revision")!=revision || item.getBoolean("readOnly")
+                || !strings(item,"modes").contains(scope) || !Set.of("session","persistent").contains(scope)) return false;
+        String type="settings."+action;
+        if (!Set.of("validate","apply","reset").contains(action) ||
+                !(action.equals("validate") ? may("settings.apply") && supports(type) : may(type))) return false;
+        CompoundTag b=new CompoundTag(), change=new CompoundTag();
+        b.putLong("expectedRevision",revision);
+        b.putString("scope",scope);
+        change.putString("key",item.getString("key"));
+        change.putLong("rev",item.getLong("rev"));
+        if (!action.equals("reset")) change.putString("value",value);
+        ListTag changes=new ListTag();
+        changes.add(change);
+        b.put("changes",changes);
+        return sendV2(type,b);
+    }
+
+    public boolean pinPosition(String dim,int x,int y,int z,String type,boolean remove) {
+        if (!may("pinPos")) return false;
+        CompoundTag b=new CompoundTag();
+        b.putString("dim",dim);
+        b.putString("op",remove?"remove":"add");
+        b.putString("expectType",type);
+        b.putInt("x",x); b.putInt("y",y); b.putInt("z",z);
+        return sendV2("pinPos",b);
+    }
 
     public State state() { return state; }
     public int op() { return op; }

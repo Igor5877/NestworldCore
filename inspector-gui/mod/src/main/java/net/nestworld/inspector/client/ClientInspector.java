@@ -20,6 +20,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.core.Direction;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
@@ -30,6 +32,7 @@ import net.minecraftforge.client.gui.overlay.ForgeGui;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.nestworld.inspector.gui.game.Panel;
 import net.nestworld.inspector.model.Fmt;
 import net.nestworld.inspector.model.GraphMath;
 import net.nestworld.inspector.model.InspectorModel;
@@ -50,10 +53,13 @@ public final class ClientInspector {
     private ClientInspector() {}
 
     private static final Logger LOG = com.mojang.logging.LogUtils.getLogger();
-    static final KeyMapping OPEN = new KeyMapping("key.nestworld_inspector.open", InputConstants.Type.KEYSYM,
+    public static final KeyMapping OPEN = new KeyMapping("key.nestworld_inspector.open", InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_O, "key.categories.nestworld_inspector");
-    static final KeyMapping OVERLAY = new KeyMapping("key.nestworld_inspector.overlay", InputConstants.Type.KEYSYM,
+    public static final KeyMapping OVERLAY = new KeyMapping("key.nestworld_inspector.overlay", InputConstants.Type.KEYSYM,
             GLFW.GLFW_KEY_F7, "key.categories.nestworld_inspector");
+    /** The screen from before the panel (gui/): machines around the player and the settings of the marks. No key by default. */
+    static final KeyMapping NEARBY = new KeyMapping("key.nestworld_inspector.nearby", InputConstants.Type.KEYSYM,
+            InputConstants.UNKNOWN.getValue(), "key.categories.nestworld_inspector");
 
     /** Overlay modes cycled by the overlay key: off → regions (load colour) → regions + block entities → off. */
     public enum Overlay { OFF, REGIONS, BLOCK_ENTITIES }
@@ -65,10 +71,13 @@ public final class ClientInspector {
 
     public static void init(IEventBus modBus) {
         ClientChannel.register(ClientInspector::onFrameBytes);
-        modBus.addListener((RegisterKeyMappingsEvent e) -> { e.register(OPEN); e.register(OVERLAY); });
+        modBus.addListener((RegisterKeyMappingsEvent e) -> { e.register(OPEN); e.register(OVERLAY); e.register(NEARBY); });
         modBus.addListener((RegisterGuiOverlaysEvent e) -> e.registerAboveAll("nwinspect_hud", ClientInspector::renderHud));
         MinecraftForge.EVENT_BUS.addListener(ClientInspector::onClientTick);
         MinecraftForge.EVENT_BUS.addListener(ClientInspector::onRender);
+        MinecraftForge.EVENT_BUS.addListener((TickEvent.RenderTickEvent event) -> {
+            if (event.phase == TickEvent.Phase.START) worldPass.reset();
+        });
         // singleplayer / LAN host: the integrated server shares this JVM's channel registry (it would look "present"
         // although no Core answers), so it is treated as a server without the inspector
         MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingIn e) -> {
@@ -83,7 +92,16 @@ public final class ClientInspector {
             MODEL.onJoin(ClientChannel.serverHasChannel(), System.currentTimeMillis());
         });
         MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> MODEL.onLeave());
+        Panel.init();
         AutoTest.init();
+    }
+
+    /** The machines around the player with the filters of the marks in the world; false while the server gives none. */
+    public static boolean openMachines() {
+        if (MODEL.state() != InspectorModel.State.READY) return false;
+        InspectorScreen.tab = java.util.List.of(InspectorScreen.TABS).indexOf("machines");
+        Minecraft.getInstance().setScreen(new InspectorScreen(Minecraft.getInstance().screen));      // Escape leads back to the panel
+        return true;
     }
 
     private static boolean send(String type, CompoundTag body) {
@@ -110,6 +128,9 @@ public final class ClientInspector {
         long now = System.currentTimeMillis();
         MODEL.tick(now);
         while (OPEN.consumeClick()) {
+            if (mc.screen == null) { MODEL.retryHello(System.currentTimeMillis()); Panel.open(); }
+        }
+        while (NEARBY.consumeClick()) {
             if (mc.screen == null) { MODEL.retryHello(System.currentTimeMillis()); mc.setScreen(new InspectorScreen()); }
         }
         while (OVERLAY.consumeClick()) {
@@ -125,14 +146,20 @@ public final class ClientInspector {
             topics.add("overview");
             topics.add("regions");
         }
+        if (MODEL.watch) topics.add("overview");
         MODEL.ensureSubscribed(topics);
-        if (overlay == Overlay.BLOCK_ENTITIES && now - lastNearMs > 2000 && MODEL.state() == InspectorModel.State.READY) {
+        boolean scanning = overlay == Overlay.BLOCK_ENTITIES || (mc.screen instanceof InspectorScreen && InspectorScreen.machinesOpen());
+        Views.Near snapshot = MODEL.near();
+        Machines.update(mc, scanning && MODEL.state() == InspectorModel.State.READY && mc.level != null && mc.player != null
+                && snapshot != null && snapshot.dim().equals(mc.level.dimension().location().toString())
+                && snapshot.r() == Machines.radius && MODEL.nearAgeMs(now) < 6000 ? snapshot : null);
+        if (scanning && now - lastNearMs > 2000 && MODEL.state() == InspectorModel.State.READY) {
             lastNearMs = now;
-            MODEL.requestNear(4);
+            MODEL.requestNear(Machines.radius);
         }
         for (Views.Alert a; (a = MODEL.pollNewAlert()) != null; ) {
             SystemToast.add(mc.getToasts(), SystemToast.SystemToastIds.PERIODIC_NOTIFICATION,
-                    Component.translatable("nestworld_inspector.alert.title"), alertText(a));
+                    Component.translatable(a.legacyGrowth() ? "nestworld_inspector.mem.notice" : "nestworld_inspector.alert.title"), alertText(a));
         }
         AutoTest.tick(mc, now);
     }
@@ -143,18 +170,38 @@ public final class ClientInspector {
 
     // ------------------------------------------------------------------ world overlay
 
+    // Forge 47 passes the projection stack, not the world camera stack, at AFTER_LEVEL.
+    // Capture the actual world pose but submit no geometry in intermediate shader passes.
+    private static final OverlayPass<PoseStack> worldPass = new OverlayPass<>();
+    private static final class Lines {
+        static final MultiBufferSource.BufferSource BUFFER = MultiBufferSource.immediate(
+                new com.mojang.blaze3d.vertex.BufferBuilder(65536));
+    }
+
     private static void onRender(RenderLevelStageEvent e) {
-        if (e.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS || overlay == Overlay.OFF) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null || MODEL.state() != InspectorModel.State.READY) return;
+        if (overlay == Overlay.OFF || mc.options.hideGui || mc.player == null || mc.level == null
+                || MODEL.state() != InspectorModel.State.READY) {
+            worldPass.reset();
+            return;
+        }
+        if (e.getCamera() != mc.gameRenderer.getMainCamera()) return;
+        if (e.getStage() == RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+            PoseStack copy = new PoseStack();
+            copy.last().pose().set(e.getPoseStack().last().pose());
+            copy.last().normal().set(e.getPoseStack().last().normal());
+            worldPass.capture(copy);
+            return;
+        }
+        if (e.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
+        PoseStack ps = worldPass.take();
+        if (ps == null) return;
         String dim = mc.level.dimension().location().toString();
         Views.DimRegions dr = null;
         for (Views.DimRegions d : MODEL.regions()) if (d.id().equals(dim)) dr = d;
         Vec3 cam = e.getCamera().getPosition();
-        PoseStack ps = e.getPoseStack();
-        ps.pushPose();
         ps.translate(-cam.x, -cam.y, -cam.z);
-        MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
+        MultiBufferSource.BufferSource buffers = Lines.BUFFER;
         VertexConsumer vc = buffers.getBuffer(RenderType.lines());
         double feet = Math.floor(mc.player.getY());
         int pcx = mc.player.chunkPosition().x, pcz = mc.player.chunkPosition().z, view = 8;
@@ -189,15 +236,24 @@ public final class ClientInspector {
             }
         }
         if (overlay == Overlay.BLOCK_ENTITIES) {
-            Views.Near near = MODEL.near();
+            Views.Near near = Machines.source;
             if (near != null && near.dim().equals(dim)) {
-                double maxSq = 16.0 * 16 * (near.r() + 1) * (near.r() + 1);
-                for (Views.Be b : near.bes()) {
-                    BlockPos p = BlockPos.of(b.pos());
-                    if (p.distToCenterSqr(cam) > maxSq) continue;
-                    float[] c = rgb(b.reason() == 7 ? 0xFFFF33FF : b.domain() == Views.NONE ? 0xFFFF2626 : GraphMath.regionColor(b.domain()));
-                    LevelRenderer.renderLineBox(ps, vc, new AABB(p).inflate(0.004), c[0], c[1], c[2], 1f);
-                    if (b.group() > 0) LevelRenderer.renderLineBox(ps, vc, new AABB(p).inflate(0.07), 1f, 1f, 0.2f, 0.9f);
+                BlockPos target = mc.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos() : null;
+                var filtered = Machines.filtered();
+                if (target != null && filtered.stream().anyMatch(b -> b.pos()==target.asLong())
+                        && mc.level.hasChunkAt(target) && !mc.level.isEmptyBlock(target)) {
+                    LevelRenderer.renderLineBox(ps,vc,new AABB(target).inflate(.01),1f,.86f,.32f,1f);
+                }
+                updateMarkers(mc,cam,filtered,e.getFrustum());
+                for (Marker marker : markers) {
+                    if (marker.pos().equals(target)) continue;
+                    Vec3 q = marker.point();
+                    float[] c = marker.tint();
+                    double x=q.x, y=q.y, z=q.z;
+                    double r=.085;
+                    if (marker.axis()!=Direction.Axis.X) cline(ps,vc,x-r,y,z,x+r,y,z,c,.88f);
+                    if (marker.axis()!=Direction.Axis.Y) cline(ps,vc,x,y-r,z,x,y+r,z,c,.88f);
+                    if (marker.axis()!=Direction.Axis.Z) cline(ps,vc,x,y,z-r,x,y,z+r,c,.88f);
                 }
                 double fy = feet + 0.02;
                 for (int dx = -near.r(); dx <= near.r(); dx++) {
@@ -212,7 +268,41 @@ public final class ClientInspector {
             }
         }
         buffers.endBatch(RenderType.lines());
-        ps.popPose();
+    }
+
+    private record Marker(BlockPos pos, Vec3 point, Direction.Axis axis, float[] tint) {}
+    private static final java.util.List<Marker> markers = new java.util.ArrayList<>();
+    private static java.util.List<Views.Be> lastRows;
+    private static Vec3 lastCamera;
+    private static long nextCheck;
+
+    // Bound ray work independently of the size of the server's "near" reply.
+    private static void updateMarkers(Minecraft mc, Vec3 camera, java.util.List<Views.Be> rows, net.minecraft.client.renderer.culling.Frustum frustum) {
+        long now = System.nanoTime();
+        if (lastRows == rows && now < nextCheck && camera.distanceToSqr(lastCamera) < 1) return;
+        lastRows = rows;
+        lastCamera = camera;
+        nextCheck = now + 150_000_000L;
+        markers.clear();
+        int range = MarkerRange.blocks(Machines.radius);
+        var candidates = new java.util.ArrayList<Views.Be>();
+        for (Views.Be b : rows) {
+            BlockPos p = BlockPos.of(b.pos());
+            if (p.distToCenterSqr(camera) > range*range || !mc.level.hasChunkAt(p)
+                    || !frustum.isVisible(new AABB(p)) || mc.level.isEmptyBlock(p)) continue;
+            candidates.add(b);
+        }
+        for (int i=0; i<Math.min(candidates.size(), MarkerRange.MAX_RAYS); i++) {
+            Views.Be b = candidates.get(MarkerRange.sample(i,candidates.size()));
+            BlockPos p = BlockPos.of(b.pos());
+            BlockHitResult hit = mc.level.clip(new ClipContext(camera,Vec3.atCenterOf(p),
+                    ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mc.player));
+            if (hit.getType()!=HitResult.Type.BLOCK || !p.equals(hit.getBlockPos()) || hit.isInside()) continue;
+            Direction face = hit.getDirection();
+            int color = Machines.unknown(b) ? 0xFFAAAAAA : b.reason()==7 ? 0xFFFF55DD
+                    : b.domain()==Views.NONE ? 0xFF48AFFF : 0xFF53DB91;
+            markers.add(new Marker(p,hit.getLocation().relative(face,.008),face.getAxis(),rgb(color)));
+        }
     }
 
     static float[] rgb(int argb) {
@@ -259,9 +349,26 @@ public final class ClientInspector {
 
     private static long legendUntilMs;
 
+    static String health(InspectorModel m,long now) {
+        if (m.state()!=InspectorModel.State.READY) return stateText(m.state()).getString();
+        if (m.silence(now)>3500) return InspectorScreen.tr("ui.silent")+" "+m.silence(now)/1000+" s";
+        if (m.overview()==null) return InspectorScreen.tr("ui.noSample");
+        if (m.zeroAge(now)>=3000) return InspectorScreen.tr("ui.stopped")+" "+m.zeroAge(now)/1000+" s";
+        var o=m.overview();
+        return InspectorScreen.tr(o.tps()<18?"ui.slow":"ui.live")+"  ·  "+Fmt.f1(o.tps())+" TPS   "+Fmt.f1(o.mspt())+" ms";
+    }
+
     private static void renderHud(ForgeGui gui, GuiGraphics g, float partialTick, int width, int height) {
         Minecraft mc = Minecraft.getInstance();
-        if (overlay == Overlay.OFF || mc.options.hideGui || mc.options.renderDebug || mc.player == null || mc.screen instanceof InspectorScreen) return;
+        if (mc.options.hideGui || mc.options.renderDebug || mc.player == null || mc.screen instanceof InspectorScreen || Panel.shown()) return;
+        if (overlay==Overlay.OFF) {
+            if(MODEL.watch && MODEL.interrupted(System.currentTimeMillis())) {
+                String message=health(MODEL,System.currentTimeMillis());
+                g.fill(4,68,Math.min(width-4,mc.font.width(message)+17),85,0xEE38171B);
+                g.drawString(mc.font,message,9,72,0xFFFF9999,false);
+            }
+            return;
+        }
         Font font = mc.font;
         long now = System.currentTimeMillis();
         java.util.List<Component> lines = new java.util.ArrayList<>();
@@ -269,10 +376,11 @@ public final class ClientInspector {
         if (st != InspectorModel.State.READY) {
             lines.add(stateText(st));
         } else {
+            if (MODEL.interrupted(now)) lines.add(Component.literal(health(MODEL,now)).withStyle(net.minecraft.ChatFormatting.RED));
             Views.Overview o = MODEL.overview();
             if (o != null) {
                 lines.add(Component.translatable("nestworld_inspector.hud.line", Fmt.f1(o.tps()), Fmt.f1(o.mspt()),
-                        Fmt.mb(o.heap().usedMb()), Fmt.mb(o.heap().maxMb()))
+                        Fmt.memory(o.heap().usedMb(), -1), Fmt.memory(o.heap().maxMb(), -1))
                         .append(MODEL.overviewAgeMs(now) > 3000 ? Component.translatable("nestworld_inspector.hud.stale") : Component.empty()));
             }
             String dim = mc.level == null ? "" : mc.level.dimension().location().toString();
@@ -288,30 +396,46 @@ public final class ClientInspector {
                         Component.translatable(here.freeRunning() ? "nestworld_inspector.free" : "nestworld_inspector.barrier"),
                         Component.translatable(inBand ? "nestworld_inspector.hud.band" : "nestworld_inspector.hud.interior")));
             }
+            if (overlay == Overlay.BLOCK_ENTITIES && Machines.source != null) {
+                lines.add(Component.literal("F7  " + Component.translatable("nestworld_inspector.machines.range",MarkerRange.blocks(Machines.radius)).getString() + "   " + Machines.filtered().size() + "/" + Machines.rows.size()
+                        + "   " + InspectorScreen.tr("machines." + Machines.FILTERS[Machines.filter]) + "  " + Machines.query));
+                if (Machines.source.truncated()) lines.add(Component.translatable("nestworld_inspector.machines.partial").withStyle(net.minecraft.ChatFormatting.GOLD));
+            }
             if (overlay == Overlay.BLOCK_ENTITIES && mc.hitResult instanceof BlockHitResult bh && bh.getType() == HitResult.Type.BLOCK) {
-                Views.Near near = MODEL.near();
-                if (near != null) {
+                Views.Near near = Machines.source;
+                if (near != null && near.dim().equals(dim)) {
                     long key = bh.getBlockPos().asLong();
-                    for (Views.Be b : near.bes()) {
+                    for (Views.Be b : Machines.rows) {
                         if (b.pos() != key) continue;
-                        lines.add(Component.literal(b.type() + " → ").append(b.domain() == Views.NONE ? Component.literal("MAIN")
-                                : Component.literal("REGION#" + b.domain())).append(" ← ")
+                        lines.add(Component.literal(b.type() + " → ").append(Component.literal(Machines.domain(b))).append(" ← ")
                                 .append(Component.translatable("nestworld_inspector.reason." + Views.reasonKey(b.reason()))));
                     }
                 }
             }
             if (now < legendUntilMs) lines.add(Component.translatable("nestworld_inspector.hud.legend." + overlay.name().toLowerCase()));
         }
-        // top centre: the top-left corner usually belongs to a minimap, the top-right to status effects
-        int y = 4;
-        for (Component c : lines) {
-            for (var seq : font.split(c, Math.max(80, Math.min(width - 12, 360)))) {   // wrap long lines (legend)
-                int tw = font.width(seq), x = (width - tw) / 2;
-                g.fill(x - 3, y - 1, x + tw + 3, y + 9, 0xA0000000);
-                g.drawString(font, seq, x, y, 0xFFFFFFFF, false);
-                y += 10;
+        // Reserve top centre for the targeted block tooltip. Keep the crosshair clear.
+        int x = 9, y = Math.max(70, Math.min(130, height / 5));
+        float scale = Math.min(1f, Math.max(.55f, (width / 2f - 20) / 290f));
+        int wrap = Math.max(100, Math.min(320, (int)((width / 2f - 20) / scale)));
+        var rendered = new java.util.ArrayList<net.minecraft.util.FormattedCharSequence>();
+        for (Component c : lines) rendered.addAll(font.split(c, wrap));
+        int panelW = rendered.stream().mapToInt(font::width).max().orElse(0);
+        int panelH = rendered.size() * 11;
+        scale = Math.min(scale, Math.max(1, height-y-28)/(float)Math.max(1,panelH+6));
+        g.pose().pushPose();
+        try {
+            g.pose().translate(x, y, 0);
+            g.pose().scale(scale, scale, 1);
+            g.fill(-5,-4,panelW+5,panelH+2,0xCF091321);
+            g.fill(-5,-4,-3,panelH+2,0xFF72BCFF);
+            int row=0;
+            for (var seq : rendered) {
+                g.drawString(font,seq,0,row,0xFFFFFFFF,false);
+                row+=11;
             }
-        }
+        } finally { g.pose().popPose(); }
+
     }
 
     static Component stateText(InspectorModel.State st) {

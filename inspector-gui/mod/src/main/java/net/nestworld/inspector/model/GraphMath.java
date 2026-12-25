@@ -62,6 +62,13 @@ public final class GraphMath {
         return 0xFFFF5555;
     }
 
+    /** Occupancy only. A transient peak prior to GC is not a leak diagnosis. */
+    public static int heapColor(float value, float limit) {
+        if (!Float.isFinite(limit) || limit <= 0 || !Float.isFinite(value) || value < 0) return 0xFFB5B5C0;
+        float used = value / limit;
+        return used >= .90f ? 0xFFFF6666 : used >= .80f ? 0xFFFFBB68 : 0xFF60E3B0;
+    }
+
     /** Stable per-region hue (never red; red means MAIN). Same walk as the former overlay. */
     public static int regionColor(int id) {
         if (id == Integer.MIN_VALUE) return 0xFF8C8C8C;

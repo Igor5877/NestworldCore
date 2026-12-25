@@ -3,7 +3,7 @@ loaderVersion="[47,)"
 license="All rights reserved"
 [[mods]]
 modId="nestworld_inspector"
-version="0.6.0"
+version="0.7.0"
 displayName="NestWorld Inspector"
 description="Client-only admin screen for NestWorld Core servers: TPS/MSPT and serial KPI with history, dimensions and regions, MAIN share by mod and block-entity type, memory, pins, addon reports, why a tick dropped, and a world overlay. Data comes from the Core (op level 2 to view, 4 to change). Optional: joins any server; players without it are not affected."
 displayTest="IGNORE_ALL_VERSION"
