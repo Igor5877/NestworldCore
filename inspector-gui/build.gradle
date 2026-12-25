@@ -1,0 +1,29 @@
+// Root of the Inspector SDK build. `sdk` = the library (API, model, Demo and Network providers, command-tree model);
+// `examples` = runnable non-GUI examples that use ONLY the public API. No Minecraft / Forge dependency anywhere here.
+allprojects {
+    group = 'net.nestworld.inspector'
+    version = '0.4.0'
+}
+subprojects {
+    apply plugin: 'java'
+    repositories { mavenCentral() }
+    java {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.release = 17
+        options.compilerArgs += ['-Xlint:all,-serial,-processing', '-Werror']
+    }
+    dependencies {
+        testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
+    }
+    test {
+        useJUnitPlatform()
+        maxHeapSize = '1g'
+        testLogging { events 'failed'; exceptionFormat 'full' }
+        afterSuite { desc, result -> if (!desc.parent) println "TESTS ${project.name}: ${result.resultType} — ${result.testCount} run, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped" }
+    }
+}

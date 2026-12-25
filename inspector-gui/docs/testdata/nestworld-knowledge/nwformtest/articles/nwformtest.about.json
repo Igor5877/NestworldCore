@@ -1,0 +1,30 @@
+{
+ "id": "nwformtest.about",
+ "version": 1,
+ "category": "testing",
+ "related": ["core.command-risk"],
+ "text": {
+  "en_us": {
+   "title": "About the nwformtest commands",
+   "summary": "A test mod whose commands use every standard argument type, to check forms, suggestions and metadata sync.",
+   "synonyms": ["form test", "argument types"],
+   "blocks": [
+    {"type": "text", "markdown": "This article comes from the **test mod's own pack** (namespaced folder inside its jar). The client received it from the server without any client update."},
+    {"type": "image", "path": "images/types.png", "caption": "Argument types (placeholder)"},
+    {"type": "command", "syntax": "/nwformtest int 5", "explanation": "shown only; the reader decides whether to run it"},
+    {"type": "link", "article": "core.command-risk", "title": "How to read a command's risk class"}
+   ]
+  },
+  "uk_ua": {
+   "title": "Про команди nwformtest",
+   "summary": "Тестовий мод, команди якого використовують усі стандартні типи аргументів, для перевірки форм, підказок і синхронізації метаданих.",
+   "synonyms": ["тест форм", "типи аргументів"],
+   "blocks": [
+    {"type": "text", "markdown": "Ця стаття — з **власного пакета тестового мода** (тека з простором імен у його jar). Клієнт отримав її від сервера без оновлення клієнта."},
+    {"type": "image", "path": "images/types.png", "caption": "Типи аргументів (тимчасова ілюстрація)"},
+    {"type": "command", "syntax": "/nwformtest int 5", "explanation": "лише показ; читач сам вирішує, чи запускати"},
+    {"type": "link", "article": "core.command-risk", "title": "Як читати клас ризику команди"}
+   ]
+  }
+ }
+}

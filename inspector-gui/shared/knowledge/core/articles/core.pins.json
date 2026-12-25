@@ -1,0 +1,231 @@
+{
+ "id": "core.pins",
+ "version": 1,
+ "category": "administration",
+ "audience": "ADMINISTRATOR",
+ "related": [
+  "core.regions",
+  "core.maindeps",
+  "core.quarantine"
+ ],
+ "text": {
+  "en_us": {
+   "title": "Pins and when to use them",
+   "summary": "A pin makes an entity type, a block-entity type, a whole mod or one position tick on the MAIN thread instead of the region threads.",
+   "synonyms": [
+    "pin",
+    "pins",
+    "pinmod",
+    "main thread",
+    "auto-pin"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Region threads tick entities and block entities in parallel. Some mods are not written for that. A **pin** moves the ticking of a type (or a whole mod, or one position) back to the MAIN thread, in vanilla order. A pin changes *where* a tick runs, not *what* it does. It does not move other code of the mod (events, callbacks, scheduled ticks)."
+    },
+    {
+     "type": "table",
+     "columns": [
+      "kind",
+      "command",
+      "stored",
+      "removable at runtime"
+     ],
+     "rows": [
+      [
+       "entity or block-entity type",
+       "/nestworld pin <type>",
+       "world data folder",
+       "yes (/nestworld unpin)"
+      ],
+      [
+       "whole mod",
+       "/nestworld pinmod <namespace>",
+       "world data folder",
+       "yes (/nestworld unpinmod)"
+      ],
+      [
+       "base pins from config/nestworld/*.txt",
+       "edit the file",
+       "config",
+       "no"
+      ],
+      [
+       "session pin requested by a compatibility addon",
+       "addon",
+       "not stored",
+       "no (this run only)"
+      ],
+      [
+       "one position",
+       "/nestworld bepolicy pinpos <pos>",
+       "not stored",
+       "yes (reference counted)"
+      ]
+     ],
+     "caption": "Kinds of pins"
+    },
+    {
+     "type": "image",
+     "path": "images/pins-flow.png",
+     "caption": "Region threads on the left, MAIN on the right; a pinned type moves to MAIN (placeholder)"
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Use a pin when a type throws or misbehaves on region threads (auto-pin does this by itself when enabled).",
+      "Check the result: MAIN load rises by the type's tick cost — see /nestworld lag and /nestworld serialkpi.",
+      "Remove pins whose reason is gone: /nestworld pinreasons explains automatic pins."
+     ]
+    },
+    {
+     "type": "comparison",
+     "title": "Normal vs problem",
+     "normal": {
+      "text": "A few pins of rare machines: MAIN has headroom.",
+      "image": "images/tps-normal.png"
+     },
+     "problem": {
+      "text": "A common machine type or a big mod pinned: MAIN does the work of many threads and the tick exceeds 50 ms.",
+      "image": "images/tps-problem.png"
+     }
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld pins",
+     "explanation": "all pins with their origin"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld pinreasons",
+     "explanation": "why automatic pins were set"
+    },
+    {
+     "type": "action",
+     "actionId": "core.pin.mod.session",
+     "label": "Pin a mod for this session (Inspector action)"
+    },
+    {
+     "type": "link",
+     "article": "core.maindeps",
+     "title": "MAIN-DEPS groups"
+    },
+    {
+     "type": "link",
+     "article": "core.quarantine",
+     "title": "Quarantine"
+    }
+   ]
+  },
+  "uk_ua": {
+   "title": "Піни і коли їх застосовувати",
+   "summary": "Пін змушує тип сутності, тип блок-сутності, цілий мод або одну позицію тікати на головному потоці замість потоків регіонів.",
+   "synonyms": [
+    "пін",
+    "піни",
+    "pinmod",
+    "головний потік",
+    "автопін"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Потоки регіонів тікають сутності й блок-сутності паралельно. Деякі моди на це не розраховані. **Пін** повертає тік типу (або цілого мода, або однієї позиції) на головний потік (MAIN), у ванільному порядку. Пін змінює, *де* виконується тік, а не *що* він робить. Інший код мода (події, зворотні виклики, заплановані тіки) він не переносить."
+    },
+    {
+     "type": "table",
+     "columns": [
+      "вид",
+      "команда",
+      "де зберігається",
+      "чи знімається під час роботи"
+     ],
+     "rows": [
+      [
+       "тип сутності або блок-сутності",
+       "/nestworld pin <type>",
+       "тека data світу",
+       "так (/nestworld unpin)"
+      ],
+      [
+       "цілий мод",
+       "/nestworld pinmod <namespace>",
+       "тека data світу",
+       "так (/nestworld unpinmod)"
+      ],
+      [
+       "базові піни з config/nestworld/*.txt",
+       "редагувати файл",
+       "конфіг",
+       "ні"
+      ],
+      [
+       "сесійний пін аддона сумісності",
+       "аддон",
+       "не зберігається",
+       "ні (лише цей запуск)"
+      ],
+      [
+       "одна позиція",
+       "/nestworld bepolicy pinpos <pos>",
+       "не зберігається",
+       "так (лічильник посилань)"
+      ]
+     ],
+     "caption": "Види пінів"
+    },
+    {
+     "type": "image",
+     "path": "images/pins-flow.png",
+     "caption": "Ліворуч потоки регіонів, праворуч MAIN; закріплений тип переходить на MAIN (тимчасова ілюстрація)"
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Ставте пін, коли тип падає або поводиться дивно на потоках регіонів (автопін робить це сам, якщо увімкнений).",
+      "Перевірте наслідок: навантаження MAIN зростає на вартість тіку типу — див. /nestworld lag і /nestworld serialkpi.",
+      "Знімайте піни, причини яких зникли: /nestworld pinreasons пояснює автоматичні піни."
+     ]
+    },
+    {
+     "type": "comparison",
+     "title": "Норма і проблема",
+     "normal": {
+      "text": "Кілька пінів рідкісних машин: у MAIN є запас.",
+      "image": "images/tps-normal.png"
+     },
+     "problem": {
+      "text": "Закріплено поширений тип машини або великий мод: MAIN робить роботу багатьох потоків, тік понад 50 мс.",
+      "image": "images/tps-problem.png"
+     }
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld pins",
+     "explanation": "усі піни з джерелом"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld pinreasons",
+     "explanation": "чому поставлено автоматичні піни"
+    },
+    {
+     "type": "action",
+     "actionId": "core.pin.mod.session",
+     "label": "Закріпити мод на сесію (дія Inspector)"
+    },
+    {
+     "type": "link",
+     "article": "core.maindeps",
+     "title": "Групи MAIN-DEPS"
+    },
+    {
+     "type": "link",
+     "article": "core.quarantine",
+     "title": "Карантин"
+    }
+   ]
+  }
+ }
+}

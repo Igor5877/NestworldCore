@@ -1,0 +1,2 @@
+# Keep every file byte for byte: the rules of the repository root would change line endings, and CHECKSUMS.txt and the test corpus depend on them.
+* -text

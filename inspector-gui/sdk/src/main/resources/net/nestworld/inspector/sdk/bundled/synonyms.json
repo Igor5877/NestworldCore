@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "about": "Search synonyms for commands and articles (uk_ua + en_us words in one group are equivalent). Data only: edit to add words, no Java change.",
+  "groups": [
+    ["tps", "тпс", "ticks per second", "тіків на секунду"],
+    ["mspt", "мспт", "tick time", "час тіку", "ms per tick", "мс на тік"],
+    ["lag", "лаг", "лаги", "гальмує", "slow", "повільно", "lags"],
+    ["pin", "pins", "пін", "піни", "закріпити", "закріплення", "pinned", "main thread", "головний потік"],
+    ["unpin", "відкріпити", "зняти пін"],
+    ["region", "regions", "регіон", "регіони", "shard", "шард"],
+    ["split", "поділ", "поділити", "розділити"],
+    ["merge", "злиття", "злити", "об'єднати"],
+    ["quarantine", "карантин", "stopped machine", "зупинена машина"],
+    ["fault", "faults", "error", "errors", "збій", "збої", "помилка", "помилки"],
+    ["maindeps", "main-deps", "залежності main", "main dependencies"],
+    ["help", "довідка", "допомога", "docs", "документація"],
+    ["risk", "ризик", "небезпека", "danger"],
+    ["teleport", "tp", "телепорт", "телепортувати", "goto", "перейти"],
+    ["chunk", "chunks", "чанк", "чанки"],
+    ["entity", "entities", "сутність", "сутності", "мобів", "mobs"],
+    ["block entity", "block entities", "блок-сутність", "блок-сутності", "machine", "machines", "машина", "машини", "механізм"],
+    ["memory", "пам'ять", "ram", "heap", "gc"],
+    ["player", "players", "гравець", "гравці"],
+    ["permission", "permissions", "права", "дозвіл", "op", "оп"],
+    ["inspector", "інспектор"],
+    ["settings", "налаштування", "config", "конфіг"],
+    ["status", "стан", "статус", "overview", "огляд"],
+    ["budget", "бюджет", "50 ms", "50 мс"]
+  ]
+}

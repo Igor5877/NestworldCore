@@ -1,0 +1,173 @@
+{
+ "id": "core.command-risk",
+ "version": 2,
+ "category": "commands",
+ "audience": "ADMINISTRATOR",
+ "related": [
+  "core.tps-mspt"
+ ],
+ "text": {
+  "en_us": {
+   "title": "How to read a command's risk class",
+   "summary": "Every documented NestWorld command has a risk class from READ to DESTRUCTIVE; undocumented and third-party commands are UNKNOWN and need your review.",
+   "synonyms": [
+    "risk",
+    "danger",
+    "confirmation",
+    "unknown"
+   ],
+   "blocks": [
+    {
+     "type": "image",
+     "path": "images/risk-ladder.png",
+     "caption": "The risk classes from READ (left) to UNKNOWN (right) (placeholder)"
+    },
+    {
+     "type": "table",
+     "columns": [
+      "risk",
+      "what it means",
+      "confirmation in the Inspector"
+     ],
+     "rows": [
+      [
+       "READ",
+       "only shows information",
+       "no"
+      ],
+      [
+       "DIAGNOSTIC",
+       "runs a diagnostic (may write a report file or cost some CPU), changes no game state",
+       "no"
+      ],
+      [
+       "MODIFY",
+       "changes a setting or a runtime state; can be undone",
+       "yes"
+      ],
+      [
+       "DISRUPTIVE",
+       "affects how the world runs for everyone (layout of regions, network pacing, safety exceptions)",
+       "yes"
+      ],
+      [
+       "DESTRUCTIVE",
+       "can lose data",
+       "yes"
+      ],
+      [
+       "DEVELOPER",
+       "test tooling; usually exists only on test servers behind a start flag",
+       "yes"
+      ],
+      [
+       "UNKNOWN",
+       "no documentation (third-party or not yet documented): review it yourself",
+       "yes"
+      ]
+     ],
+     "caption": "Risk classes"
+    },
+    {
+     "type": "text",
+     "markdown": "The risk class describes the command, not your rights: the **server** decides on every run whether you may execute it with these arguments. A command being visible in the command list does not mean you may run it with every argument. Commands run from the Inspector are sent as *you*, through the normal game path."
+    },
+    {
+     "type": "text",
+     "markdown": "Third-party documentation can describe a command but can never give it more rights. Where no documentation exists you see the syntax, the arguments and the game's suggestions, marked \"documentation not provided by the developer\"."
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld help",
+     "explanation": "list of documented NestWorld commands with risk and permission"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld help nestworld.pin",
+     "explanation": "full description of one command"
+    }
+   ]
+  },
+  "uk_ua": {
+   "title": "Як читати клас ризику команди",
+   "summary": "Кожна задокументована команда NestWorld має клас ризику від READ до DESTRUCTIVE; незадокументовані й сторонні команди — UNKNOWN і потребують вашого перегляду.",
+   "synonyms": [
+    "ризик",
+    "небезпека",
+    "підтвердження",
+    "невідомо"
+   ],
+   "blocks": [
+    {
+     "type": "image",
+     "path": "images/risk-ladder.png",
+     "caption": "Класи ризику від READ (ліворуч) до UNKNOWN (праворуч) (тимчасова ілюстрація)"
+    },
+    {
+     "type": "table",
+     "columns": [
+      "ризик",
+      "що означає",
+      "підтвердження в Inspector"
+     ],
+     "rows": [
+      [
+       "READ",
+       "лише показує інформацію",
+       "ні"
+      ],
+      [
+       "DIAGNOSTIC",
+       "виконує діагностику (може записати звіт або коштувати трохи CPU), стан гри не змінює",
+       "ні"
+      ],
+      [
+       "MODIFY",
+       "змінює налаштування або стан під час роботи; можна скасувати",
+       "так"
+      ],
+      [
+       "DISRUPTIVE",
+       "впливає на роботу світу для всіх (розкладка регіонів, темп мережі, винятки безпеки)",
+       "так"
+      ],
+      [
+       "DESTRUCTIVE",
+       "може втратити дані",
+       "так"
+      ],
+      [
+       "DEVELOPER",
+       "інструменти тестування; зазвичай існують лише на тестових серверах за прапорцем старту",
+       "так"
+      ],
+      [
+       "UNKNOWN",
+       "немає документації (стороння або ще не описана): перегляньте самі",
+       "так"
+      ]
+     ],
+     "caption": "Класи ризику"
+    },
+    {
+     "type": "text",
+     "markdown": "Клас ризику описує команду, а не ваші права: **сервер** при кожному запуску вирішує, чи можна вам виконати її з цими аргументами. Те, що команду видно в переліку, не означає, що її можна запускати з будь-якими аргументами. Команди з Inspector надсилаються від *вашого* імені звичайним шляхом гри."
+    },
+    {
+     "type": "text",
+     "markdown": "Стороння документація може описати команду, але ніколи не дає їй більше прав. Де документації немає, ви бачите синтаксис, аргументи й підказки гри з позначкою «Документація розробником не надана»."
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld help",
+     "explanation": "перелік задокументованих команд NestWorld з ризиком і правами"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld help nestworld.pin",
+     "explanation": "повний опис однієї команди"
+    }
+   ]
+  }
+ }
+}

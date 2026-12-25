@@ -1,0 +1,4 @@
+// NestWorld Inspector Client SDK — pure Java 17, no Minecraft classes. Builds on any machine with JDK 17+ and internet
+// (Gradle distribution + JUnit from Maven Central). See START-HERE.md / docs/sdk/.
+rootProject.name = 'nestworld-inspector-sdk'
+include 'sdk', 'examples'

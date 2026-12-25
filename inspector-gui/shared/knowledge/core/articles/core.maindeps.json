@@ -1,0 +1,136 @@
+{
+ "id": "core.maindeps",
+ "version": 1,
+ "category": "administration",
+ "audience": "ADMINISTRATOR",
+ "related": [
+  "core.pins",
+  "core.regions"
+ ],
+ "text": {
+  "en_us": {
+   "title": "MAIN-DEPS groups",
+   "summary": "MAIN-DEPS finds work that runs on MAIN only because of dependencies, and can move verified groups of machines off MAIN for one session.",
+   "synonyms": [
+    "maindeps",
+    "main dependencies",
+    "groups",
+    "survey"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Some machines run on MAIN because they share resources with others (a network, a shared inventory). **MAIN-DEPS** first *observes* (a survey), then *predicts* (what-if), and only then can *apply* a plan: a **group** is a set of machines that must stay together on one writer; an applied group runs as one job on a worker thread, groups in parallel. Nothing is stored: a restart starts from the conservative policy."
+    },
+    {
+     "type": "image",
+     "path": "images/maindeps-groups.png",
+     "caption": "Machines grouped by shared resources; each group = one job (placeholder)"
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Observe: /nestworld maindeps survey 60 (needs -Dnestworld.mainDeps=true at start), then /nestworld maindeps report.",
+      "Predict: /nestworld maindeps whatif nopins or whatif unpinmod <namespace> — the movable time is an upper bound.",
+      "Plan and dry-run: /nestworld maindeps plan, /nestworld maindeps test-plan <planId> (needs -Dnestworld.mainDeps.apply=true).",
+      "Apply for this session (op 4): /nestworld maindeps apply <planId>; watch /nestworld maindeps counters.",
+      "Undo: /nestworld maindeps rollback."
+     ]
+    },
+    {
+     "type": "table",
+     "columns": [
+      "counter",
+      "must be",
+      "if not"
+     ],
+     "rows": [
+      [
+       "concurrentWriters",
+       "0",
+       "roll back and report: two threads wrote one group"
+      ],
+      [
+       "foreignAccess",
+       "0",
+       "roll back and report: a group touched something outside itself"
+      ]
+     ],
+     "caption": "Safety counters"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld maindeps counters",
+     "explanation": "apply-layer counters including the safety counters"
+    },
+    {
+     "type": "link",
+     "article": "core.pins",
+     "title": "Pins and when to use them"
+    }
+   ]
+  },
+  "uk_ua": {
+   "title": "Групи MAIN-DEPS",
+   "summary": "MAIN-DEPS знаходить роботу, що йде на MAIN лише через залежності, і може на одну сесію перенести перевірені групи машин з MAIN.",
+   "synonyms": [
+    "maindeps",
+    "залежності main",
+    "групи",
+    "огляд"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Деякі машини працюють на MAIN, бо ділять ресурси з іншими (мережа, спільний інвентар). **MAIN-DEPS** спершу *спостерігає* (огляд), потім *прогнозує* (what-if), і лише тоді може *застосувати* план: **група** — це набір машин, що мають лишатися разом під одним записувачем; застосована група виконується одним завданням на робочому потоці, групи — паралельно. Нічого не зберігається: перезапуск починає з консервативної політики."
+    },
+    {
+     "type": "image",
+     "path": "images/maindeps-groups.png",
+     "caption": "Машини, згруповані за спільними ресурсами; кожна група — одне завдання (тимчасова ілюстрація)"
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Спостереження: /nestworld maindeps survey 60 (потрібен -Dnestworld.mainDeps=true на старті), потім /nestworld maindeps report.",
+      "Прогноз: /nestworld maindeps whatif nopins або whatif unpinmod <namespace> — час, який можна перенести, — це верхня межа.",
+      "План і сухий прогін: /nestworld maindeps plan, /nestworld maindeps test-plan <planId> (потрібен -Dnestworld.mainDeps.apply=true).",
+      "Застосувати на цю сесію (op 4): /nestworld maindeps apply <planId>; стежте за /nestworld maindeps counters.",
+      "Скасувати: /nestworld maindeps rollback."
+     ]
+    },
+    {
+     "type": "table",
+     "columns": [
+      "лічильник",
+      "має бути",
+      "якщо ні"
+     ],
+     "rows": [
+      [
+       "concurrentWriters",
+       "0",
+       "відкотіть і повідомте: двоє потоків писали одну групу"
+      ],
+      [
+       "foreignAccess",
+       "0",
+       "відкотіть і повідомте: група зачепила щось поза собою"
+      ]
+     ],
+     "caption": "Лічильники безпеки"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld maindeps counters",
+     "explanation": "лічильники шару застосування, включно з лічильниками безпеки"
+    },
+    {
+     "type": "link",
+     "article": "core.pins",
+     "title": "Піни і коли їх застосовувати"
+    }
+   ]
+  }
+ }
+}

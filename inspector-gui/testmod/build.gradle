@@ -1,0 +1,17 @@
+// TEST-ONLY server mod (INS-021 key test): registers /nwformtest with the standard argument types, an alias
+// (redirect), an executable intermediate node and an op-4 branch, so the command-tree sync can be checked against an
+// UNCHANGED client. Also the example of optional third-party command metadata (src/main/resources/nestworld-knowledge/).
+// Never install it on a server with players.
+plugins {
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+}
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+version = '0.1.0'
+group = 'net.nestworld.inspectortest'
+minecraft { mappings channel: 'official', version: '1.20.1' }
+repositories { mavenCentral() }
+dependencies { minecraft 'net.minecraftforge:forge:1.20.1-47.4.20' }
+tasks.named('jar', Jar).configure {
+    archiveBaseName = 'nestworld-inspector-testcommands'
+    finalizedBy 'reobfJar'
+}

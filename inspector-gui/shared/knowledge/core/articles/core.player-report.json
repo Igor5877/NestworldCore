@@ -1,0 +1,92 @@
+{
+ "id": "core.player-report",
+ "version": 1,
+ "category": "player-help",
+ "audience": "PLAYER",
+ "related": [
+  "core.player-quarantine",
+  "core.player-slow"
+ ],
+ "text": {
+  "en_us": {
+   "title": "How to report a problem",
+   "summary": "What to write to an administrator so that the problem is found quickly.",
+   "synonyms": [
+    "report",
+    "problem",
+    "administrator",
+    "help",
+    "bug"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "A good report is short and exact. The administrator can then find the cause without asking you again."
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "What happened: one sentence. For example: \"my crusher has stopped\".",
+      "Which machine or item it is: the name you see in the game.",
+      "When it happened: the day and the time, as exactly as you can.",
+      "What you did just before: placed, connected, changed a recipe, came back after a break.",
+      "Whether it happens again when you repeat it.",
+      "A screenshot, if something looks wrong."
+     ]
+    },
+    {
+     "type": "text",
+     "markdown": "Tell the place of your base **only to the administrator**, in a private message, not in the public chat. Never send your password to anybody: an administrator does not need it."
+    },
+    {
+     "type": "text",
+     "markdown": "If items disappeared or appeared twice, stop using that machine and report it at once. Do not try to repeat it."
+    },
+    {
+     "type": "text",
+     "markdown": "Do not break or rebuild the machine before you get an answer."
+    }
+   ]
+  },
+  "uk_ua": {
+   "title": "Як повідомити про проблему",
+   "summary": "Що написати адміністратору, щоб проблему швидко знайшли.",
+   "synonyms": [
+    "повідомити",
+    "проблема",
+    "адміністратор",
+    "допомога",
+    "баг"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Добре повідомлення коротке й точне. Тоді адміністратор знайде причину без додаткових запитань."
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Що сталося: одне речення. Наприклад: «моя дробарка зупинилася».",
+      "Яка це машина чи предмет: назва, яку видно у грі.",
+      "Коли це сталося: день і час, якомога точніше.",
+      "Що ви робили перед цим: поставили, під'єднали, змінили рецепт, повернулися після перерви.",
+      "Чи стається це знову, якщо повторити.",
+      "Знімок екрана, якщо щось має неправильний вигляд."
+     ]
+    },
+    {
+     "type": "text",
+     "markdown": "Де ваша база, пишіть **лише адміністратору**, в особистому повідомленні, а не в загальному чаті. Нікому не надсилайте свій пароль: адміністратору він не потрібен."
+    },
+    {
+     "type": "text",
+     "markdown": "Якщо предмети зникли або подвоїлися, не користуйтеся цією машиною і повідомте одразу. Не намагайтеся це повторити."
+    },
+    {
+     "type": "text",
+     "markdown": "Не ламайте й не перебудовуйте машину, доки не отримаєте відповідь."
+    }
+   ]
+  }
+ }
+}

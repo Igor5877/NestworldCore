@@ -1,0 +1,17 @@
+// The SDK library. Guard: no class here may reference net.minecraft / com.mojang / net.minecraftforge (checked by
+// NoMinecraftDependencyTest), so the same jar runs on a laptop JVM, in unit tests and inside the client mod.
+tasks.named('jar', Jar).configure {
+    archiveBaseName = 'nestworld-inspector-sdk'
+    manifest { attributes('Implementation-Title': 'NestWorld Inspector SDK', 'Implementation-Version': project.version) }
+}
+java { withSourcesJar() }
+
+// Core command documentation (INS-022), bundled for offline help: from the Core repo or the archive's shared/ copy
+def coreDocs = [file('../../../src/main/resources/nestworld/commanddocs'), file('../shared/commanddocs')].find { it.isDirectory() }
+// Core built-in knowledge pack (INS-014): public help available offline; same pack (same hash) the server offers
+def corePack = [file('../../../src/main/resources/nestworld/knowledge/core'), file('../shared/knowledge/core')].find { it.isDirectory() }
+processResources {
+    if (coreDocs != null) from(coreDocs) { include 'core-commands.json'; into 'net/nestworld/inspector/sdk/bundled' }
+    if (corePack != null) from(corePack) { into 'net/nestworld/inspector/sdk/bundled/knowledge/core' }
+    if (coreDocs != null) from(coreDocs) { include 'core-commands.json'; into 'net/nestworld/inspector/sdk/bundled/knowledge/core/commands' }
+}

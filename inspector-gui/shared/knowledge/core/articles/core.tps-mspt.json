@@ -1,0 +1,284 @@
+{
+ "id": "core.tps-mspt",
+ "version": 2,
+ "category": "performance",
+ "audience": "ADMINISTRATOR",
+ "related": [
+  "core.regions",
+  "core.command-risk"
+ ],
+ "text": {
+  "en_us": {
+   "title": "Reading TPS, MSPT and the 50 ms budget",
+   "summary": "At 20 TPS every tick has 50 ms. MSPT below 50 means the server keeps up and simply waits; above 50 the server falls behind and TPS drops.",
+   "synonyms": [
+    "tps",
+    "mspt",
+    "tick time",
+    "lag",
+    "budget"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "A Minecraft server runs the world in **ticks**: 20 per second when it keeps up. That gives every tick a **budget of 50 ms**. *MSPT* (milliseconds per tick) is how long a tick actually took on average; *TPS* (ticks per second) is how many ticks the server managed. While MSPT stays below 50, TPS stays at 20 and the server sleeps for the rest of each 50 ms — idle CPU then is normal, not a fault. When MSPT goes above 50, the server cannot catch up: TPS ≈ 1000 / MSPT (for example 80 ms → about 12.5 TPS)."
+    },
+    {
+     "type": "image",
+     "path": "images/tps-budget.png",
+     "caption": "Tick times against the 50 ms line (placeholder illustration)"
+    },
+    {
+     "type": "metric",
+     "metricId": "server.mspt",
+     "normal": "below 50 ms",
+     "explanation": "Average milliseconds per tick; the 50 ms line is the 20 TPS budget."
+    },
+    {
+     "type": "metric",
+     "metricId": "server.tps",
+     "normal": "20",
+     "explanation": "Ticks per second; below 20 only when ticks take longer than 50 ms."
+    },
+    {
+     "type": "table",
+     "columns": [
+      "MSPT",
+      "TPS",
+      "what it means"
+     ],
+     "rows": [
+      [
+       "20 ms",
+       "20",
+       "plenty of headroom"
+      ],
+      [
+       "45 ms",
+       "20",
+       "close to the budget: one extra farm can tip it"
+      ],
+      [
+       "50 ms",
+       "20",
+       "exactly at the budget"
+      ],
+      [
+       "80 ms",
+       "≈12.5",
+       "overloaded: the world runs slower than real time"
+      ]
+     ],
+     "caption": "MSPT and TPS"
+    },
+    {
+     "type": "text",
+     "markdown": "**A single spike is not overload.** One slow tick (a save, a big explosion, chunk generation) shows as one tall bar and TPS recovers. Overload is *sustained*: many ticks in a row above 50 ms."
+    },
+    {
+     "type": "comparison",
+     "title": "Normal vs problem",
+     "normal": {
+      "text": "Ticks well below 50 ms with one short spike: the server keeps 20 TPS.",
+      "image": "images/tps-normal.png"
+     },
+     "problem": {
+      "text": "Every tick above 50 ms: TPS stays below 20 until the load is removed.",
+      "image": "images/tps-problem.png"
+     }
+    },
+    {
+     "type": "telemetry",
+     "metricId": "server.mspt",
+     "unit": "ms",
+     "samples": [
+      [
+       0,
+       21
+      ],
+      [
+       10,
+       23
+      ],
+      [
+       20,
+       64
+      ],
+      [
+       30,
+       22
+      ],
+      [
+       40,
+       21
+      ],
+      [
+       50,
+       24
+      ]
+     ],
+     "caption": "Example: one spike at 20 s, otherwise normal (example numbers, not live data)"
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Run /nestworld lag: it shows TPS, the server tick time and the slowest region.",
+      "If the lag is on the MAIN thread, look at pinned work (/nestworld pins) and /nestworld serialkpi.",
+      "If one region is close to the server tick time, that region is the hot spot (see the article on regions)."
+     ]
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld lag",
+     "explanation": "lag report: TPS, tick time, slowest region and why"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld serialkpi",
+     "explanation": "how much of each tick is serial (MAIN) and how much runs in parallel"
+    },
+    {
+     "type": "link",
+     "article": "core.regions",
+     "title": "What a region is and how overload shows"
+    }
+   ]
+  },
+  "uk_ua": {
+   "title": "Як читати TPS, MSPT і бюджет 50 мс",
+   "summary": "При 20 TPS кожен тік має 50 мс. MSPT нижче 50 — сервер встигає й просто чекає; вище 50 — сервер відстає, і TPS падає.",
+   "synonyms": [
+    "тпс",
+    "мспт",
+    "час тіку",
+    "лаг",
+    "бюджет"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Сервер Minecraft рахує світ **тіками**: 20 на секунду, коли встигає. Отже кожен тік має **бюджет 50 мс**. *MSPT* (мілісекунд на тік) — скільки в середньому насправді тривав тік; *TPS* (тіків на секунду) — скільки тіків сервер устиг. Поки MSPT нижче 50, TPS тримається на 20, а решту кожних 50 мс сервер спить — простій CPU тоді нормальний, це не несправність. Коли MSPT вище 50, сервер не наздоганяє: TPS ≈ 1000 / MSPT (наприклад 80 мс → близько 12,5 TPS)."
+    },
+    {
+     "type": "image",
+     "path": "images/tps-budget.png",
+     "caption": "Час тіків відносно лінії 50 мс (тимчасова ілюстрація)"
+    },
+    {
+     "type": "metric",
+     "metricId": "server.mspt",
+     "normal": "нижче 50 мс",
+     "explanation": "Середні мілісекунди на тік; лінія 50 мс — бюджет для 20 TPS."
+    },
+    {
+     "type": "metric",
+     "metricId": "server.tps",
+     "normal": "20",
+     "explanation": "Тіків на секунду; нижче 20 лише тоді, коли тіки довші за 50 мс."
+    },
+    {
+     "type": "table",
+     "columns": [
+      "MSPT",
+      "TPS",
+      "що це означає"
+     ],
+     "rows": [
+      [
+       "20 мс",
+       "20",
+       "великий запас"
+      ],
+      [
+       "45 мс",
+       "20",
+       "близько до бюджету: ще одна ферма може переважити"
+      ],
+      [
+       "50 мс",
+       "20",
+       "рівно бюджет"
+      ],
+      [
+       "80 мс",
+       "≈12,5",
+       "перевантаження: світ іде повільніше за реальний час"
+      ]
+     ],
+     "caption": "MSPT і TPS"
+    },
+    {
+     "type": "text",
+     "markdown": "**Поодинокий пік — не перевантаження.** Один повільний тік (збереження, великий вибух, генерація чанків) — це один високий стовпчик, і TPS відновлюється. Перевантаження — *стійке*: багато тіків поспіль понад 50 мс."
+    },
+    {
+     "type": "comparison",
+     "title": "Норма і проблема",
+     "normal": {
+      "text": "Тіки значно нижче 50 мс з одним коротким піком: сервер тримає 20 TPS.",
+      "image": "images/tps-normal.png"
+     },
+     "problem": {
+      "text": "Кожен тік понад 50 мс: TPS нижче 20, доки навантаження не прибрати.",
+      "image": "images/tps-problem.png"
+     }
+    },
+    {
+     "type": "telemetry",
+     "metricId": "server.mspt",
+     "unit": "мс",
+     "samples": [
+      [
+       0,
+       21
+      ],
+      [
+       10,
+       23
+      ],
+      [
+       20,
+       64
+      ],
+      [
+       30,
+       22
+      ],
+      [
+       40,
+       21
+      ],
+      [
+       50,
+       24
+      ]
+     ],
+     "caption": "Приклад: один пік на 20-й секунді, решта норма (приклад, не живі дані)"
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Запустіть /nestworld lag: він показує TPS, час тіку сервера й найповільніший регіон.",
+      "Якщо лаг на головному потоці (MAIN), перегляньте закріплену роботу (/nestworld pins) і /nestworld serialkpi.",
+      "Якщо час одного регіону близький до часу тіку сервера, гаряча точка — цей регіон (див. статтю про регіони)."
+     ]
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld lag",
+     "explanation": "звіт про лаги: TPS, час тіку, найповільніший регіон і чому"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld serialkpi",
+     "explanation": "яка частина тіку послідовна (MAIN), а яка паралельна"
+    },
+    {
+     "type": "link",
+     "article": "core.regions",
+     "title": "Що таке регіон і як видно перевантаження"
+    }
+   ]
+  }
+ }
+}

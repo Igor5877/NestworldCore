@@ -1,0 +1,15 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="LGPL-2.1"
+[[mods]]
+modId="nwformtest"
+version="0.1.0"
+displayName="NestWorld Inspector test commands"
+description="TEST ONLY: /nwformtest with standard argument types for the Inspector command-tree test. Server-side only."
+displayTest="IGNORE_ALL_VERSION"
+[[dependencies.nwformtest]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"

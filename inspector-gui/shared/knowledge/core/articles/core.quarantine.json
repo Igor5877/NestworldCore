@@ -1,0 +1,161 @@
+{
+ "id": "core.quarantine",
+ "version": 1,
+ "category": "administration",
+ "audience": "ADMINISTRATOR",
+ "related": [
+  "core.pins"
+ ],
+ "text": {
+  "en_us": {
+   "title": "Quarantine",
+   "summary": "A machine whose tick keeps failing is stopped (quarantined) instead of failing every tick; nothing is deleted and it can be resumed.",
+   "synonyms": [
+    "quarantine",
+    "stopped machine",
+    "fault",
+    "error"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "When the tick of one block entity fails again and again (by default 20 failures within 60 seconds at the same position), the Core **quarantines** it: its ticker is no longer called. Nothing is deleted — the block, its inventory and its data stay. The machine simply stops doing work until it is resumed."
+    },
+    {
+     "type": "text",
+     "markdown": "Quarantine lasts for the session only. A restart, a chunk reload or breaking and re-placing the block gives a new ticker that ticks normally; if it still fails it is quarantined again after the threshold. With auto-pin enabled, a failing type is first moved to MAIN; only failures that continue on MAIN count."
+    },
+    {
+     "type": "image",
+     "path": "images/quarantine-states.png",
+     "caption": "States: QUARANTINED, RESUMED, STALE, PREVIOUS_SESSION (placeholder)"
+    },
+    {
+     "type": "table",
+     "columns": [
+      "state",
+      "meaning"
+     ],
+     "rows": [
+      [
+       "QUARANTINED",
+       "stopped now"
+      ],
+      [
+       "RESUMED",
+       "an operator resumed it"
+      ],
+      [
+       "STALE",
+       "the machine was reloaded or replaced: it ticks normally again"
+      ],
+      [
+       "PREVIOUS_SESSION",
+       "listed from the last run's file, for information only"
+      ]
+     ],
+     "caption": "Entry states"
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "List: /nestworld quarantine.",
+      "Inspect the cause: /nestworld quarantine inspect <id> (stack frames name the failing mod code).",
+      "Optionally export the evidence for the mod author: /nestworld quarantine export <id> (op 3; the file can contain the machine's inventory).",
+      "Fix the cause, then validate and resume: /nestworld quarantine validate <id>, /nestworld quarantine resume <id> (op 4). Skipped ticks are not replayed."
+     ]
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld quarantine",
+     "explanation": "status and entries"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld faults",
+     "explanation": "counters of everything the Core skipped, by reason"
+    },
+    {
+     "type": "link",
+     "article": "core.pins",
+     "title": "Pins and when to use them"
+    }
+   ]
+  },
+  "uk_ua": {
+   "title": "Карантин",
+   "summary": "Машину, чий тік постійно падає, зупиняють (карантин) замість падіння щотіку; нічого не видаляється, її можна відновити.",
+   "synonyms": [
+    "карантин",
+    "зупинена машина",
+    "збій",
+    "помилка"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Коли тік однієї блок-сутності падає знову й знову (типово 20 збоїв за 60 секунд в одній позиції), ядро відправляє її в **карантин**: її тікер більше не викликається. Нічого не видаляється — блок, інвентар і дані лишаються. Машина просто не працює, доки її не відновлять."
+    },
+    {
+     "type": "text",
+     "markdown": "Карантин діє в межах сесії. Перезапуск, перезавантаження чанка або повторне встановлення блока дають новий тікер, що тікає звичайно; якщо він і далі падає, після порогу знову буде карантин. З увімкненим автопіном тип, що падає, спершу переходить на MAIN; рахуються лише збої, що тривають і на MAIN."
+    },
+    {
+     "type": "image",
+     "path": "images/quarantine-states.png",
+     "caption": "Стани: QUARANTINED, RESUMED, STALE, PREVIOUS_SESSION (тимчасова ілюстрація)"
+    },
+    {
+     "type": "table",
+     "columns": [
+      "стан",
+      "значення"
+     ],
+     "rows": [
+      [
+       "QUARANTINED",
+       "зупинено зараз"
+      ],
+      [
+       "RESUMED",
+       "оператор відновив"
+      ],
+      [
+       "STALE",
+       "машину перезавантажено або замінено: тікає знову звичайно"
+      ],
+      [
+       "PREVIOUS_SESSION",
+       "з файлу попереднього запуску, лише для інформації"
+      ]
+     ],
+     "caption": "Стани запису"
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Перелік: /nestworld quarantine.",
+      "Причина: /nestworld quarantine inspect <id> (кадри стека називають код мода, що падає).",
+      "За потреби експорт доказів для автора мода: /nestworld quarantine export <id> (op 3; файл може містити інвентар машини).",
+      "Усуньте причину, потім перевірте й відновіть: /nestworld quarantine validate <id>, /nestworld quarantine resume <id> (op 4). Пропущені тіки не відтворюються."
+     ]
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld quarantine",
+     "explanation": "стан і записи"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld faults",
+     "explanation": "лічильники всього, що ядро пропустило, за причинами"
+    },
+    {
+     "type": "link",
+     "article": "core.pins",
+     "title": "Піни і коли їх застосовувати"
+    }
+   ]
+  }
+ }
+}

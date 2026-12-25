@@ -1,0 +1,10 @@
+{
+ "format": 1,
+ "id": "nwformtest:docs",
+ "version": "0.2.0",
+ "namespace": "nwformtest",
+ "title": {"en_us": "nwformtest (test mod) help", "uk_ua": "Довідка nwformtest (тестовий мод)"},
+ "audience": "PLAYER",
+ "commandRoots": ["nwformtest", "nwft"],
+ "categories": [{"id": "testing", "title": {"en_us": "Testing", "uk_ua": "Тестування"}}]
+}

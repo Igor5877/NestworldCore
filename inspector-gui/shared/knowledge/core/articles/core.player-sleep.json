@@ -1,0 +1,121 @@
+{
+ "id": "core.player-sleep",
+ "version": 1,
+ "category": "player-help",
+ "audience": "PLAYER",
+ "related": [
+  "core.player-slow"
+ ],
+ "text": {
+  "en_us": {
+   "title": "Why my machine sleeps",
+   "summary": "A machine with nothing to do rests. It is not broken and starts again by itself.",
+   "synonyms": [
+    "sleep",
+    "sleeping machine",
+    "idle",
+    "waiting"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "A machine that has nothing to do may be shown as **sleeping**. It is waiting: there are no items to process, no power, no free place for the result, or its redstone signal says stop."
+    },
+    {
+     "type": "text",
+     "markdown": "Sleeping is normal and nothing is lost. When something the machine needs arrives, it goes on by itself. You do not have to stand next to it or place it again."
+    },
+    {
+     "type": "table",
+     "columns": [
+      "what you see",
+      "what to check"
+     ],
+     "rows": [
+      [
+       "input is empty",
+       "does the pipe, hopper or cable bring items"
+      ],
+      [
+       "output is full",
+       "is there a free place for the result"
+      ],
+      [
+       "no energy",
+       "does the generator or battery give power"
+      ],
+      [
+       "redstone control is on",
+       "is the signal the one the machine expects"
+      ]
+     ],
+     "caption": "Most common reasons"
+    },
+    {
+     "type": "text",
+     "markdown": "If the input, the output, the power and the signal are all right and the machine still does nothing for more than a minute, tell an administrator."
+    },
+    {
+     "type": "link",
+     "article": "core.player-report",
+     "title": "How to report a problem"
+    }
+   ]
+  },
+  "uk_ua": {
+   "title": "Чому моя машина спить",
+   "summary": "Машина, якій нема чого робити, відпочиває. Вона не зламана й сама почне працювати знову.",
+   "synonyms": [
+    "сон",
+    "машина спить",
+    "простій",
+    "очікує"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Машину, якій нема чого робити, може бути показано як **сплячу**. Вона чекає: немає предметів для обробки, немає енергії, немає місця для результату або сигнал редстоуну каже їй стояти."
+    },
+    {
+     "type": "text",
+     "markdown": "Сон — це нормально, нічого не втрачено. Щойно з'явиться те, чого машині бракує, вона продовжить сама. Не потрібно стояти поруч чи ставити її заново."
+    },
+    {
+     "type": "table",
+     "columns": [
+      "що ви бачите",
+      "що перевірити"
+     ],
+     "rows": [
+      [
+       "вхід порожній",
+       "чи приносить предмети труба, лійка або кабель"
+      ],
+      [
+       "вихід заповнений",
+       "чи є вільне місце для результату"
+      ],
+      [
+       "немає енергії",
+       "чи дає енергію генератор або батарея"
+      ],
+      [
+       "увімкнено керування редстоуном",
+       "чи сигнал такий, якого чекає машина"
+      ]
+     ],
+     "caption": "Найчастіші причини"
+    },
+    {
+     "type": "text",
+     "markdown": "Якщо вхід, вихід, енергія та сигнал у порядку, а машина більше хвилини нічого не робить, напишіть адміністратору."
+    },
+    {
+     "type": "link",
+     "article": "core.player-report",
+     "title": "Як повідомити про проблему"
+    }
+   ]
+  }
+ }
+}

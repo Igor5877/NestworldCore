@@ -1,0 +1,114 @@
+{
+ "id": "core.player-slow",
+ "version": 1,
+ "category": "player-help",
+ "audience": "PLAYER",
+ "related": [
+  "core.player-sleep",
+  "core.player-report"
+ ],
+ "text": {
+  "en_us": {
+   "title": "Why a factory runs slower",
+   "summary": "When the server is busy, everything on it runs slower for a while. Your factory loses nothing.",
+   "synonyms": [
+    "slow factory",
+    "lag",
+    "slow",
+    "tps"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Minecraft counts time in steps: a healthy server makes **20 steps a second** (20 TPS). When the server has too much work, it makes fewer steps. Then every machine, mob and plant runs slower by the same measure. Nothing is skipped: the work is done, only later."
+    },
+    {
+     "type": "metric",
+     "metricId": "core.tick.tps",
+     "normal": "19–20: full speed. 15: about a quarter slower. 10: half speed.",
+     "explanation": "You can see this number in the Inspector if the server owner allows it."
+    },
+    {
+     "type": "metric",
+     "metricId": "core.tick.mspt",
+     "normal": "up to 50 ms: the server keeps up",
+     "explanation": "How long one step takes. Above 50 ms the server cannot make 20 steps a second."
+    },
+    {
+     "type": "text",
+     "markdown": "A high **ping** is something else: it is the delay between you and the server. Blocks and doors react late for you, but your factory runs at full speed."
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Look at TPS. If it is close to 20, the server is not the reason: check the input, output and power of the machines.",
+      "If TPS is low, wait a few minutes: it is often one short peak.",
+      "Make your own factory lighter: remove machines and farms you do not use, collect dropped items, do not let mobs pile up.",
+      "If it stays slow for a long time, tell an administrator when it started."
+     ]
+    },
+    {
+     "type": "link",
+     "article": "core.player-sleep",
+     "title": "Why my machine sleeps"
+    },
+    {
+     "type": "link",
+     "article": "core.player-report",
+     "title": "How to report a problem"
+    }
+   ]
+  },
+  "uk_ua": {
+   "title": "Чому фабрика працює повільніше",
+   "summary": "Коли сервер завантажений, усе на ньому якийсь час іде повільніше. Ваша фабрика нічого не втрачає.",
+   "synonyms": [
+    "повільна фабрика",
+    "лаги",
+    "повільно",
+    "tps"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Minecraft рахує час кроками: здоровий сервер робить **20 кроків за секунду** (20 TPS). Коли роботи забагато, кроків стає менше. Тоді всі машини, істоти й рослини сповільнюються однаково. Нічого не пропускається: робота виконується, лише пізніше."
+    },
+    {
+     "type": "metric",
+     "metricId": "core.tick.tps",
+     "normal": "19–20: повна швидкість. 15: приблизно на чверть повільніше. 10: удвічі повільніше.",
+     "explanation": "Це число видно в Інспекторі, якщо власник сервера це дозволив."
+    },
+    {
+     "type": "metric",
+     "metricId": "core.tick.mspt",
+     "normal": "до 50 мс: сервер встигає",
+     "explanation": "Скільки триває один крок. Понад 50 мс сервер не встигає робити 20 кроків за секунду."
+    },
+    {
+     "type": "text",
+     "markdown": "Високий **пінг** — це інше: затримка між вами та сервером. Блоки й двері реагують для вас із запізненням, але фабрика працює на повній швидкості."
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Подивіться на TPS. Якщо він близький до 20, справа не в сервері: перевірте вхід, вихід і живлення машин.",
+      "Якщо TPS низький, зачекайте кілька хвилин: часто це короткий пік.",
+      "Полегшіть власну фабрику: приберіть машини й ферми, якими не користуєтеся, збирайте викинуті предмети, не накопичуйте істот.",
+      "Якщо повільно вже довго, напишіть адміністратору, коли це почалося."
+     ]
+    },
+    {
+     "type": "link",
+     "article": "core.player-sleep",
+     "title": "Чому моя машина спить"
+    },
+    {
+     "type": "link",
+     "article": "core.player-report",
+     "title": "Як повідомити про проблему"
+    }
+   ]
+  }
+ }
+}

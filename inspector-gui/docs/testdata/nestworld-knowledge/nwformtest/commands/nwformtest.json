@@ -1,0 +1,42 @@
+{
+ "schema": 1,
+ "namespace": "nwformtest",
+ "commands": [
+  {
+   "id": "nwformtest.int",
+   "category": "testing",
+   "paths": ["nwformtest int <n>"],
+   "risk": "READ",
+   "permission": "player",
+   "since": "0.1.0",
+   "text": {
+    "en_us": {"name": "Integer echo", "short": "Echoes an integer 1..64 (test command).", "arguments": {"n": "a whole number 1..64"},
+              "examples": [{"command": "/nwformtest int 5", "explanation": "prints 5"}], "synonyms": ["number echo"]},
+    "uk_ua": {"name": "Відлуння цілого", "short": "Повторює ціле 1..64 (тестова команда).", "arguments": {"n": "ціле число 1..64"},
+              "examples": [{"command": "/nwformtest int 5", "explanation": "друкує 5"}], "synonyms": ["відлуння числа"]}
+   }
+  },
+  {
+   "id": "nwformtest.secret",
+   "category": "testing",
+   "paths": ["nwformtest secret <code>"],
+   "risk": "READ",
+   "permission": "player",
+   "since": "0.2.0",
+   "secretArguments": ["code"],
+   "text": {
+    "en_us": {"name": "Secret test", "short": "Accepts a code without echoing it; the client never records the code.", "arguments": {"code": "any word (treated as secret)"}},
+    "uk_ua": {"name": "Тест секрету", "short": "Приймає код, не повторюючи його; клієнт ніколи не записує код.", "arguments": {"code": "будь-яке слово (вважається секретом)"}}
+   }
+  },
+  {
+   "id": "nwformtest.mode",
+   "category": "testing",
+   "paths": ["nwformtest mode <m>"],
+   "since": "0.1.0",
+   "text": {
+    "en_us": {"name": "Enum echo", "short": "Echoes FAST, SAFE or OFF. No risk declared: shown as UNKNOWN.", "arguments": {"m": "FAST, SAFE or OFF"}}
+   }
+  }
+ ]
+}

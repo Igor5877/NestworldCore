@@ -1,0 +1,36 @@
+// Runnable non-GUI examples. `./gradlew :examples:run` runs the tour against the DemoProvider.
+// `./gradlew :examples:run --args="bridge <host> <port>"` runs the SAME code against a NetworkProvider whose transport is a
+// plain TCP frame bridge (test tooling; inside the game the client mod supplies the transport instead).
+apply plugin: 'application'
+dependencies { implementation project(':sdk') }
+application { mainClass = 'net.nestworld.inspector.examples.Tour' }
+tasks.named('run', JavaExec).configure { standardInput = System.in }
+
+// `./gradlew :examples:snippets` runs the small per-function examples
+tasks.register('snippets', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'net.nestworld.inspector.examples.Snippets'
+}
+// INS-024 test set for map GUIs: docs/testdata/map-testset.json
+tasks.register('mapTestSet', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'net.nestworld.inspector.examples.MapTestSet'
+    args = [rootProject.file('docs/testdata/map-testset.json').absolutePath]
+}
+// Offline report of a captured commands packet (INS-021)
+tasks.register('commandTreeReport', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'net.nestworld.inspector.examples.CommandTreeReport'
+    workingDir = rootProject.projectDir
+}
+// SDK 0.3.0: telemetry tour (server details, regions, threads, MAIN-DEPS, machines, sleep, quarantine, history, diagnostics, incidents)
+tasks.register('telemetryTour', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'net.nestworld.inspector.examples.TelemetryTour'
+}
+// INS-014 / INS-021: articles, categories, images, local history without secrets; `--args="validate <folder>"` checks a pack
+tasks.register('knowledge', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'net.nestworld.inspector.examples.KnowledgeExample'
+    if (project.hasProperty('packDir')) args = ['validate', project.property('packDir')]
+}

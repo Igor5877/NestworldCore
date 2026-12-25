@@ -1,0 +1,73 @@
+{
+ "format": 1,
+ "id": "nestworld:core",
+ "version": "1.1.0",
+ "namespace": "nestworld",
+ "articlePrefix": "core",
+ "title": {
+  "en_us": "NestWorld Core help",
+  "uk_ua": "Довідка NestWorld Core"
+ },
+ "audience": "ADMINISTRATOR",
+ "commandRoots": [
+  "nestworld"
+ ],
+ "categories": [
+  {
+   "id": "player-help",
+   "title": {
+    "en_us": "Help for players",
+    "uk_ua": "Допомога гравцям"
+   }
+  },
+  {
+   "id": "performance",
+   "title": {
+    "en_us": "Performance",
+    "uk_ua": "Продуктивність"
+   }
+  },
+  {
+   "id": "regions",
+   "title": {
+    "en_us": "Regions",
+    "uk_ua": "Регіони"
+   }
+  },
+  {
+   "id": "administration",
+   "title": {
+    "en_us": "Administration",
+    "uk_ua": "Адміністрування"
+   }
+  },
+  {
+   "id": "commands",
+   "title": {
+    "en_us": "Commands",
+    "uk_ua": "Команди"
+   }
+  }
+ ],
+ "files": [
+  "articles/core.command-risk.json",
+  "articles/core.maindeps.json",
+  "articles/core.pins.json",
+  "articles/core.player-quarantine.json",
+  "articles/core.player-report.json",
+  "articles/core.player-sleep.json",
+  "articles/core.player-slow.json",
+  "articles/core.quarantine.json",
+  "articles/core.regions.json",
+  "articles/core.tps-mspt.json",
+  "commands/core-commands.json",
+  "images/maindeps-groups.png",
+  "images/pins-flow.png",
+  "images/quarantine-states.png",
+  "images/regions-grid.png",
+  "images/risk-ladder.png",
+  "images/tps-budget.png",
+  "images/tps-normal.png",
+  "images/tps-problem.png"
+ ]
+}

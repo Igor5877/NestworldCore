@@ -1,0 +1,10 @@
+Inspector GUI handoff 0.4.0
+Repo commit of this archive (branch core/inspector-2-map): bfc4d872b3cb851bbce1cd84891e21fd7cacf355
+Core 47.4.735-core-inspector-2-map was built from commit bfc4d872b3cb851bbce1cd84891e21fd7cacf355
+SDK: 0.4.0 (Java 17 source/target, runs on JDK 17+)
+Client mod: nestworld_inspector 0.6.0 (source unchanged since archive 0.3.0, SDK 0.4.0 inside) for Minecraft 1.20.1 / Forge 47.x (compiled against net.minecraftforge:forge:1.20.1-47.4.20, ForgeGradle [6.0,6.2), official mappings)
+Gradle wrapper: 8.8
+Core Inspector protocol: v1 + v2 + v3 (tested against Core 47.4.735-core-inspector-2-map)
+Core installer sha256 (not in this archive): c80c9c054638a968e462cc6a84688ff5912823090c65d431ca605fc096449588
+Core command documentation schema: 1; knowledge pack format: 1
+Built: 2026-12-23T16:31Z

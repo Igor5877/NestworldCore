@@ -1,0 +1,80 @@
+{
+ "id": "core.player-quarantine",
+ "version": 1,
+ "category": "player-help",
+ "audience": "PLAYER",
+ "related": [
+  "core.player-report",
+  "core.player-slow"
+ ],
+ "text": {
+  "en_us": {
+   "title": "Why my machine was stopped",
+   "summary": "The server stopped a machine that kept failing. Nothing was deleted; an administrator can start it again.",
+   "synonyms": [
+    "quarantine",
+    "machine stopped",
+    "machine does not work",
+    "broken machine"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "A machine can end up **stopped by the server** (this is called quarantine). It happens when the machine fails again and again while it works. Without the stop the same failure could disturb everybody on the server."
+    },
+    {
+     "type": "text",
+     "markdown": "**Nothing is lost.** The machine, the items inside it and its settings stay as they were. It only does no work until it is started again. Other machines of your base keep working."
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Do not break the machine and do not empty it: its state helps to find the cause.",
+      "Look at what changed just before it stopped: a new recipe, an upgrade, a new pipe or cable.",
+      "Tell an administrator which machine it is and what you changed.",
+      "Wait for the answer. The administrator removes the cause and starts the machine."
+     ]
+    },
+    {
+     "type": "link",
+     "article": "core.player-report",
+     "title": "How to report a problem"
+    }
+   ]
+  },
+  "uk_ua": {
+   "title": "Чому мою машину зупинено",
+   "summary": "Сервер зупинив машину, яка раз у раз давала збій. Нічого не видалено, адміністратор може запустити її знову.",
+   "synonyms": [
+    "карантин",
+    "машина стоїть",
+    "машина не працює",
+    "зламана машина"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "Машину може **зупинити сервер** — це називається карантин. Так буває, коли машина знову й знову дає збій під час роботи. Якби її не зупинили, той самий збій міг би заважати всім на сервері."
+    },
+    {
+     "type": "text",
+     "markdown": "**Нічого не втрачено.** Машина, предмети в ній і її налаштування лишаються такими, як були. Вона лише не працює, доки її не запустять знову. Інші машини вашої бази працюють далі."
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Не ламайте машину й не спорожнюйте її: її стан допоможе знайти причину.",
+      "Згадайте, що змінилося перед зупинкою: новий рецепт, покращення, нова труба чи кабель.",
+      "Напишіть адміністратору, яка це машина і що ви змінили.",
+      "Зачекайте на відповідь. Адміністратор усуне причину й запустить машину."
+     ]
+    },
+    {
+     "type": "link",
+     "article": "core.player-report",
+     "title": "Як повідомити про проблему"
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,210 @@
+{
+ "id": "core.regions",
+ "version": 2,
+ "category": "regions",
+ "audience": "ADMINISTRATOR",
+ "related": [
+  "core.tps-mspt",
+  "core.pins"
+ ],
+ "text": {
+  "en_us": {
+   "title": "What a region is and how overload shows",
+   "summary": "The Core splits the Overworld into rectangular regions that tick in parallel on region threads; a tick waits for the slowest region.",
+   "synonyms": [
+    "region",
+    "regions",
+    "split",
+    "merge",
+    "border band",
+    "overload"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "NestWorld Core divides the Overworld into **regions**: rectangles of chunks, each ticked by its own region thread. In every server tick the region threads run in parallel and the tick continues when the **slowest region** has finished (a barrier round). Regions split when they get heavy and merge when they get idle (automatic splitting can be switched off; operators can also split and merge by hand)."
+    },
+    {
+     "type": "text",
+     "markdown": "Next to every region border there is a **border band**: block entities there could touch the neighbouring region, so they run on the MAIN thread instead. Machines in a border band therefore cost MAIN time."
+    },
+    {
+     "type": "image",
+     "path": "images/regions-grid.png",
+     "caption": "Six regions, border bands in light blue, one overloaded region in red (placeholder)"
+    },
+    {
+     "type": "table",
+     "columns": [
+      "sign",
+      "where to see it",
+      "meaning"
+     ],
+     "rows": [
+      [
+       "one region's tick time close to the server tick time",
+       "/nestworld lag, /nestworld status",
+       "that region is the hot spot"
+      ],
+      [
+       "one region is 'slowest in round' most of the time",
+       "/nestworld regionslow",
+       "it holds back every round"
+      ],
+      [
+       "OVERLOADED or DELAYED with deferred work",
+       "/nestworld scheduler",
+       "work is being deferred"
+      ],
+      [
+       "LOAD keys such as REGION_OVERLOAD",
+       "/nestworld faults",
+       "the Core counted overload events"
+      ]
+     ],
+     "caption": "How overload of a region shows"
+    },
+    {
+     "type": "comparison",
+     "title": "Normal vs problem",
+     "normal": {
+      "text": "Load spread over many regions: each region far below 50 ms.",
+      "image": "images/tps-normal.png"
+     },
+     "problem": {
+      "text": "One region near 50 ms while the others idle: the round waits for it every tick.",
+      "image": "images/tps-problem.png"
+     }
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Find the region: /nestworld lag names the slowest one; /nestworld hotspots and /nestworld tickchunks show where.",
+      "Go and look: /nestworld goto region <id> (players only).",
+      "If automatic splitting is off or blocked, /nestworld split <id> spreads the region over two threads.",
+      "Region ids in these commands refer to the Overworld."
+     ]
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld status",
+     "explanation": "regions of your dimension, top 5 by cost"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld regionslow",
+     "explanation": "which region is most often the slowest of a round"
+    },
+    {
+     "type": "link",
+     "article": "core.tps-mspt",
+     "title": "Reading TPS, MSPT and the 50 ms budget"
+    },
+    {
+     "type": "link",
+     "article": "core.pins",
+     "title": "Pins and when to use them"
+    }
+   ]
+  },
+  "uk_ua": {
+   "title": "Що таке регіон і як видно перевантаження",
+   "summary": "Ядро ділить Overworld на прямокутні регіони, що тікають паралельно на потоках регіонів; тік чекає найповільніший регіон.",
+   "synonyms": [
+    "регіон",
+    "регіони",
+    "поділ",
+    "злиття",
+    "прикордонна смуга",
+    "перевантаження"
+   ],
+   "blocks": [
+    {
+     "type": "text",
+     "markdown": "NestWorld Core ділить Overworld на **регіони**: прямокутники з чанків, кожен тікає на власному потоці регіону. У кожному тіку сервера потоки регіонів працюють паралельно, а тік продовжується, коли закінчив **найповільніший регіон** (раунд бар'єра). Регіони діляться, коли стають важкими, і зливаються, коли простоюють (автоматичний поділ можна вимкнути; оператори можуть ділити й зливати вручну)."
+    },
+    {
+     "type": "text",
+     "markdown": "Біля кожної межі регіону є **прикордонна смуга**: блок-сутності там можуть зачепити сусідній регіон, тому вони працюють на головному потоці (MAIN). Тож машини в прикордонній смузі коштують часу MAIN."
+    },
+    {
+     "type": "image",
+     "path": "images/regions-grid.png",
+     "caption": "Шість регіонів, прикордонні смуги світло-сині, один перевантажений регіон червоний (тимчасова ілюстрація)"
+    },
+    {
+     "type": "table",
+     "columns": [
+      "ознака",
+      "де видно",
+      "що означає"
+     ],
+     "rows": [
+      [
+       "час тіку одного регіону близький до часу тіку сервера",
+       "/nestworld lag, /nestworld status",
+       "цей регіон — гаряча точка"
+      ],
+      [
+       "один регіон майже завжди «найповільніший у раунді»",
+       "/nestworld regionslow",
+       "він стримує кожен раунд"
+      ],
+      [
+       "OVERLOADED або DELAYED з відкладеною роботою",
+       "/nestworld scheduler",
+       "роботу відкладають"
+      ],
+      [
+       "ключі LOAD, наприклад REGION_OVERLOAD",
+       "/nestworld faults",
+       "ядро порахувало події перевантаження"
+      ]
+     ],
+     "caption": "Як видно перевантаження регіону"
+    },
+    {
+     "type": "comparison",
+     "title": "Норма і проблема",
+     "normal": {
+      "text": "Навантаження розподілене на багато регіонів: кожен значно нижче 50 мс.",
+      "image": "images/tps-normal.png"
+     },
+     "problem": {
+      "text": "Один регіон близько 50 мс, решта простоює: раунд щотіку чекає на нього.",
+      "image": "images/tps-problem.png"
+     }
+    },
+    {
+     "type": "steps",
+     "steps": [
+      "Знайдіть регіон: /nestworld lag називає найповільніший; /nestworld hotspots і /nestworld tickchunks показують, де саме.",
+      "Подивіться на місці: /nestworld goto region <id> (лише для гравців).",
+      "Якщо автоматичний поділ вимкнено чи заблоковано, /nestworld split <id> розкладе регіон на два потоки.",
+      "ID регіонів у цих командах стосуються Overworld."
+     ]
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld status",
+     "explanation": "регіони вашого виміру, 5 найдорожчих"
+    },
+    {
+     "type": "command",
+     "syntax": "/nestworld regionslow",
+     "explanation": "який регіон найчастіше найповільніший у раунді"
+    },
+    {
+     "type": "link",
+     "article": "core.tps-mspt",
+     "title": "Як читати TPS, MSPT і бюджет 50 мс"
+    },
+    {
+     "type": "link",
+     "article": "core.pins",
+     "title": "Піни і коли їх застосовувати"
+    }
+   ]
+  }
+ }
+}

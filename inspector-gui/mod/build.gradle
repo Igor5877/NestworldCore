@@ -1,0 +1,64 @@
+// nestworld-inspector: the CLIENT-ONLY admin mod of NestWorld Core (docs/NESTWORLD_INSPECTOR_PLAN-2026-11-30.md,
+// owner decisions 2026-11-30 evening; protocol docs/contracts/InspectorProtocol.md). The server side is part of the
+// Core itself. No compile dependency on the Core or on any other NestWorld addon: the two talk only over the optional
+// play channel nestworld:inspect. Optional on both sides: the mod joins any server (stock Forge, older Core) and a
+// server never requires it.
+//
+// Inspector 2.0 layout (see compat/nestworld-inspector-sdk/docs/OWNERSHIP.md):
+//   SDK-owned (replaced on SDK update): ../nestworld-inspector-sdk/**, src/main/java/net/nestworld/inspector/binding/**,
+//                                       src/main/java/net/nestworld/inspector/net/**
+//   GUI-owned (never overwritten):      src/main/java/net/nestworld/inspector/client/**, .../gui/**, .../model/**,
+//                                       src/main/resources/assets/**, src/test/**
+// The pure-Java SDK sources are compiled INTO this mod (no extra jar to install).
+plugins {
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+}
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+version = '0.6.0'
+group = 'net.nestworld.inspector'
+
+// repo layout: ../nestworld-inspector-sdk ; handoff archive layout: the SDK is the parent directory
+def sdkDir = file(findProperty('nwSdkDir') ?: (file('../nestworld-inspector-sdk').isDirectory() ? '../nestworld-inspector-sdk' : '..'))
+sourceSets.main.java.srcDir("${sdkDir}/sdk/src/main/java")
+sourceSets.main.resources.srcDir("${sdkDir}/sdk/src/main/resources")
+// Core command documentation (INS-022) bundled for offline help: from the Core repo, or the copy in the GUI handoff archive (shared/commanddocs)
+def coreDocs = [file('../../src/main/resources/nestworld/commanddocs'), file("${sdkDir}/shared/commanddocs")].find { it.isDirectory() }
+// Core built-in knowledge pack (INS-014), offline help; from the Core repo or the archive's shared/knowledge copy
+def corePack = [file('../../src/main/resources/nestworld/knowledge/core'), file("${sdkDir}/shared/knowledge/core")].find { it.isDirectory() }
+processResources {
+    if (coreDocs != null) from(coreDocs) { include 'core-commands.json'; into 'net/nestworld/inspector/sdk/bundled' }
+    if (corePack != null) from(corePack) { into 'net/nestworld/inspector/sdk/bundled/knowledge/core' }
+    if (coreDocs != null) from(coreDocs) { include 'core-commands.json'; into 'net/nestworld/inspector/sdk/bundled/knowledge/core/commands' }
+}
+
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+    runs {
+        // headless check only (xvfb); never used for a release jar
+        client {
+            workingDirectory project.findProperty('nwRunDir') ?: project.file('run')
+            property 'forge.logging.console.level', 'info'
+            if (project.hasProperty('nwAutotest')) property 'nestworld.inspector.autotest', project.property('nwAutotest')
+            if (project.hasProperty('nwAutotestPin')) property 'nestworld.inspector.autotest.pin', project.property('nwAutotestPin')
+            args '--username', project.findProperty('nwUser') ?: 'Dev'
+            if (project.hasProperty('nwServer')) args '--quickPlayMultiplayer', project.property('nwServer')
+            jvmArgs '-Xmx2G'
+            mods { nestworld_inspector { source sourceSets.main } }
+        }
+    }
+}
+repositories { mavenCentral() }
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.20'
+    testImplementation 'org.junit.jupiter:junit-jupiter-api:5.9.2'
+    testRuntimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.9.2'
+}
+test {
+    useJUnitPlatform()
+    maxHeapSize = '1g'
+    testLogging { events 'failed', 'passed'; exceptionFormat 'full' }
+}
+tasks.named('jar', Jar).configure {
+    archiveBaseName = 'nestworld-inspector'
+    finalizedBy 'reobfJar'
+}

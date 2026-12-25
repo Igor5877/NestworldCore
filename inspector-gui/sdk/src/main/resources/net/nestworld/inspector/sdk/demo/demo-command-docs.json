@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "namespace": "nestworld",
+  "commands": [
+    {
+      "id": "nestworld.status",
+      "category": "monitoring",
+      "paths": ["nestworld status", "nestworld status full", "nestworld status <dimension>", "nestworld status <dimension> full"],
+      "risk": "READ",
+      "permission": "op2",
+      "since": "demo",
+      "relatedMetrics": ["server.tps", "server.mspt"],
+      "articles": ["demo.tps-drop"],
+      "images": [],
+      "text": {
+        "en_us": {
+          "name": "Server status (demo)",
+          "short": "TPS, MSPT and regions per dimension.",
+          "long": "Prints the region system state: per dimension the tick time, regions and the slowest regions. 'full' adds every region.",
+          "whenToUse": "First look when the server feels slow.",
+          "arguments": {"dimension": "a loaded dimension id, e.g. minecraft:overworld"},
+          "examples": [{"command": "/nestworld status", "explanation": "summary of all dimensions"}],
+          "result": "One block per dimension; MSPT above 50 means the tick budget is exceeded.",
+          "errors": ["'NestWorld region system is not active' — the Core runs without regions"],
+          "sideEffects": "none",
+          "performance": "reads cached counters; negligible",
+          "synonyms": ["tps", "lag", "load"]
+        },
+        "uk_ua": {
+          "name": "Стан сервера (демо)",
+          "short": "TPS, MSPT і регіони по вимірах.",
+          "long": "Показує стан системи регіонів: для кожного виміру час тіку, регіони й найповільніші з них. 'full' додає всі регіони.",
+          "whenToUse": "Перший погляд, коли сервер гальмує.",
+          "arguments": {"dimension": "ID завантаженого виміру, напр. minecraft:overworld"},
+          "examples": [{"command": "/nestworld status", "explanation": "зведення по всіх вимірах"}],
+          "result": "Блок на кожен вимір; MSPT понад 50 означає перевищення бюджету тіку.",
+          "errors": ["«NestWorld region system is not active» — ядро працює без регіонів"],
+          "sideEffects": "немає",
+          "performance": "читає кешовані лічильники; мізерно",
+          "synonyms": ["тпс", "лаг", "навантаження"]
+        }
+      }
+    },
+    {
+      "id": "nestworld.region.split",
+      "category": "regions",
+      "paths": ["nestworld region split <id>"],
+      "risk": "DISRUPTIVE",
+      "permission": "op4",
+      "since": "demo",
+      "relatedMetrics": [],
+      "articles": [],
+      "images": [],
+      "text": {
+        "en_us": {
+          "name": "Split a region (demo)",
+          "short": "Splits one simulation region in two.",
+          "long": "Moves half of the region's chunks into a new region. Gameplay is unchanged; threads change.",
+          "whenToUse": "One region is much slower than the others.",
+          "arguments": {"id": "region id, 0 or more"},
+          "examples": [{"command": "/nestworld region split 7", "explanation": "split region 7"}],
+          "result": "The new region ids.",
+          "errors": ["unknown region"],
+          "sideEffects": "a short pause of that region while it is split",
+          "performance": "one-off, milliseconds"
+        },
+        "uk_ua": {
+          "name": "Поділ регіону (демо)",
+          "short": "Ділить один регіон симуляції на два.",
+          "long": "Переносить половину чанків регіону в новий регіон. Ігровий процес не змінюється; змінюються потоки.",
+          "whenToUse": "Один регіон значно повільніший за інші.",
+          "arguments": {"id": "ID регіону, 0 або більше"},
+          "examples": [{"command": "/nestworld region split 7", "explanation": "поділити регіон 7"}],
+          "result": "ID нових регіонів.",
+          "errors": ["невідомий регіон"],
+          "sideEffects": "коротка пауза цього регіону під час поділу",
+          "performance": "одноразово, мілісекунди"
+        }
+      }
+    }
+  ]
+}

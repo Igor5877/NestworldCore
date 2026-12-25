@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "namespace": "demo_mod",
+  "commands": [
+    {
+      "id": "demo_mod.configure",
+      "category": "third-party",
+      "paths": ["demo_mod configure <setting> <value>"],
+      "permission": "op2",
+      "since": "1.0",
+      "relatedMetrics": [],
+      "articles": [],
+      "images": [],
+      "text": {
+        "en_us": {
+          "name": "Configure Demo Mod",
+          "short": "Changes one Demo Mod setting (metadata provided by the mod author; risk not declared).",
+          "arguments": {"setting": "setting name", "value": "mod-specific value type (shown as text input)"}
+        }
+      }
+    }
+  ]
+}
